@@ -22,5 +22,5 @@ O KoemaOS usa programas compilados nativamente (o Onda nunca entra por AppImage)
 
 ## Consequências
 
-O PKGBUILD entra em `packaging/` do repositório privado e vai ao KoemaOS público só com pedido do dono.
+A receita do pacote do Arch fica no próprio Revela, em `pacote/arch/PKGBUILD`, para quem usa Arch e derivadas; o KoemaOS monta o `koema-revela` com a mesma receita.
 - HEIC e HEIF pela `libheif` do sistema (LGPL), ligada pela crate `libheif-rs` com a API da 1.17, para servir também a distribuições mais velhas: o pacote depende de `libheif`.

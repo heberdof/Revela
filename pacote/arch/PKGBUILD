@@ -1,0 +1,83 @@
+# Maintainer: Koema Project
+# Builds Revela, the photo editor, from one of its releases, for Arch Linux and the distributions based
+# on it: run `makepkg -si` in this folder. KoemaOS builds its own package from the same recipe.
+pkgname=koema-revela
+pkgver=0.1.1
+pkgrel=1
+pkgdesc='Revela, the photo editor of KoemaOS, with RAW development'
+arch=(x86_64)
+url='https://github.com/heberdof/Revela'
+license=(GPL-3.0-or-later 'MIT OR Apache-2.0')
+# Runtime libraries as `ldd` shows them for the release binary (libheif for HEIC and HEIF); the graphics
+# card is found at run time through the Vulkan loader (wgpu), which ldd does not list; hicolor-icon-theme:
+# where its icons go
+depends=(
+  cairo
+  gdk-pixbuf2
+  glib2
+  glibc
+  graphene
+  gtk4
+  hicolor-icon-theme
+  libgcc
+  libheif
+  pango
+  vulkan-icd-loader
+)
+makedepends=(cargo gettext)
+optdepends=(
+  'vulkan-radeon: the graphics card of AMD'
+  'vulkan-intel: the graphics card of Intel'
+  'nvidia-utils: the graphics card of NVIDIA'
+)
+# Rust's release build has no debug info to split out. !lto: makepkg's -flto=auto and Rust's linker.
+options=(!debug !lto)
+source=("Revela-$pkgver.tar.gz::https://github.com/heberdof/Revela/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('b9fc477d659e764722a4c1bbe2f7e724d3b8a7674342b1e71a968ef5d1fe8065')
+
+prepare() {
+  cd "Revela-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "Revela-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --release --locked --frozen -p revela
+  # the catalogues (English, Spanish), from po/*.po
+  local po
+  for po in po/*.po; do
+    install -d "target/locale/$(basename "$po" .po)/LC_MESSAGES"
+    msgfmt -o "target/locale/$(basename "$po" .po)/LC_MESSAGES/revela.mo" "$po"
+  done
+}
+
+# The tests that draw on the graphics card look for one and skip themselves when the container has
+# none, so the whole suite runs here.
+check() {
+  cd "Revela-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo test --release --locked --frozen --workspace
+}
+
+package() {
+  cd "Revela-$pkgver"
+  install -Dm755 target/release/revela -t "$pkgdir/usr/bin"
+  install -Dm644 data/org.koema.Revela.desktop -t "$pkgdir/usr/share/applications"
+  install -Dm644 data/org.koema.Revela.metainfo.xml -t "$pkgdir/usr/share/metainfo"
+  install -Dm644 data/icons/hicolor/scalable/apps/org.koema.Revela.svg -t "$pkgdir/usr/share/icons/hicolor/scalable/apps"
+  install -Dm644 data/icons/hicolor/symbolic/apps/org.koema.Revela-symbolic.svg -t "$pkgdir/usr/share/icons/hicolor/symbolic/apps"
+  local mo
+  for mo in target/locale/*/LC_MESSAGES/revela.mo; do
+    install -Dm644 "$mo" "$pkgdir/usr/share/locale/${mo#target/locale/}"
+  done
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+  # FlashRaw, which reads the RAW files, is built into the binary: its licence goes with it
+  local flashraw
+  flashraw=$(sed -n '/^name = "flashraw"$/{n;s/^version = "\(.*\)"$/\1/p}' Cargo.lock)
+  install -Dm644 "${CARGO_HOME:-$HOME/.cargo}"/registry/src/*/"flashraw-$flashraw"/LICENSE-{MIT,APACHE} \
+    -t "$pkgdir/usr/share/licenses/$pkgname/flashraw"
+}

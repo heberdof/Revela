@@ -40,7 +40,15 @@ Dê um duplo clique numa barra para ela voltar ao padrão.
 
 ## Instalar
 
-No KoemaOS, o Revela já vem instalado (pacote `koema-revela`). Nas outras distribuições, por enquanto, ele é compilado pelo código, como abaixo; Flatpak e AppImage vêm depois.
+- **KoemaOS:** o Revela já vem instalado (pacote `koema-revela`).
+- **Arch Linux e derivadas:** a receita do pacote está em [`pacote/arch/`](pacote/arch/PKGBUILD). Ela compila uma versão publicada do Revela:
+
+  ```
+  cd pacote/arch
+  makepkg -si
+  ```
+
+- **Outras distribuições:** por enquanto, compile pelo código, como abaixo. Flatpak e AppImage vêm depois.
 
 ## Compilar e testar
 
@@ -102,7 +110,15 @@ Double-click a slider to put it back to its default.
 
 ### Install
 
-On KoemaOS, Revela comes installed (package `koema-revela`). On other distributions it is, for now, built from source, as below; Flatpak and AppImage come later.
+- **KoemaOS:** Revela comes installed (package `koema-revela`).
+- **Arch Linux and derivatives:** the package recipe is in [`pacote/arch/`](pacote/arch/PKGBUILD). It builds a published release of Revela:
+
+  ```
+  cd pacote/arch
+  makepkg -si
+  ```
+
+- **Other distributions:** for now, build from source, as below. Flatpak and AppImage come later.
 
 ### Build and test
 
