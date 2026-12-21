@@ -2,7 +2,7 @@
 # Builds Revela, the photo editor, from one of its releases, for Arch Linux and the distributions based
 # on it: run `makepkg -si` in this folder. KoemaOS builds its own package from the same recipe.
 pkgname=koema-revela
-pkgver=0.4.0
+pkgver=0.5.0
 pkgrel=1
 pkgdesc='Revela, the photo editor of KoemaOS, with RAW development'
 arch=(x86_64)
@@ -34,7 +34,7 @@ optdepends=(
 # Rust's release build has no debug info to split out. !lto: makepkg's -flto=auto and Rust's linker.
 options=(!debug !lto)
 source=("Revela-$pkgver.tar.gz::https://github.com/heberdof/Revela/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('3345bef51f0527ffdee4abba650d577bd0ef9e48853697a116412e7486ff9ed9')
+sha256sums=('5d4ea19b4c1b8819038ceae8e4fdcc4762262e9f2f812a4fc162469d53c71201')
 
 prepare() {
   cd "Revela-$pkgver"
