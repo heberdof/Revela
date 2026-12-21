@@ -199,3 +199,7 @@
 
 /* The way through the keyboard is always seen. */
 .revela *:focus-visible { outline: 2px solid @koema_accent; outline-offset: 2px; }
+
+/* The About window: the mark and the notices, centred, on the window's surface. */
+.revela .sobre-pagina { padding: 8px 32px 24px; }
+.revela .sobre-pagina .sobre { font-size: 12px; color: @koema_dimmed; }

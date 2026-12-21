@@ -18,8 +18,11 @@ sed -i -e '1,4c\
 # The messages of Revela, in Portuguese (Brazil), the language they are written in.\
 # This file is distributed under the same license as Revela (GPL-3.0-or-later).' \
     -e '/^#, fuzzy$/d' \
+    -e '/^#, rust-format$/d' \
     -e 's/^"Last-Translator: FULL NAME <[^>]*>\\n"$/"Last-Translator: Revela\\n"/' \
     -e 's/^"Language-Team: LANGUAGE <[^>]*>\\n"$/"Language-Team: Revela\\n"/' po/revela.pot
 for lang in $(cat po/LINGUAS); do
     msgmerge --update --backup=none --quiet --no-fuzzy-matching "po/$lang.po" po/revela.pot
+    # the {name} marks are swapped in by the code (replace), not by format!: no rust-format flag
+    sed -i '/^#, rust-format$/d' "po/$lang.po"
 done

@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: revela\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-21 00:00-0300\n"
+"POT-Creation-Date: 2026-12-21 02:11-0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: Revela\n"
 "Language-Team: Revela\n"
@@ -209,6 +209,14 @@ msgstr ""
 
 #: crates/revela/src/main.rs
 msgid "Exportar"
+msgstr ""
+
+#: crates/revela/src/main.rs
+msgid "Sobre o Revela"
+msgstr ""
+
+#: crates/revela/src/main.rs
+msgid "Menu"
 msgstr ""
 
 #: crates/revela/src/main.rs
@@ -511,6 +519,24 @@ msgstr ""
 
 #: crates/revela/src/main.rs
 msgid "Os ajustes não puderam ser guardados."
+msgstr ""
+
+#: crates/revela/src/main.rs
+msgid ""
+"Editor de fotos para arquivos RAW de câmera e para os formatos comuns de "
+"imagem."
+msgstr ""
+
+#: crates/revela/src/main.rs
+msgid "GNU GPL, versão 3 ou posterior"
+msgstr ""
+
+#: crates/revela/src/main.rs
+msgid "Software livre, sob a {licença}, sem nenhuma garantia."
+msgstr ""
+
+#: crates/revela/src/main.rs
+msgid "Os arquivos RAW são lidos pelo {flashraw}."
 msgstr ""
 
 #: crates/revela/src/main.rs

@@ -236,8 +236,13 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     export_button.set_action_name(Some("win.export"));
     export_button.set_tooltip_text(Some(&format!("{} (Ctrl+E)", gettext("Exportar"))));
     export_button.add_css_class("suggested-action");
-    // packed from the right: Export is the last before the window's buttons
-    for w in [export_button.upcast_ref::<gtk::Widget>(), redo.upcast_ref(), undo.upcast_ref(), auto_button.upcast_ref()] {
+    // the menu, after Export: what is not about the photo (the About window)
+    let menu = gio::Menu::new();
+    menu.append(Some(&gettext("Sobre o Revela")), Some("win.about"));
+    let menu_button = gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).tooltip_text(gettext("Menu")).build();
+    menu_button.add_css_class("flat");
+    // packed from the right: the menu, then Export, then the rest
+    for w in [menu_button.upcast_ref::<gtk::Widget>(), export_button.upcast_ref(), redo.upcast_ref(), undo.upcast_ref(), auto_button.upcast_ref()] {
         header.pack_end(w);
     }
 
@@ -615,6 +620,7 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         ("crop", Box::new(|ui: &Rc<Ui>| toggle_crop(ui))),
         ("split", Box::new(|ui: &Rc<Ui>| toggle_view(ui, View::Split))),
         ("compare", Box::new(|ui: &Rc<Ui>| toggle_view(ui, View::Original))),
+        ("about", Box::new(|ui: &Rc<Ui>| about(ui))),
     ];
     for (name, f) in actions {
         let a = gio::SimpleAction::new(name, None);
@@ -863,8 +869,7 @@ fn export_dialog(ui: &Rc<Ui>) {
     }
     settle(ui);
     let dialog = gtk::Window::builder().transient_for(&ui.window).modal(true).title(gettext("Exportar")).resizable(false).build();
-    dialog.add_css_class("revela");
-    theme::dress(&dialog);
+    dress_dialog(&dialog, true);
     let grid = gtk::Grid::builder().row_spacing(10).column_spacing(14).margin_top(18).margin_bottom(18).margin_start(18).margin_end(18).build();
     let formats = [gettext("JPEG"), gettext("PNG, 16 bits"), gettext("TIFF, 16 bits"), gettext("PNG, 8 bits"), gettext("TIFF, 8 bits")];
     let format = gtk::DropDown::from_strings(&formats.iter().map(String::as_str).collect::<Vec<_>>());
@@ -1208,6 +1213,60 @@ fn center_window_controls(widget: &gtk::Widget) {
         }
         child = c.next_sibling();
     }
+}
+
+/// A window of Revela's own over the main one: the theme in force and the main window's bar, so its
+/// close button is the same small square; the window's title in it, or nothing.
+fn dress_dialog(dialog: &gtk::Window, with_title: bool) {
+    dialog.add_css_class("revela");
+    theme::dress(dialog);
+    let header = gtk::HeaderBar::new();
+    header.add_css_class("moldura");
+    if !with_title {
+        header.set_title_widget(Some(&gtk::Box::new(gtk::Orientation::Horizontal, 0)));
+    }
+    header.connect_map(|h| center_window_controls(h.upcast_ref()));
+    dialog.set_titlebar(Some(&header));
+}
+
+/// The About window: the version, the licence, and FlashRaw, which is built into the program and whose
+/// licence asks for its notice to go with it. Revela's own window, so every word is in its catalogues.
+fn about(ui: &Rc<Ui>) {
+    let dialog = gtk::Window::builder().transient_for(&ui.window).modal(true).resizable(false).title(gettext("Sobre o Revela")).build();
+    dress_dialog(&dialog, false);
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    page.add_css_class("sobre-pagina");
+    let icon = gtk::Image::from_icon_name("org.koema.Revela");
+    icon.set_pixel_size(96);
+    let name = gtk::Label::new(Some("Revela"));
+    name.add_css_class("marca-nome");
+    let line = |text: &str, class: &str| {
+        let l = gtk::Label::new(None);
+        l.set_markup(text);
+        l.set_wrap(true);
+        l.set_max_width_chars(48);
+        l.set_justify(gtk::Justification::Center);
+        if !class.is_empty() {
+            l.add_css_class(class);
+        }
+        l
+    };
+    page.append(&icon);
+    page.append(&name);
+    page.append(&line(env!("CARGO_PKG_VERSION"), "sobre"));
+    page.append(&line(&gettext("Editor de fotos para arquivos RAW de câmera e para os formatos comuns de imagem."), ""));
+    page.append(&line("<a href=\"https://koemaos.com.br\">koemaos.com.br</a>", ""));
+    let link = |url: &str, text: &str| format!("<a href=\"{url}\">{text}</a>");
+    let gpl = link("https://www.gnu.org/licenses/gpl-3.0.html", &gettext("GNU GPL, versão 3 ou posterior"));
+    page.append(&line(&format!("© 2026 Koema Project. {}", gettext("Software livre, sob a {licença}, sem nenhuma garantia.").replace("{licença}", &gpl)), "sobre"));
+    // the notice FlashRaw's licence asks for: its copyright line and its licences, as they are written
+    let flashraw = link("https://github.com/ybouane/flashraw", "FlashRaw");
+    page.append(&line(
+        &format!("{}\n© 2026 Yassine Bouanane and FlashRaw contributors, MIT OR Apache-2.0", gettext("Os arquivos RAW são lidos pelo {flashraw}.").replace("{flashraw}", &flashraw)),
+        "sobre",
+    ));
+    dialog.set_child(Some(&page));
+    dialog.present();
 }
 
 fn set_sliders(ui: &Rc<Ui>) {

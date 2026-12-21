@@ -32,6 +32,13 @@
     <display_length compare="ge">768</display_length>
   </requires>
   <releases>
+    <release version="0.1.5" date="2026-12-21" type="development">
+      <description>
+        <p>Um menu na barra com a janela Sobre, que mostra a versão, a licença e o aviso do FlashRaw. As janelas Sobre e Exportar seguem o tema claro ou escuro e têm a mesma barra da janela principal.</p>
+        <p xml:lang="en">A menu in the bar with the About window, which shows the version, the licence and FlashRaw's notice. The About and Export windows follow the light or dark theme and have the main window's bar.</p>
+        <p xml:lang="es">Un menú en la barra con la ventana Acerca de, que muestra la versión, la licencia y el aviso de FlashRaw. Las ventanas Acerca de y Exportar siguen el tema claro u oscuro y tienen la misma barra de la ventana principal.</p>
+      </description>
+    </release>
     <release version="0.1.4" date="2026-12-21" type="development">
       <description>
         <p>Os botões de minimizar, maximizar e fechar têm o tamanho dos outros botões da barra, e o realce deles também. A moldura do look escolhido aparece inteira.</p>
