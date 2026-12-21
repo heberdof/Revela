@@ -3,7 +3,7 @@
 
 use gtk4 as gtk;
 use gtk::prelude::*;
-use revela_ajustes::Crop;
+use revela_ajustes::{Crop, GUIDES, Geometry};
 
 /// How near (in pixels) a press must be to grab a corner.
 const GRAB: f64 = 16.0;
@@ -28,6 +28,106 @@ pub struct Cropping {
     pub horizon: bool,
     /// The horizon line while it is drawn: x0, y0, x1, y1 in box pixels.
     pub line: Option<[f64; 4]>,
+    /// The next drag draws or moves the lines of the Guided perspective.
+    pub guided: bool,
+    /// The guide line chosen (Delete takes it away).
+    pub selected: Option<usize>,
+    /// The guide end being dragged, and where the drag began.
+    pub guide_drag: Option<(usize, End, (f64, f64))>,
+}
+
+/// An end of a guide line.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum End {
+    A,
+    B,
+}
+
+/// What a press on the guide lines holds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum GuideHit {
+    End(usize, End),
+    Line(usize),
+}
+
+/// How near (in pixels) a press must be to grab the end of a guide line, or its body (our own design: a
+/// fingertip's worth for the end, a little less for the line).
+const GRAB_END: f64 = 12.0;
+const GRAB_BODY: f64 = 8.0;
+/// A guide line drawn shorter than this (box pixels) is a slip, not a line.
+pub const SHORTEST_GUIDE: f64 = 20.0;
+
+/// The whole canvas as the picture shows it while the crop is drawn (the frame is only an overlay).
+fn showing(crop: &Crop, distortion: f32, size: (u32, u32)) -> Geometry {
+    Geometry::new(&Crop { rect: [0.0, 0.0, 1.0, 1.0], ..*crop }, distortion, size.0, size.1)
+}
+
+/// Where a point of the photo is in the box.
+pub fn guide_pixel(crop: &Crop, distortion: f32, size: (u32, u32), place: (f64, f64, f64, f64), p: [f32; 2]) -> (f64, f64) {
+    let o = showing(crop, distortion, size).to_output(p);
+    (place.0 + o[0] as f64 * place.2, place.1 + o[1] as f64 * place.3)
+}
+
+/// The point of the photo under a point of the box.
+pub fn guide_point(crop: &Crop, distortion: f32, size: (u32, u32), place: (f64, f64, f64, f64), x: f64, y: f64) -> [f32; 2] {
+    showing(crop, distortion, size).to_source([((x - place.0) / place.2) as f32, ((y - place.1) / place.3) as f32])
+}
+
+/// What a press at (x, y) of the box holds among the guide lines: an end first, then a body.
+pub fn guide_hit(crop: &Crop, distortion: f32, size: (u32, u32), place: (f64, f64, f64, f64), x: f64, y: f64) -> Option<GuideHit> {
+    let lines: Vec<[(f64, f64); 2]> = crop.guides[..(crop.guide_count as usize).min(GUIDES)]
+        .iter()
+        .map(|g| [guide_pixel(crop, distortion, size, place, [g[0], g[1]]), guide_pixel(crop, distortion, size, place, [g[2], g[3]])])
+        .collect();
+    let near_end = lines
+        .iter()
+        .enumerate()
+        .flat_map(|(i, l)| [(GuideHit::End(i, End::A), l[0]), (GuideHit::End(i, End::B), l[1])])
+        .map(|(h, p)| (h, (p.0 - x).hypot(p.1 - y)))
+        .filter(|(_, d)| *d <= GRAB_END)
+        .min_by(|a, b| a.1.total_cmp(&b.1));
+    if let Some((h, _)) = near_end {
+        return Some(h);
+    }
+    lines
+        .iter()
+        .enumerate()
+        .map(|(i, l)| {
+            let (dx, dy) = (l[1].0 - l[0].0, l[1].1 - l[0].1);
+            let len2 = (dx * dx + dy * dy).max(1e-9);
+            let t = (((x - l[0].0) * dx + (y - l[0].1) * dy) / len2).clamp(0.0, 1.0);
+            (i, (x - l[0].0 - t * dx).hypot(y - l[0].1 - t * dy))
+        })
+        .filter(|(_, d)| *d <= GRAB_BODY)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| GuideHit::Line(i))
+}
+
+/// Takes guide line `i` away, the ones after it moving up.
+pub fn remove_guide(crop: &mut Crop, i: usize) {
+    let n = (crop.guide_count as usize).min(GUIDES);
+    if i >= n {
+        return;
+    }
+    crop.guides.copy_within(i + 1..n, i);
+    crop.guides[n - 1] = [0.0; 4];
+    crop.guide_count -= 1;
+}
+
+/// The guide lines over the frame: thin, the chosen one a little stronger, a small square at each end.
+pub fn draw_guides(cr: &gtk::cairo::Context, crop: &Crop, distortion: f32, size: (u32, u32), place: (f64, f64, f64, f64), selected: Option<usize>) {
+    for (i, g) in crop.guides[..(crop.guide_count as usize).min(GUIDES)].iter().enumerate() {
+        let (a, b) = (guide_pixel(crop, distortion, size, place, [g[0], g[1]]), guide_pixel(crop, distortion, size, place, [g[2], g[3]]));
+        cr.set_source_rgb(1.0, 0.85, 0.2);
+        cr.set_line_width(if selected == Some(i) { 2.0 } else { 1.0 });
+        cr.move_to(a.0, a.1);
+        cr.line_to(b.0, b.1);
+        let _ = cr.stroke();
+        for e in [a, b] {
+            cr.rectangle(e.0 - 3.0, e.1 - 3.0, 6.0, 6.0);
+            let _ = cr.fill();
+        }
+    }
 }
 
 /// The shapes offered, in the order of the list: the photo's own, free, then fixed ones
@@ -88,7 +188,8 @@ pub fn grab(crop: &Crop, place: (f64, f64, f64, f64), x: f64, y: f64) -> Option<
 
 /// The crop after dragging by (dx, dy) box pixels from where `start` was grabbed. `None` when
 /// that would show something outside the photo (the frame then stays where it was).
-pub fn dragged(start: &Crop, grab: Grab, ratio: Option<f32>, size: (u32, u32), place: (f64, f64, f64, f64), from: (f64, f64), dx: f64, dy: f64) -> Option<Crop> {
+#[allow(clippy::too_many_arguments)] // what a drag holds, where it began and by how much it moved
+pub fn dragged(start: &Crop, grab: Grab, ratio: Option<f32>, size: (u32, u32), distortion: f32, place: (f64, f64, f64, f64), from: (f64, f64), dx: f64, dy: f64) -> Option<Crop> {
     let (ox, oy, dw, dh) = place;
     let (cw, ch) = start.canvas(size.0, size.1);
     let [x, y, w, h] = start.rect;
@@ -117,7 +218,7 @@ pub fn dragged(start: &Crop, grab: Grab, ratio: Option<f32>, size: (u32, u32), p
             out.rect = [nx.max(0.0), ny.max(0.0), nw, nh];
         }
     }
-    out.inside(size.0, size.1).then_some(out)
+    out.inside(size.0, size.1, distortion).then_some(out)
 }
 
 /// The frame: the outside darkened, the thirds, the border and the corners.
@@ -197,7 +298,7 @@ mod tests {
     fn a_corner_drag_keeps_the_ratio_and_the_opposite_corner() {
         let c = Crop { rect: [0.25, 0.25, 0.5, 0.5], ..Default::default() };
         // Bottom right corner from (450, 300) out to (550, 320), square.
-        let out = dragged(&c, Grab::Corner(3), Some(1.0), SIZE, PLACE, (450.0, 300.0), 100.0, 20.0).unwrap();
+        let out = dragged(&c, Grab::Corner(3), Some(1.0), SIZE, 0.0, PLACE, (450.0, 300.0), 100.0, 20.0).unwrap();
         let (w, h) = (out.rect[2] * 600.0, out.rect[3] * 400.0);
         assert!((w - h).abs() < 0.5, "{w} {h}");
         assert_eq!((out.rect[0], out.rect[1]), (0.25, 0.25));
@@ -206,11 +307,29 @@ mod tests {
     #[test]
     fn a_move_stops_at_the_edge_and_a_straightened_frame_cannot_leave_the_photo() {
         let c = Crop { rect: [0.25, 0.25, 0.5, 0.5], ..Default::default() };
-        let out = dragged(&c, Grab::Move, None, SIZE, PLACE, (300.0, 200.0), -1000.0, 0.0).unwrap();
+        let out = dragged(&c, Grab::Move, None, SIZE, 0.0, PLACE, (300.0, 200.0), -1000.0, 0.0).unwrap();
         assert_eq!(out.rect[0], 0.0);
         let mut turned = Crop { angle: 8.0, ..Default::default() };
-        turned.fit_inside(SIZE.0, SIZE.1);
-        assert!(dragged(&turned, Grab::Move, None, SIZE, PLACE, (300.0, 200.0), 0.0, -60.0).is_none());
+        turned.fit_inside(SIZE.0, SIZE.1, 0.0);
+        assert!(dragged(&turned, Grab::Move, None, SIZE, 0.0, PLACE, (300.0, 200.0), 0.0, -60.0).is_none());
+    }
+
+    #[test]
+    fn a_press_holds_the_end_of_a_guide_then_its_body_and_a_delete_closes_the_gap() {
+        let mut c = Crop { guide_count: 2, guides: [[0.2, 0.2, 0.2, 0.8], [0.6, 0.1, 0.8, 0.1], [0.0; 4], [0.0; 4]], ..Default::default() };
+        let hit = |c: &Crop, x: f64, y: f64| guide_hit(c, 0.0, SIZE, PLACE, x, y);
+        // the first line runs from (120, 80) to (120, 320) in the box
+        assert_eq!(hit(&c, 124.0, 84.0), Some(GuideHit::End(0, End::A)));
+        assert_eq!(hit(&c, 118.0, 318.0), Some(GuideHit::End(0, End::B)));
+        assert_eq!(hit(&c, 124.0, 200.0), Some(GuideHit::Line(0)));
+        assert_eq!(hit(&c, 300.0, 200.0), None);
+        // what the box shows is what the photo has under it
+        let p = guide_point(&c, 0.0, SIZE, PLACE, 120.0, 80.0);
+        assert!((p[0] - 0.2).abs() < 1e-4 && (p[1] - 0.2).abs() < 1e-4, "{p:?}");
+        remove_guide(&mut c, 0);
+        assert_eq!((c.guide_count, c.guides[0], c.guides[1]), (1, [0.6, 0.1, 0.8, 0.1], [0.0; 4]));
+        remove_guide(&mut c, 5);
+        assert_eq!(c.guide_count, 1);
     }
 
     #[test]

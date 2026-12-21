@@ -35,6 +35,11 @@ pub struct Photo {
     pub base_exposure: f32,
     /// The file's EXIF as a TIFF stream (without the `Exif\0\0` prefix), if it has any.
     pub exif: Option<Vec<u8>>,
+    /// The file carries a calibration the camera wrote for its lens that FlashRaw can apply
+    /// (distortion, fringes or vignetting). Always false for the common formats.
+    pub lens_calibration: bool,
+    /// What the correction asked for in [`open_with`] did: distortion, fringes, vignetting.
+    pub lens_corrected: Option<[bool; 3]>,
 }
 
 #[derive(Debug)]
@@ -70,8 +75,15 @@ pub fn kind_of(path: &Path) -> Option<Kind> {
 }
 
 pub fn open(path: &Path) -> Result<Photo, Error> {
+    open_with(path, false)
+}
+
+/// As [`open`]; with `lens` a RAW is developed with the correction its camera wrote into it
+/// (distortion, fringes and vignetting, cropped so that no pixel is a repeated edge). It is a change of
+/// the source, as opening is: the photo has to be opened again to turn it on or off.
+pub fn open_with(path: &Path, lens: bool) -> Result<Photo, Error> {
     match kind_of(path).ok_or(Error::NotAPhoto)? {
-        Kind::Raw => open_raw(path),
+        Kind::Raw => open_raw(path, lens),
         Kind::Common => open_common(path),
     }
 }
@@ -83,14 +95,21 @@ pub fn embedded_preview(path: &Path) -> Option<Vec<u8>> {
     raw.preview_bytes(p).ok().map(<[u8]>::to_vec)
 }
 
-fn open_raw(path: &Path) -> Result<Photo, Error> {
+fn open_raw(path: &Path, lens: bool) -> Result<Photo, Error> {
     let not_developed = |reason: String| Error::RawNotDeveloped { reason, preview: embedded_preview(path) };
     let raw = flashraw::FlashRaw::open_path(path).map_err(|e| not_developed(e.to_string()))?;
-    let opts = flashraw::DecodeOptions::new(flashraw::OutputFormat::LinearRgbF32)
+    // Everything the file has, at full strength; the crop keeps only the pixels the lens recorded.
+    let correction = flashraw::lens::LensCorrectionOptions { crop: flashraw::lens::LensCrop::AutoCrop, ..Default::default() };
+    let found = raw.lens_corrections(&correction);
+    let lens_calibration = [&found.distortion, &found.chromatic_aberration, &found.vignetting].iter().any(|i| i.status == flashraw::lens::CorrectionStatus::Available);
+    let mut opts = flashraw::DecodeOptions::new(flashraw::OutputFormat::LinearRgbF32)
         .with_color_space(flashraw::ColorSpace::Rec2020);
+    if lens && lens_calibration {
+        opts.lens_correction = Some(correction);
+    }
     let frame = raw.decode(opts).map_err(|e| not_developed(e.to_string()))?;
     let rgb = frame.as_f32().ok_or_else(|| not_developed("no linear output".into()))?.to_vec();
-    Ok(Photo { width: frame.width(), height: frame.height(), rgb, orientation: frame.orientation as u8, kind: Kind::Raw, base_exposure: raw.tone_exposure() as f32, exif: raw.exif_bytes().map(<[u8]>::to_vec) })
+    Ok(Photo { width: frame.width(), height: frame.height(), rgb, orientation: frame.orientation as u8, kind: Kind::Raw, base_exposure: raw.tone_exposure() as f32, exif: raw.exif_bytes().map(<[u8]>::to_vec), lens_calibration, lens_corrected: frame.lens_correction.as_ref().map(|r| [r.distortion, r.chromatic_aberration, r.vignetting]) })
 }
 
 fn open_common(path: &Path) -> Result<Photo, Error> {
@@ -111,7 +130,7 @@ fn open_common(path: &Path) -> Result<Photo, Error> {
     let img = image::DynamicImage::from_decoder(decoder).map_err(err)?.into_rgb32f();
     let (width, height) = img.dimensions();
     let rgb = to_linear_rec2020(img.into_raw(), icc.as_deref())?;
-    Ok(Photo { width, height, rgb, orientation, kind: Kind::Common, base_exposure: 0.0, exif })
+    Ok(Photo { width, height, rgb, orientation, kind: Kind::Common, base_exposure: 0.0, exif, lens_calibration: false, lens_corrected: None })
 }
 
 /// HEIC/HEIF through the system's libheif. libheif applies the file's rotation and mirror
@@ -139,7 +158,7 @@ fn open_heif(path: &Path) -> Result<Photo, Error> {
     let icc = handle.color_profile_raw().map(|p| p.data);
     let rgb = to_linear_rec2020(rgb, icc.as_deref())?;
     let exif = heif_exif(&handle);
-    Ok(Photo { width, height, rgb, orientation: 1, kind: Kind::Common, base_exposure: 0.0, exif })
+    Ok(Photo { width, height, rgb, orientation: 1, kind: Kind::Common, base_exposure: 0.0, exif, lens_calibration: false, lens_corrected: None })
 }
 
 /// The EXIF of a HEIC/HEIF image as a TIFF stream. The item starts with a 4-byte big-endian

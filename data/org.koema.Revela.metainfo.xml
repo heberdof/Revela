@@ -32,6 +32,13 @@
     <display_length compare="ge">768</display_length>
   </requires>
   <releases>
+    <release version="0.4.0" date="2026-12-21" type="development">
+      <description>
+        <p>O aviso de clipping (J) pinta de vermelho os brancos estourados e de azul os pretos puros, e dois triângulos no histograma mostram se há algum. A forma de onda (W) mostra a luz de cada coluna da foto, em Luz ou RGB. A paleta de comandos (Ctrl+K) acha qualquer ação, look, predefinição ou seção pelo nome, sem acento. Na nova seção Lente: a correção que a câmera grava no RAW, Distorção, Vinheta da lente e Franjas. No Recortar, a Perspectiva com Vertical, Horizontal, Escala e Proporção, o Auto (Nível, Vertical, Completo) e a Guiada, por até 4 linhas desenhadas na foto.</p>
+        <p xml:lang="en">The clipping warning (J) paints blown whites red and pure blacks blue, and two triangles on the histogram show whether there are any. The waveform (W) shows the light of each column of the photo, as Light or RGB. The command palette (Ctrl+K) finds any action, look, preset or section by name, accents or not. In the new Lens section: the correction the camera writes in the RAW, Distortion, Lens vignette and Fringes. In Crop, the Perspective with Vertical, Horizontal, Scale and Aspect, the Auto (Level, Vertical, Full) and the Guided, by up to 4 lines drawn on the photo.</p>
+        <p xml:lang="es">El aviso de recorte (J) pinta de rojo los blancos quemados y de azul los negros puros, y dos triángulos en el histograma muestran si hay alguno. La forma de onda (W) muestra la luz de cada columna de la foto, en Luz o RGB. La paleta de comandos (Ctrl+K) encuentra cualquier acción, look, ajuste predefinido o sección por su nombre, con o sin tildes. En la nueva sección Lente: la corrección que la cámara graba en el RAW, Distorsión, Viñeta de la lente y Franjas. En Recortar, la Perspectiva con Vertical, Horizontal, Escala y Proporción, el Auto (Nivel, Vertical, Completo) y la Guiada, con hasta 4 líneas dibujadas en la foto.</p>
+      </description>
+    </release>
     <release version="0.3.0" date="2026-12-21" type="development">
       <description>
         <p>O Compare põe duas fotos lado a lado, com o zoom e o arraste juntos, e o Survey mostra as selecionadas num mosaico. Os ajustes de uma foto podem ser copiados e colados em outras, por seção, e guardados como predefinições. Várias fotos podem ser exportadas de uma vez, com progresso e Cancelar. O modo Simples mostra a foto grande, as famílias de looks e quatro barras.</p>

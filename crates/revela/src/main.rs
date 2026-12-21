@@ -15,6 +15,8 @@ mod library;
 mod library_view;
 mod look;
 mod looks_strip;
+mod palette;
+mod scopes;
 mod sequence;
 mod simple;
 mod strip;
@@ -32,7 +34,7 @@ use gtk::{gdk, gio, glib, prelude::*};
 use i18n::{gettext, pgettext};
 use crop_tool::Cropping;
 use revela_ajustes::{Crop, Edits, EditsFile, History};
-use revela_render::{Developed, Histogram, Region, Request, View, Worker};
+use revela_render::{Developed, Region, Request, View, Worker};
 
 const APP_ID: &str = "org.koema.Revela";
 /// A change becomes an undo step, and is written to the edits file, after this much quiet.
@@ -64,6 +66,16 @@ fn pixels(v: f32) -> String {
 
 fn percent(v: f32) -> String {
     format!("{:.0}%", v * 100.0)
+}
+
+/// For controls that run from -100 to 100 on the bar.
+fn hundred(v: f32) -> String {
+    if v.abs() < 0.005 { "0".into() } else { format!("{:+.0}", v * 100.0) }
+}
+
+/// For controls that run from 0 to 100 on the bar.
+fn hundred_up(v: f32) -> String {
+    format!("{:.0}", v * 100.0)
 }
 
 fn degrees(v: f32) -> String {
@@ -99,13 +111,20 @@ struct State {
     pan: Option<view::Zoom>,
     /// True once Space was used to pan, so letting it go does not switch the view.
     panned: bool,
+    /// The open photo was developed with the camera's own lens correction.
+    source_lens: bool,
+    /// The open photo carries a lens calibration the camera's correction can use.
+    lens_calibration: bool,
 }
 
 struct Ui {
     window: gtk::ApplicationWindow,
     curve: curve_editor::CurveEditor,
-    histogram: gtk::DrawingArea,
-    levels: Rc<RefCell<Histogram>>,
+    /// The histogram or the waveform, with the triangles of the clipping warning.
+    scopes: Rc<scopes::Scopes>,
+    /// The sections and controls of the panel the palette goes to, and the palette itself.
+    targets: Vec<palette::Target>,
+    palette: Rc<palette::Palette>,
     picture: gtk::Picture,
     stack: gtk::Stack,
     notice: gtk::Label,
@@ -122,6 +141,7 @@ struct Ui {
     auto_button: gtk::Button,
     swatches: Vec<gtk::DrawingArea>,
     crop: CropTools,
+    lens: LensTools,
     /// Biblioteca and Revelar, the two views of the window.
     views: gtk::Stack,
     library: Rc<library_view::Library>,
@@ -155,6 +175,15 @@ struct Ui {
     state: RefCell<State>,
 }
 
+type CropBar = (gtk::Scale, gtk::Label, fn(&Crop) -> f32, fn(&mut Crop, f32), fn(f32) -> String, f32);
+
+/// The Lens section's controls that are not plain bars.
+struct LensTools {
+    camera: gtk::CheckButton,
+    hint: gtk::Label,
+    fringes_auto: gtk::Button,
+}
+
 /// The crop tool's controls in the panel and the frame drawn over the photo.
 struct CropTools {
     start: gtk::Button,
@@ -162,6 +191,11 @@ struct CropTools {
     ratio: gtk::DropDown,
     flipped: std::cell::Cell<bool>,
     angle: gtk::Scale,
+    /// Perspective, scale and aspect: the bar, its value, and how they read and write the crop.
+    bars: Vec<CropBar>,
+    /// Auto's three buttons (level, vertical, full) and the Guided perspective's.
+    autos: [gtk::Button; 3],
+    guided: gtk::ToggleButton,
     horizon: gtk::ToggleButton,
     turn: gtk::Button,
     mirror: gtk::Button,
@@ -199,6 +233,7 @@ fn main() -> glib::ExitCode {
     app.set_accels_for_action("win.zoom-out", &["<Control>minus", "<Control>KP_Subtract"]);
     app.set_accels_for_action("win.zoom-fit", &["<Control>0", "<Control>KP_0"]);
     app.set_accels_for_action("win.zoom-100", &["<Control>1", "<Control>KP_1"]);
+    app.set_accels_for_action("win.palette", &["<Control>k"]);
     app.set_accels_for_action("window.close", &["<Control>q"]);
     app.run()
 }
@@ -379,12 +414,8 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     // The buttons that put a section back to its defaults, each with what the section holds.
     type Reset = fn(&mut Edits);
     let mut resets: Vec<(gtk::Button, Reset)> = vec![];
-    let levels: Rc<RefCell<Histogram>> = Rc::new(RefCell::new(vec![]));
-    let histogram = gtk::DrawingArea::builder().content_height(110).build();
-    histogram.update_property(&[gtk::accessible::Property::Label(&gettext("Histograma"))]);
-    let lv = levels.clone();
-    histogram.add_css_class("grafico");
-    histogram.set_draw_func(move |area, cr, w, h| draw_histogram(&area.color(), cr, w as f64, h as f64, &lv.borrow()));
+    let scopes = scopes::Scopes::new(glib::user_config_dir().join("revela").join("escopo.toml"));
+    let mut targets: Vec<palette::Target> = vec![];
     let mut sliders = vec![];
     // The left column: the look's intensity at the top, then the looks (added below).
     let left = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -434,8 +465,10 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         };
         resets.push((restore_button, reset));
         panel.append(&open);
+        add_target(&mut targets, &open, &group, None, open.upcast_ref(), &rows.iter().map(|r| r.0.as_str()).collect::<Vec<_>>().join(" "));
         for (j, (name, lo, hi, get, set)) in rows.into_iter().enumerate() {
             let (scale, value) = slider_row(&body, &name, lo, hi);
+            add_target(&mut targets, &open, &group, Some(name.as_str()), scale.upcast_ref(), "");
             if n == 1 && j < 2 {
                 scale.add_css_class(["cor-temperatura", "cor-matiz"][j]);
             }
@@ -446,6 +479,7 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     let (curve_open, curve_body, restore_button) = section(&gettext("Curva"));
     resets.push((restore_button, |e| e.curves = Edits::default().curves));
     panel.append(&curve_open);
+    add_target(&mut targets, &curve_open, &gettext("Curva"), None, curve_open.upcast_ref(), "");
     // The curve's changes reach the state through this cell, filled once the state exists.
     let late: Rc<RefCell<std::rc::Weak<Ui>>> = Rc::new(RefCell::new(std::rc::Weak::new()));
     let l = late.clone();
@@ -499,6 +533,7 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     hsl_mode.update_property(&[gtk::accessible::Property::Label(&gettext("Propriedade do HSL"))]);
     hsl_body.append(&hsl_mode);
     let bands = [gettext("Vermelho"), gettext("Laranja"), gettext("Amarelo"), gettext("Verde"), gettext("Ciano"), gettext("Azul"), gettext("Roxo"), gettext("Magenta")];
+    add_target(&mut targets, &hsl_open, &gettext("HSL"), None, hsl_open.upcast_ref(), &format!("{} {}", props.join(" "), bands.join(" ")));
     let mut band_scales = vec![];
     for (i, name) in bands.iter().enumerate() {
         let (scale, value) = slider_row(&hsl_body, name, -1.0, 1.0);
@@ -533,6 +568,7 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     let (grading_open, grading_body, restore_button) = section(&gettext("Color grading"));
     resets.push((restore_button, |e| e.grading = Edits::default().grading));
     panel.append(&grading_open);
+    add_target(&mut targets, &grading_open, &gettext("Color grading"), None, grading_open.upcast_ref(), &format!("{} {} {} {} {}", gettext("Sombras"), gettext("Meios-tons"), gettext("Altas luzes"), gettext("Equilíbrio"), gettext("Mistura")));
     let mut swatches = vec![];
     for (i, name) in [gettext("Sombras"), gettext("Meios-tons"), gettext("Altas luzes")].iter().enumerate() {
         let (scale, value) = slider_row(&grading_body, name, 0.0, 360.0);
@@ -567,21 +603,67 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     let (detail_open, detail_body, restore_button) = section(&gettext("Detalhe"));
     resets.push((restore_button, |e| e.detail = Edits::default().detail));
     panel.append(&detail_open);
+    let detail_names = ["Nitidez", "Raio", "Textura", "Claridade", "Neblina", "Redução de ruído", "Ruído de cor"].map(gettext);
+    add_target(&mut targets, &detail_open, &gettext("Detalhe"), None, detail_open.upcast_ref(), &detail_names.join(" "));
     let (scale, value) = slider_row(&detail_body, &gettext("Nitidez"), 0.0, 1.0);
+    add_target(&mut targets, &detail_open, &gettext("Detalhe"), Some(gettext("Nitidez").as_str()), scale.upcast_ref(), "");
     sliders.push(Slider { scale, value, get: Box::new(|e| e.detail.sharpening), set: Box::new(|e, v| e.detail.sharpening = v), default: 0.0, shown: amount });
     let radius = revela_ajustes::Detail::default().radius;
     let (scale, value) = slider_row(&detail_body, &gettext("Raio"), 0.5, 3.0);
+    add_target(&mut targets, &detail_open, &gettext("Detalhe"), Some(gettext("Raio").as_str()), scale.upcast_ref(), "");
     sliders.push(Slider { scale, value, get: Box::new(|e| e.detail.radius), set: Box::new(|e, v| e.detail.radius = v), default: radius, shown: pixels });
     let (scale, value) = slider_row(&detail_body, &gettext("Textura"), -1.0, 1.0);
+    add_target(&mut targets, &detail_open, &gettext("Detalhe"), Some(gettext("Textura").as_str()), scale.upcast_ref(), "");
     sliders.push(Slider { scale, value, get: Box::new(|e| e.detail.texture), set: Box::new(|e, v| e.detail.texture = v), default: 0.0, shown: signed });
     let (scale, value) = slider_row(&detail_body, &gettext("Claridade"), -1.0, 1.0);
+    add_target(&mut targets, &detail_open, &gettext("Detalhe"), Some(gettext("Claridade").as_str()), scale.upcast_ref(), "");
     sliders.push(Slider { scale, value, get: Box::new(|e| e.detail.clarity), set: Box::new(|e, v| e.detail.clarity = v), default: 0.0, shown: signed });
     let (scale, value) = slider_row(&detail_body, &gettext("Neblina"), -1.0, 1.0);
+    add_target(&mut targets, &detail_open, &gettext("Detalhe"), Some(gettext("Neblina").as_str()), scale.upcast_ref(), "");
     sliders.push(Slider { scale, value, get: Box::new(|e| e.detail.dehaze), set: Box::new(|e, v| e.detail.dehaze = v), default: 0.0, shown: signed });
     let (scale, value) = slider_row(&detail_body, &gettext("Redução de ruído"), 0.0, 1.0);
+    add_target(&mut targets, &detail_open, &gettext("Detalhe"), Some(gettext("Redução de ruído").as_str()), scale.upcast_ref(), "");
     sliders.push(Slider { scale, value, get: Box::new(|e| e.detail.noise), set: Box::new(|e, v| e.detail.noise = v), default: 0.0, shown: amount });
     let (scale, value) = slider_row(&detail_body, &gettext("Ruído de cor"), 0.0, 1.0);
+    add_target(&mut targets, &detail_open, &gettext("Detalhe"), Some(gettext("Ruído de cor").as_str()), scale.upcast_ref(), "");
     sliders.push(Slider { scale, value, get: Box::new(|e| e.detail.colour_noise), set: Box::new(|e, v| e.detail.colour_noise = v), default: 0.0, shown: amount });
+
+    // Lens: the camera's own correction, the distortion, the lens's vignette and the fringes.
+    let (lens_open, lens_body, restore_button) = section(&gettext("Lente"));
+    resets.push((restore_button, |e| e.lens = Edits::default().lens));
+    panel.append(&lens_open);
+    let lens_names = [gettext("Usar a correção da câmera"), gettext("Distorção"), gettext("Vinheta da lente"), gettext("Quantidade"), gettext("Ponto médio"), gettext("Franjas"), gettext("Roxo"), gettext("Verde"), gettext("Automático")];
+    add_target(&mut targets, &lens_open, &gettext("Lente"), None, lens_open.upcast_ref(), &lens_names.join(" "));
+    let camera = gtk::CheckButton::with_label(&gettext("Usar a correção da câmera"));
+    camera.add_css_class("controle");
+    lens_body.append(&camera);
+    add_target(&mut targets, &lens_open, &gettext("Lente"), Some(gettext("Usar a correção da câmera").as_str()), camera.upcast_ref(), &gettext("Correção da lente"));
+    let camera_hint = hint(&gettext("Esta foto não traz a correção da lente."));
+    lens_body.append(&camera_hint);
+    let lens0 = revela_ajustes::Lens::default();
+    let (scale, value) = slider_row(&lens_body, &gettext("Distorção"), -1.0, 1.0);
+    add_target(&mut targets, &lens_open, &gettext("Lente"), Some(gettext("Distorção").as_str()), scale.upcast_ref(), "");
+    sliders.push(Slider { scale, value, get: Box::new(|e| e.lens.distortion), set: Box::new(|e, v| e.lens.distortion = v), default: 0.0, shown: hundred });
+    lens_body.append(&caption(&gettext("Vinheta da lente")));
+    let (scale, value) = slider_row(&lens_body, &gettext("Quantidade"), -1.0, 1.0);
+    add_target(&mut targets, &lens_open, &gettext("Lente"), Some(gettext("Vinheta da lente").as_str()), scale.upcast_ref(), "");
+    sliders.push(Slider { scale, value, get: Box::new(|e| e.lens.vignette), set: Box::new(|e, v| e.lens.vignette = v), default: 0.0, shown: hundred });
+    let (scale, value) = slider_row(&lens_body, &gettext("Ponto médio"), 0.0, 1.0);
+    sliders.push(Slider { scale, value, get: Box::new(|e| e.lens.midpoint), set: Box::new(|e, v| e.lens.midpoint = v), default: lens0.midpoint, shown: hundred_up });
+    lens_body.append(&caption(&gettext("Franjas")));
+    let fringes_auto = gtk::Button::with_label(&gettext("Automático"));
+    fringes_auto.set_tooltip_text(Some(&gettext("Mede as bordas da foto e escolhe quanto tirar")));
+    lens_body.append(&fringes_auto);
+    add_target(&mut targets, &lens_open, &gettext("Lente"), Some(format!("{}: {}", gettext("Franjas"), gettext("Automático")).as_str()), fringes_auto.upcast_ref(), &gettext("Aberração cromática"));
+    for (name, get, set) in [
+        (gettext("Roxo"), (|e: &Edits| e.lens.purple) as fn(&Edits) -> f32, (|e: &mut Edits, v| e.lens.purple = v) as fn(&mut Edits, f32)),
+        (gettext("Verde"), |e| e.lens.green, |e, v| e.lens.green = v),
+    ] {
+        let (scale, value) = slider_row(&lens_body, &name, 0.0, 1.0);
+        add_target(&mut targets, &lens_open, &gettext("Lente"), Some(format!("{} {}", gettext("Franjas"), name).as_str()), scale.upcast_ref(), "");
+        sliders.push(Slider { scale, value, get: Box::new(get), set: Box::new(set), default: 0.0, shown: hundred_up });
+    }
+    let lens_tools = LensTools { camera, hint: camera_hint, fringes_auto };
 
     // Effects: grain, then the vignette, each control with its own starting value.
     let (effects_open, effects_body, restore_button) = section(&gettext("Efeitos"));
@@ -590,6 +672,7 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         (e.grain, e.vignette) = (d.grain, d.vignette);
     }));
     panel.append(&effects_open);
+    add_target(&mut targets, &effects_open, &gettext("Efeitos"), None, effects_open.upcast_ref(), &[gettext("Grão"), gettext("Vinheta")].join(" "));
     let grain0 = revela_ajustes::Grain::default();
     let vig0 = revela_ajustes::Vignette::default();
     type Get = fn(&Edits) -> f32;
@@ -603,6 +686,7 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     ];
     for (name, lo, hi, get, set, default, shown) in effects {
         let (scale, value) = slider_row(&effects_body, &name, lo, hi);
+        add_target(&mut targets, &effects_open, &gettext("Efeitos"), Some(name.as_str()), scale.upcast_ref(), "");
         sliders.push(Slider { scale, value, get: Box::new(get), set: Box::new(set), default, shown });
     }
 
@@ -657,15 +741,15 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     switcher.set_stack(Some(&tabs));
     switcher.set_halign(gtk::Align::Center);
     switcher.add_css_class("abas");
-    histogram.set_margin_top(12);
-    histogram.set_margin_start(12);
-    histogram.set_margin_end(12);
+    scopes.root.set_margin_top(12);
+    scopes.root.set_margin_start(12);
+    scopes.root.set_margin_end(12);
     switcher.set_margin_top(10);
     switcher.set_margin_bottom(4);
     let right = gtk::Box::new(gtk::Orientation::Vertical, 0);
     right.add_css_class("painel-vidro");
     right.set_width_request(320);
-    right.append(&histogram);
+    right.append(&scopes.root);
     right.append(&switcher);
     right.append(&tabs);
 
@@ -712,13 +796,19 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         bar.append(w);
     }
     content.append(&bar);
-    window.set_child(Some(&content));
+    // the command palette lies over the top of the window
+    let palette = palette::Palette::new(glib::user_config_dir().join("revela").join("recentes.toml"));
+    let over = gtk::Overlay::new();
+    over.set_child(Some(&content));
+    over.add_overlay(&palette.root);
+    window.set_child(Some(&over));
 
     let ui = Rc::new(Ui {
         window: window.clone(),
         curve,
-        histogram,
-        levels,
+        scopes,
+        targets,
+        palette,
         picture,
         stack,
         notice,
@@ -733,6 +823,7 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         auto_button,
         swatches,
         crop,
+        lens: lens_tools,
         views,
         library,
         strip,
@@ -752,7 +843,7 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         export_bar,
         export_button: export_button.clone(),
         presets: RefCell::new(Vec::new()),
-        state: RefCell::new(State { worker, photo: None, exif: None, file: None, history: History::default(), settling_from: None, settle_timer: None, serial: 0, quiet: false, view: View::Edited, space_down: None, size: (1, 1), cropping: None, zoom: None, pointer: None, pan: None, panned: false }),
+        state: RefCell::new(State { worker, photo: None, exif: None, file: None, history: History::default(), settling_from: None, settle_timer: None, serial: 0, quiet: false, view: View::Edited, space_down: None, size: (1, 1), cropping: None, zoom: None, source_lens: false, lens_calibration: false, pointer: None, pan: None, panned: false }),
     });
 
     *late.borrow_mut() = Rc::downgrade(&ui);
@@ -829,6 +920,13 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         });
     }
     connect_crop(&ui);
+    connect_lens(&ui);
+    let weak = Rc::downgrade(&ui);
+    ui.scopes.on_clip(move || {
+        if let Some(ui) = weak.upgrade() {
+            request(&ui);
+        }
+    });
     let actions = [
         ("open", Box::new(|ui: &Rc<Ui>| choose(ui)) as Box<dyn Fn(&Rc<Ui>)>),
         ("undo", Box::new(|ui: &Rc<Ui>| step(ui, true))),
@@ -856,6 +954,19 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
                 w.present();
             }
         })),
+        ("clipping", Box::new(|ui: &Rc<Ui>| ui.scopes.toggle_clip())),
+        ("waveform", Box::new(|ui: &Rc<Ui>| ui.scopes.toggle_wave())),
+        // the views and modes of the window, which the keys and the buttons reach too
+        ("view-library", Box::new(|ui: &Rc<Ui>| show_view(ui, true))),
+        ("view-develop", Box::new(|ui: &Rc<Ui>| show_view(ui, false))),
+        ("mode-simple", Box::new(|ui: &Rc<Ui>| set_mode(ui, simple::Mode::Simple))),
+        ("mode-pro", Box::new(|ui: &Rc<Ui>| set_mode(ui, simple::Mode::Pro))),
+        ("cull", Box::new(|ui: &Rc<Ui>| press(ui, gdk::Key::c, gdk::ModifierType::empty()))),
+        ("compare-many", Box::new(|ui: &Rc<Ui>| press(ui, gdk::Key::C, gdk::ModifierType::SHIFT_MASK))),
+        ("survey", Box::new(|ui: &Rc<Ui>| press(ui, gdk::Key::n, gdk::ModifierType::empty()))),
+        ("upright-level", Box::new(|ui: &Rc<Ui>| auto_perspective(ui, revela_ajustes::Perspective::Level))),
+        ("upright-vertical", Box::new(|ui: &Rc<Ui>| auto_perspective(ui, revela_ajustes::Perspective::Vertical))),
+        ("upright-full", Box::new(|ui: &Rc<Ui>| auto_perspective(ui, revela_ajustes::Perspective::Full))),
     ];
     for (name, f) in actions {
         let a = gio::SimpleAction::new(name, None);
@@ -884,12 +995,13 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
             let Some(ui) = weak.upgrade() else { break };
             match d {
                 Ok(d) if d.serial == ui.state.borrow().serial => {
-                    let bytes = glib::Bytes::from_owned(d.pixels);
+                    // the warning paints what is on the screen, only there: the edits and the export do not see it
+                    let clip = ui.scopes.clip();
+                    let bytes = glib::Bytes::from_owned(if clip.any() { scopes::mark_clipping(&d.pixels, clip) } else { d.pixels });
                     let tex = gdk::MemoryTexture::new(d.width as i32, d.height as i32, gdk::MemoryFormat::R8g8b8a8, &bytes, d.width as usize * 4);
                     ui.picture.set_paintable(Some(&tex));
                     ui.stack.set_visible_child_name("foto");
-                    *ui.levels.borrow_mut() = d.histogram;
-                    ui.histogram.queue_draw();
+                    ui.scopes.set_data(d.histogram, d.waveform, d.clipped);
                 }
                 Ok(_) => {}
                 Err(e) => show_notice(&ui, &e.to_string()),
@@ -897,6 +1009,7 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         }
     });
 
+    palette::wire(&ui);
     window.connect_close_request(glib::clone!(#[weak] ui, #[upgrade_or] glib::Propagation::Proceed, move |_| {
         settle(&ui);
         glib::Propagation::Proceed
@@ -947,6 +1060,10 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
 /// the strip.
 fn on_key(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagation {
     use glib::Propagation::{Proceed, Stop};
+    // what is typed in the palette is the palette's
+    if ui.palette.is_open() {
+        return Proceed;
+    }
     let plain = mods.difference(gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::LOCK_MASK).is_empty();
     let lower = key.to_lower();
     // Shift+C is the Compare (C alone is the Cull); Caps Lock does not count as Shift
@@ -1053,7 +1170,9 @@ fn on_key(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagat
         gdk::Key::a => auto_apply(ui),
         gdk::Key::l if ui.mode.get() == simple::Mode::Simple => ui.simple.focus(),
         gdk::Key::l => ui.looks.focus(),
-        gdk::Key::h => ui.histogram.set_visible(!ui.histogram.is_visible()),
+        gdk::Key::h => ui.scopes.root.set_visible(!ui.scopes.root.is_visible()),
+        gdk::Key::j => ui.scopes.toggle_clip(),
+        gdk::Key::w => ui.scopes.toggle_wave(),
         gdk::Key::r => toggle_crop(ui),
         gdk::Key::t => ui.strip.toggle(),
         gdk::Key::c if shift && !cropping => {
@@ -1071,6 +1190,7 @@ fn on_key(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagat
         }
         gdk::Key::Return | gdk::Key::KP_Enter if cropping => end_crop(ui, true),
         gdk::Key::Escape if cropping => end_crop(ui, false),
+        gdk::Key::Delete | gdk::Key::KP_Delete if cropping => guide_delete(ui),
         // the strip's arrows, but not in the crop tool and not where the arrows are a control's own
         gdk::Key::Left | gdk::Key::Right => {
             if cropping || !arrows_are_ours(ui) {
@@ -1121,6 +1241,11 @@ fn mark_open(ui: &Rc<Ui>, change: &library_view::Change) {
     }
 }
 
+/// A key pressed as the window reads it: what an action does that the keys already do.
+fn press(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) {
+    on_key(ui, key, mods);
+}
+
 fn in_cull(ui: &Rc<Ui>) -> bool {
     ui.views.visible_child_name().as_deref() == Some("cull")
 }
@@ -1152,7 +1277,18 @@ fn enter_mode(ui: &Rc<Ui>, page: &str) {
             a.set_enabled(false);
         }
     }
+    set_palette_enabled(ui, false);
     ui.window.set_title(Some("Revela"));
+}
+
+/// The palette's action works in the Library and in Revelar, not over them in the Cull, the Compare or the Survey.
+fn set_palette_enabled(ui: &Rc<Ui>, on: bool) {
+    if let Some(a) = ui.window.lookup_action("palette").and_downcast::<gio::SimpleAction>() {
+        a.set_enabled(on);
+    }
+    if !on {
+        ui.palette.close();
+    }
 }
 
 fn in_compare(ui: &Rc<Ui>) -> bool {
@@ -1246,7 +1382,7 @@ fn end_cull(ui: &Rc<Ui>) {
 }
 
 /// The window's actions that are about the open photo, off while the Library is shown.
-const DEVELOP_ACTIONS: [&str; 11] = ["undo", "redo", "export", "zoom-in", "zoom-out", "zoom-fit", "zoom-100", "zoom-toggle", "crop", "split", "compare"];
+const DEVELOP_ACTIONS: [&str; 16] = ["undo", "redo", "export", "zoom-in", "zoom-out", "zoom-fit", "zoom-100", "zoom-toggle", "crop", "split", "compare", "clipping", "waveform", "upright-level", "upright-vertical", "upright-full"];
 
 fn in_library(ui: &Rc<Ui>) -> bool {
     ui.views.visible_child_name().as_deref() == Some("biblioteca")
@@ -1277,6 +1413,7 @@ fn show_view(ui: &Rc<Ui>, library: bool) {
             a.set_enabled(!library || name == "export");
         }
     }
+    set_palette_enabled(ui, true);
     if library {
         ui.export_button.set_visible(true);
         ui.window.set_title(Some("Revela"));
@@ -1455,8 +1592,13 @@ fn open_photo(ui: &Rc<Ui>, path: PathBuf) {
     ui.opening.set(serial);
     let (tx, rx) = async_channel::bounded(1);
     let p = path.clone();
+    let data = glib::user_data_dir().join("revela");
+    let file = EditsFile::new(&path, &data);
+    let loaded = file.load();
+    // the camera's lens correction is a choice of the saved edits that changes how the file is opened
+    let camera = matches!(&loaded, Ok(Some(e)) if e.lens.camera);
     std::thread::spawn(move || {
-        let _ = tx.send_blocking(revela_abrir::open(&p));
+        let _ = tx.send_blocking(revela_abrir::open_with(&p, camera));
     });
     let ui = ui.clone();
     glib::MainContext::default().spawn_local(async move {
@@ -1466,9 +1608,7 @@ fn open_photo(ui: &Rc<Ui>, path: PathBuf) {
         }
         match result {
             Ok(photo) => {
-                let data = glib::user_data_dir().join("revela");
-                let file = EditsFile::new(&path, &data);
-                let edits = match file.load() {
+                let edits = match loaded {
                     Ok(e) => e.unwrap_or_default(),
                     Err(e) => {
                         show_notice(&ui, &format!("{}\n{e}", gettext("Os ajustes guardados desta foto não puderam ser lidos; ela abre sem eles, e o arquivo fica como está.")));
@@ -1481,6 +1621,8 @@ fn open_photo(ui: &Rc<Ui>, path: PathBuf) {
                     // EXIF orientations 5 to 8 lie the photo on its side.
                     st.size = if (5..=8).contains(&photo.orientation) { (photo.height, photo.width) } else { (photo.width, photo.height) };
                     st.worker.set_photo(photo.width, photo.height, photo.orientation, photo.base_exposure, scene, photo.rgb);
+                    st.source_lens = photo.lens_corrected.is_some();
+                    st.lens_calibration = photo.lens_calibration;
                     st.photo = Some(path.clone());
                     st.zoom = None;
                     st.exif = photo.exif;
@@ -1644,6 +1786,96 @@ fn changed(ui: &Rc<Ui>, e: Edits) {
     set_values(ui);
     set_title(ui, true);
     request(ui);
+    sync_source(ui);
+}
+
+/// The Lens section's switch changes the source: when the edits ask for the camera's correction (or no
+/// longer do) the photo is opened again from its file and sent to the render thread, as opening is.
+fn sync_source(ui: &Rc<Ui>) {
+    let (path, want) = {
+        let st = ui.state.borrow();
+        let want = st.history.current().lens.camera;
+        match &st.photo {
+            Some(p) if st.lens_calibration && want != st.source_lens => (p.clone(), want),
+            _ => return,
+        }
+    };
+    ui.state.borrow_mut().source_lens = want;
+    let serial = ui.opening.get() + 1;
+    ui.opening.set(serial);
+    let (tx, rx) = async_channel::bounded(1);
+    std::thread::spawn(move || {
+        let _ = tx.send_blocking(revela_abrir::open_with(&path, want));
+    });
+    let ui = ui.clone();
+    glib::MainContext::default().spawn_local(async move {
+        let Ok(result) = rx.recv().await else { return };
+        if ui.opening.get() != serial {
+            return;
+        }
+        match result {
+            Ok(photo) => {
+                {
+                    let mut st = ui.state.borrow_mut();
+                    let scene = photo.kind == revela_abrir::Kind::Raw;
+                    st.size = if (5..=8).contains(&photo.orientation) { (photo.height, photo.width) } else { (photo.width, photo.height) };
+                    st.worker.set_photo(photo.width, photo.height, photo.orientation, photo.base_exposure, scene, photo.rgb);
+                }
+                set_title(&ui, false);
+                request(&ui);
+                thumbnails(&ui);
+            }
+            Err(e) => {
+                ui.state.borrow_mut().source_lens = !want;
+                show_notice(&ui, &format!("{}: {e}", gettext("Não foi possível abrir a foto")));
+            }
+        }
+    });
+}
+
+/// The camera's switch and the hint under it, as the open photo and its edits have them.
+fn refresh_lens(ui: &Rc<Ui>) {
+    let (photo, calibration, on) = {
+        let st = ui.state.borrow();
+        (st.photo.is_some(), st.lens_calibration, st.history.current().lens.camera)
+    };
+    ui.state.borrow_mut().quiet = true;
+    ui.lens.camera.set_active(on && calibration);
+    ui.state.borrow_mut().quiet = false;
+    ui.lens.camera.set_sensitive(photo && calibration);
+    ui.lens.hint.set_visible(photo && !calibration);
+    ui.lens.fringes_auto.set_sensitive(photo);
+}
+
+/// Wires the Lens section's switch and the fringes' Automático.
+fn connect_lens(ui: &Rc<Ui>) {
+    let weak = Rc::downgrade(ui);
+    ui.lens.camera.connect_toggled(move |b| {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.state.borrow().quiet {
+            return;
+        }
+        let mut e = ui.state.borrow().history.current().clone();
+        e.lens.camera = b.is_active();
+        changed(&ui, e);
+        settle(&ui);
+    });
+    let weak = Rc::downgrade(ui);
+    ui.lens.fringes_auto.connect_clicked(move |_| {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.state.borrow().photo.is_none() {
+            return;
+        }
+        settle(&ui);
+        let now = ui.state.borrow().history.current().clone();
+        // shortcut: waits on the render thread, as Auto does; the measure is already made on opening.
+        let Ok(edits) = ui.state.borrow().worker.fringes(now.clone()).recv() else { return };
+        if edits != now {
+            changed(&ui, edits);
+            settle(&ui);
+            set_sliders(&ui);
+        }
+    });
 }
 
 /// Ends the change in progress: one undo step, and the edits written.
@@ -1740,6 +1972,7 @@ fn step(ui: &Rc<Ui>, back: bool) {
         refresh_actions(ui);
         request(ui);
         thumbnails(ui);
+        sync_source(ui);
     }
 }
 
@@ -1966,6 +2199,7 @@ fn set_sliders(ui: &Rc<Ui>) {
     ui.curve.set(&e.curves);
     ui.looks.select(e.look.as_ref().map(|l| l.id.as_str()));
     ui.simple.select(e.look.as_ref().map(|l| l.id.as_str()));
+    refresh_lens(ui);
     set_values(ui);
 }
 
@@ -2006,38 +2240,12 @@ fn refresh_actions(ui: &Rc<Ui>) {
     ui.crop.start.set_sensitive(has_photo);
 }
 
-/// The three channels drawn over each other, added as light, each level's height relative to the tallest,
-/// on a square-root scale so small counts still show.
-fn draw_histogram(text: &gtk::gdk::RGBA, cr: &gtk::cairo::Context, w: f64, h: f64, levels: &[u32]) {
-    // The card behind it is the sheet's (the palette's card); the grid and the channels read on both.
-    cr.set_line_width(1.0);
-    cr.set_source_rgba(text.red().into(), text.green().into(), text.blue().into(), 0.12);
-    for k in 1..4 {
-        let x = (w * k as f64 / 4.0).round() + 0.5;
-        cr.move_to(x, 0.0);
-        cr.line_to(x, h);
-    }
-    let _ = cr.stroke();
-    if levels.len() < 768 {
-        return;
-    }
-    let top = levels[..768].iter().copied().max().unwrap_or(1).max(1) as f64;
-    // On a dark card light adds up: where the three channels overlap the histogram turns white. On a
-    // light card the channels lie over each other as ink (our own design).
-    let dark_card = f64::from(text.red() + text.green() + text.blue()) / 3.0 > 0.5;
-    cr.set_operator(if dark_card { gtk::cairo::Operator::Add } else { gtk::cairo::Operator::Multiply });
-    let colours = if dark_card { [(0.95, 0.30, 0.30), (0.35, 0.85, 0.40), (0.40, 0.55, 1.0)] } else { [(1.0, 0.45, 0.45), (0.45, 0.85, 0.50), (0.45, 0.60, 1.0)] };
-    for (c, (r, g, b)) in colours.into_iter().enumerate() {
-        cr.set_source_rgba(r, g, b, 0.75);
-        cr.move_to(0.0, h);
-        for i in 0..256 {
-            let v = (levels[c * 256 + i] as f64 / top).sqrt();
-            cr.line_to(i as f64 / 255.0 * w, h - v * (h - 4.0));
-        }
-        cr.line_to(w, h);
-        cr.close_path();
-        let _ = cr.fill();
-    }
+/// Notes a section (`name` is `None`) or one of its controls for the command palette.
+fn add_target(targets: &mut Vec<palette::Target>, expander: &gtk::Expander, section: &str, name: Option<&str>, widget: &gtk::Widget, keywords: &str) {
+    // shortcut: the id is the place in the list, so what the palette remembered of the panel is lost when
+    // a version adds a control before it; give them fixed names if that is ever missed.
+    let id = targets.len().to_string();
+    targets.push(palette::Target { id, name: name.unwrap_or(section).to_owned(), keywords: keywords.to_owned(), section: section.to_owned(), expander: expander.clone(), widget: widget.clone() });
 }
 
 fn show_notice(ui: &Rc<Ui>, text: &str) {
@@ -2073,6 +2281,41 @@ fn crop_panel(panel: &gtk::Box, frame: gtk::DrawingArea, tabs: gtk::Stack) -> Cr
     let horizon = gtk::ToggleButton::with_label(&gettext("Desenhar o horizonte"));
     horizon.set_tooltip_text(Some(&gettext("Arraste ao longo de uma linha que deveria ficar reta")));
     tools.append(&horizon);
+    tools.append(&caption(&gettext("Perspectiva")));
+    let mut bars: Vec<CropBar> = vec![];
+    type Row = (String, f64, f64, fn(&Crop) -> f32, fn(&mut Crop, f32), fn(f32) -> String, f32);
+    let rows: [Row; 4] = [
+        (gettext("Vertical"), -1.0, 1.0, |c| c.vertical, |c, v| c.vertical = v, hundred, 0.0),
+        (gettext("Horizontal"), -1.0, 1.0, |c| c.horizontal, |c, v| c.horizontal = v, hundred, 0.0),
+        (gettext("Escala"), 0.5, 1.5, |c| c.scale, |c, v| c.scale = v, percent, 1.0),
+        (pgettext("perspective", "Proporção"), -1.0, 1.0, |c| c.aspect, |c, v| c.aspect = v, hundred, 0.0),
+    ];
+    for (name, lo, hi, get, set, shown, default) in rows {
+        let (scale, value) = slider_row(&tools, &name, lo, hi);
+        if lo < 0.0 {
+            scale.set_has_origin(false);
+        } else {
+            scale.add_mark(1.0, gtk::PositionType::Bottom, None);
+        }
+        bars.push((scale, value, get, set, shown, default));
+    }
+    let auto_row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let auto_label = gtk::Label::new(Some(&gettext("Auto")));
+    auto_label.set_xalign(0.0);
+    auto_row.append(&auto_label);
+    let autos = [gettext("Nível"), gettext("Vertical"), gettext("Completo")].map(|t| {
+        let b = gtk::Button::with_label(&t);
+        b.set_hexpand(true);
+        auto_row.append(&b);
+        b
+    });
+    autos[0].set_tooltip_text(Some(&gettext("Só o giro: endireita pelas linhas retas da foto")));
+    autos[1].set_tooltip_text(Some(&gettext("O giro e a perspectiva vertical")));
+    autos[2].set_tooltip_text(Some(&gettext("O giro e a perspectiva vertical e horizontal")));
+    tools.append(&auto_row);
+    let guided = gtk::ToggleButton::with_label(&gettext("Guiada"));
+    guided.set_tooltip_text(Some(&gettext("Arraste para desenhar até 4 linhas que deveriam ficar retas; Delete apaga a escolhida")));
+    tools.append(&guided);
     let turns = gtk::Box::new(gtk::Orientation::Horizontal, 6);
     let turn = gtk::Button::with_label(&gettext("Girar 90°"));
     let mirror = gtk::Button::with_label(&gettext("Espelhar"));
@@ -2091,7 +2334,7 @@ fn crop_panel(panel: &gtk::Box, frame: gtk::DrawingArea, tabs: gtk::Stack) -> Cr
     ends.append(&done);
     tools.append(&ends);
     panel.append(&tools);
-    CropTools { start, tools, ratio, flipped: std::cell::Cell::new(false), angle, horizon, turn, mirror, flip, cancel, done, frame, tabs }
+    CropTools { start, tools, ratio, flipped: std::cell::Cell::new(false), angle, bars, autos, guided, horizon, turn, mirror, flip, cancel, done, frame, tabs }
 }
 
 /// Wires the crop tool: its buttons, the frame's drawing and the drags on it.
@@ -2129,6 +2372,10 @@ fn connect_crop(ui: &Rc<Ui>) {
             c.crop.turns = (c.crop.turns + 1) % 4;
             c.crop.rect = [0.0, 0.0, 1.0, 1.0];
         }
+        // the lines drawn stay on their details, so the perspective they ask for is found again on the new canvas
+        if ui.state.borrow().cropping.as_ref().is_some_and(|c| c.crop.guide_count > 0) {
+            solve_guides(ui);
+        }
         reshape(ui);
         request(ui);
     });
@@ -2138,6 +2385,7 @@ fn connect_crop(ui: &Rc<Ui>) {
             c.crop.mirror = !c.crop.mirror;
             c.crop.rect[0] = 1.0 - c.crop.rect[0] - c.crop.rect[2];
             c.crop.angle = -c.crop.angle;
+            c.crop.horizontal = -c.crop.horizontal;
         }
         set_angle(ui);
         request(ui);
@@ -2166,8 +2414,52 @@ fn connect_crop(ui: &Rc<Ui>) {
             if let Some(c) = ui.state.borrow_mut().cropping.as_mut() {
                 c.horizon = b.is_active();
             }
+            if b.is_active() {
+                ui.crop.guided.set_active(false);
+            }
         }
     });
+    let weak = Rc::downgrade(ui);
+    t.guided.connect_toggled(move |b| {
+        if let Some(ui) = weak.upgrade() {
+            if let Some(c) = ui.state.borrow_mut().cropping.as_mut() {
+                c.guided = b.is_active();
+                c.selected = None;
+            }
+            if b.is_active() {
+                ui.crop.horizon.set_active(false);
+            }
+            ui.crop.frame.queue_draw();
+        }
+    });
+    // the perspective, scale and aspect bars write into the crop being drawn, as the tilt does
+    for (i, (scale, _, _, _, _, default)) in t.bars.iter().enumerate() {
+        let weak = Rc::downgrade(ui);
+        scale.connect_value_changed(move |s| {
+            let Some(ui) = weak.upgrade() else { return };
+            if ui.state.borrow().quiet {
+                return;
+            }
+            let (_, value, _, set, shown, _) = &ui.crop.bars[i];
+            if let Some(c) = ui.state.borrow_mut().cropping.as_mut() {
+                set(&mut c.crop, s.value() as f32);
+            }
+            value.set_text(&shown(s.value() as f32));
+            refit(&ui);
+            request(&ui);
+        });
+        let scale = scale.clone();
+        let default = *default as f64;
+        double_click::on_double_click(&scale.clone(), move |_, _| scale.set_value(default));
+    }
+    for (button, mode) in t.autos.iter().zip([revela_ajustes::Perspective::Level, revela_ajustes::Perspective::Vertical, revela_ajustes::Perspective::Full]) {
+        let weak = Rc::downgrade(ui);
+        button.connect_clicked(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                auto_perspective(&ui, mode);
+            }
+        });
+    }
 
     let weak = Rc::downgrade(ui);
     t.frame.set_draw_func(move |_, cr, w, h| {
@@ -2175,7 +2467,11 @@ fn connect_crop(ui: &Rc<Ui>) {
         let st = ui.state.borrow();
         let Some(c) = &st.cropping else { return };
         let (cw, ch) = c.crop.canvas(st.size.0, st.size.1);
-        crop_tool::draw(cr, &c.crop, crop_tool::placed(w as f64, h as f64, cw, ch));
+        let place = crop_tool::placed(w as f64, h as f64, cw, ch);
+        crop_tool::draw(cr, &c.crop, place);
+        if c.guided {
+            crop_tool::draw_guides(cr, &c.crop, st.history.current().lens.distortion, st.size, place, c.selected);
+        }
         if let Some([x0, y0, x1, y1]) = c.line {
             cr.set_source_rgb(1.0, 0.85, 0.2);
             cr.set_line_width(2.0);
@@ -2189,9 +2485,24 @@ fn connect_crop(ui: &Rc<Ui>) {
     drag.connect_drag_begin(move |_, x, y| {
         let Some(ui) = weak.upgrade() else { return };
         let place = frame_place(&ui);
+        let distortion = ui.state.borrow().history.current().lens.distortion;
         let mut st = ui.state.borrow_mut();
+        let size = st.size;
         let Some(c) = st.cropping.as_mut() else { return };
-        if c.horizon {
+        if c.guided {
+            match crop_tool::guide_hit(&c.crop, distortion, size, place, x, y) {
+                Some(crop_tool::GuideHit::End(i, end)) => (c.selected, c.guide_drag) = (Some(i), Some((i, end, (x, y)))),
+                Some(crop_tool::GuideHit::Line(i)) => c.selected = Some(i),
+                None if (c.crop.guide_count as usize) < revela_ajustes::GUIDES => {
+                    let p = crop_tool::guide_point(&c.crop, distortion, size, place, x, y);
+                    let i = c.crop.guide_count as usize;
+                    c.crop.guides[i] = [p[0], p[1], p[0], p[1]];
+                    c.crop.guide_count += 1;
+                    (c.selected, c.guide_drag) = (Some(i), Some((i, crop_tool::End::B, (x, y))));
+                }
+                None => c.selected = None,
+            }
+        } else if c.horizon {
             c.line = Some([x, y, x, y]);
         } else if let Some(g) = crop_tool::grab(&c.crop, place, x, y) {
             c.drag = Some((g, c.crop, (x, y)));
@@ -2202,15 +2513,23 @@ fn connect_crop(ui: &Rc<Ui>) {
         let Some(ui) = weak.upgrade() else { return };
         let place = frame_place(&ui);
         let ratio = current_ratio(&ui);
+        let distortion = ui.state.borrow().history.current().lens.distortion;
         {
             let mut st = ui.state.borrow_mut();
             let size = st.size;
             let Some(c) = st.cropping.as_mut() else { return };
-            if let Some(l) = c.line.as_mut() {
+            if let Some((i, end, from)) = c.guide_drag {
+                let p = crop_tool::guide_point(&c.crop, distortion, size, place, from.0 + dx, from.1 + dy);
+                let g = &mut c.crop.guides[i];
+                match end {
+                    crop_tool::End::A => (g[0], g[1]) = (p[0], p[1]),
+                    crop_tool::End::B => (g[2], g[3]) = (p[0], p[1]),
+                }
+            } else if let Some(l) = c.line.as_mut() {
                 l[2] = l[0] + dx;
                 l[3] = l[1] + dy;
             } else if let Some((g, start, from)) = c.drag {
-                if let Some(out) = crop_tool::dragged(&start, g, ratio, size, place, from, dx, dy) {
+                if let Some(out) = crop_tool::dragged(&start, g, ratio, size, distortion, place, from, dx, dy) {
                     c.crop = out;
                 }
             }
@@ -2220,6 +2539,30 @@ fn connect_crop(ui: &Rc<Ui>) {
     let weak = Rc::downgrade(ui);
     drag.connect_drag_end(move |_, _, _| {
         let Some(ui) = weak.upgrade() else { return };
+        let place = frame_place(&ui);
+        let distortion = ui.state.borrow().history.current().lens.distortion;
+        let guided = {
+            let mut st = ui.state.borrow_mut();
+            let size = st.size;
+            let Some(c) = st.cropping.as_mut() else { return };
+            match c.guide_drag.take() {
+                Some((i, _, _)) => {
+                    // a slip of the hand is not a line
+                    let g = c.crop.guides[i];
+                    let a = crop_tool::guide_pixel(&c.crop, distortion, size, place, [g[0], g[1]]);
+                    let b = crop_tool::guide_pixel(&c.crop, distortion, size, place, [g[2], g[3]]);
+                    if (b.0 - a.0).hypot(b.1 - a.1) < crop_tool::SHORTEST_GUIDE {
+                        crop_tool::remove_guide(&mut c.crop, i);
+                        c.selected = None;
+                    }
+                    true
+                }
+                None => false,
+            }
+        };
+        if guided {
+            solve_guides(&ui);
+        }
         let leveled = {
             let mut st = ui.state.borrow_mut();
             let Some(c) = st.cropping.as_mut() else { return };
@@ -2262,14 +2605,15 @@ fn current_ratio(ui: &Rc<Ui>) -> Option<f32> {
 /// The frame made as large as its shape allows, then kept inside the straightened photo.
 fn reshape(ui: &Rc<Ui>) {
     let ratio = current_ratio(ui);
+    let k = ui.state.borrow().history.current().lens.distortion;
     {
         let mut st = ui.state.borrow_mut();
         let (w, h) = st.size;
         let Some(c) = st.cropping.as_mut() else { return };
         match ratio {
-            Some(r) => c.crop.set_ratio(Some(r), w, h),
+            Some(r) => c.crop.set_ratio(Some(r), w, h, k),
             // Free: keep the shape drawn, only pull it inside.
-            None => c.crop.fit_inside(w, h),
+            None => c.crop.fit_inside(w, h, k),
         }
     }
     ui.crop.frame.queue_draw();
@@ -2277,19 +2621,91 @@ fn reshape(ui: &Rc<Ui>) {
 
 /// After a new tilt: the frame the person drew stays, only shrunk if it would show past the photo.
 fn refit(ui: &Rc<Ui>) {
+    let k = ui.state.borrow().history.current().lens.distortion;
     {
         let mut st = ui.state.borrow_mut();
         let (w, h) = st.size;
         let Some(c) = st.cropping.as_mut() else { return };
-        c.crop.fit_inside(w, h);
+        c.crop.fit_inside(w, h, k);
     }
     ui.crop.frame.queue_draw();
 }
 
+/// The tilt and the perspective that stand the guide lines up, found anew from the lines (the answer does
+/// not depend on where the bars were), then the frame pulled inside the photo.
+fn solve_guides(ui: &Rc<Ui>) {
+    let k = ui.state.borrow().history.current().lens.distortion;
+    {
+        let mut st = ui.state.borrow_mut();
+        let (w, h) = st.size;
+        let Some(c) = st.cropping.as_mut() else { return };
+        if let Some(mut fit) = revela_ajustes::fit_guides(&c.crop, k, w, h) {
+            fit.fit_inside(w, h, k);
+            c.crop = fit;
+        }
+    }
+    set_angle(ui);
+    ui.crop.frame.queue_draw();
+    request(ui);
+}
+
+/// Delete in the crop tool: takes the chosen guide line away.
+fn guide_delete(ui: &Rc<Ui>) {
+    let done = {
+        let mut st = ui.state.borrow_mut();
+        let Some(c) = st.cropping.as_mut() else { return };
+        match (c.guided, c.selected.take()) {
+            (true, Some(i)) => {
+                crop_tool::remove_guide(&mut c.crop, i);
+                true
+            }
+            _ => false,
+        }
+    };
+    if done {
+        solve_guides(ui);
+    }
+}
+
+/// Auto perspective: the straight lines of the photo found and stood up, as far as `mode` goes. In the crop
+/// tool it fills the bars; outside it, it is a step of the history of its own.
+fn auto_perspective(ui: &Rc<Ui>, mode: revela_ajustes::Perspective) {
+    if ui.state.borrow().photo.is_none() {
+        return;
+    }
+    // the perspective is the Pro's: the Simple mode gains nothing
+    set_mode(ui, simple::Mode::Pro);
+    settle(ui);
+    let cropping = ui.state.borrow().cropping.is_some();
+    let mut now = ui.state.borrow().history.current().clone();
+    if let Some(c) = &ui.state.borrow().cropping {
+        now.crop = c.crop;
+    }
+    // shortcut: waits on the render thread, as Auto does; the lines come from a small copy, a few milliseconds.
+    let Ok(out) = ui.state.borrow().worker.perspective(now.clone(), mode).recv() else { return };
+    if cropping {
+        if let Some(c) = ui.state.borrow_mut().cropping.as_mut() {
+            c.crop = out.crop;
+        }
+        set_angle(ui);
+        ui.crop.frame.queue_draw();
+        request(ui);
+    } else if out != *ui.state.borrow().history.current() {
+        changed(ui, out);
+        settle(ui);
+        set_sliders(ui);
+    }
+}
+
+/// The tilt and the perspective bars set to the crop being drawn.
 fn set_angle(ui: &Rc<Ui>) {
-    let a = ui.state.borrow().cropping.as_ref().map(|c| c.crop.angle).unwrap_or(0.0);
+    let crop = ui.state.borrow().cropping.as_ref().map(|c| c.crop).unwrap_or_default();
     ui.state.borrow_mut().quiet = true;
-    ui.crop.angle.set_value(a as f64);
+    ui.crop.angle.set_value(crop.angle as f64);
+    for (scale, value, get, _, shown, _) in &ui.crop.bars {
+        scale.set_value(get(&crop) as f64);
+        value.set_text(&shown(get(&crop)));
+    }
     ui.state.borrow_mut().quiet = false;
 }
 
@@ -2302,12 +2718,13 @@ fn begin_crop(ui: &Rc<Ui>) {
     let crop = ui.state.borrow().history.current().crop;
     // The crop tool works on the fitted picture.
     ui.state.borrow_mut().zoom = None;
-    ui.state.borrow_mut().cropping = Some(Cropping { crop, drag: None, horizon: false, line: None });
+    ui.state.borrow_mut().cropping = Some(Cropping { crop, drag: None, horizon: false, line: None, guided: false, selected: None, guide_drag: None });
     // A photo not cropped yet starts with its own shape; a cropped one keeps the shape it has.
     ui.crop.flipped.set(false);
     ui.crop.ratio.set_selected(if crop.is_identity() { 0 } else { 1 });
     set_angle(ui);
     ui.crop.horizon.set_active(false);
+    ui.crop.guided.set_active(false);
     ui.crop.start.set_visible(false);
     ui.crop.tabs.set_visible_child_name("recortar");
     ui.crop.tools.set_visible(true);
@@ -2330,6 +2747,15 @@ fn end_crop(ui: &Rc<Ui>, keep: bool) {
     } else {
         request(ui);
     }
+}
+
+/// The name of a group of controls inside a section.
+fn caption(text: &str) -> gtk::Label {
+    let label = gtk::Label::new(Some(text));
+    label.add_css_class("grupo");
+    label.set_xalign(0.0);
+    label.set_margin_top(8);
+    label
 }
 
 /// A short line that explains, under what it explains.

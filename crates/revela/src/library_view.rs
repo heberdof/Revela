@@ -1822,6 +1822,298 @@ mod probe {
         let _ = std::fs::remove_dir_all(&root);
     }
 
+    /// The scopes and the palette in the real window, with a synthetic photo (black, a ramp, white): J paints
+    /// the picture shown and not the edits, the triangles light and flip, W swaps the histogram for the
+    /// waveform and its two views are remembered, Ctrl+K finds by pieces of words without accents and leads
+    /// to a section, a look and a mode. Pictures of the warning on, of the RGB waveform and of the palette with
+    /// a search typed when `REVELA_PROBE_PNG_WINDOW` is set.
+    #[test]
+    #[ignore = "a proof for the script, needs a display of its own and a GPU"]
+    fn the_scopes_and_palette_flow() {
+        use crate::scopes::{Clip, Mode as Scope};
+        let root = PathBuf::from(std::env::var("REVELA_PROBE_PHOTOS").expect("REVELA_PROBE_PHOTOS"));
+        make_plain(&root, 3);
+        image::RgbImage::from_fn(480, 320, |x, _| {
+            let v = if x < 120 { 0 } else if x >= 360 { 255 } else { ((x - 120) * 255 / 240) as u8 };
+            image::Rgb([v, v, v])
+        })
+        .save(root.join("clip-00.png"))
+        .unwrap();
+        gtk::init().unwrap();
+        crate::theme::start();
+        crate::i18n::init();
+        let app = gtk::Application::builder().application_id("org.koema.Revela.Probe").flags(gio::ApplicationFlags::NON_UNIQUE).build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let ui = crate::build(&app);
+        let name = |n: &str| std::ffi::OsString::from(format!("{}-{n}.png", std::env::var("REVELA_PROBE_PNG_WINDOW").unwrap_or_default().trim_end_matches(".png")));
+        let shot = |n: &str| {
+            if std::env::var_os("REVELA_PROBE_PNG_WINDOW").is_some() {
+                let window = ui.window.clone();
+                wait("a window with a size", Duration::from_secs(30), || window.width() > 0 && window.height() > 0);
+                settle(1500);
+                picture(&window, &name(n));
+            }
+        };
+        let no = gdk::ModifierType::empty();
+        let key = |k: gdk::Key| crate::on_key(&ui, k, no);
+        let act = |n: &str| gio::prelude::ActionGroupExt::activate_action(&ui.window, n, None);
+        let now = || ui.state.borrow().history.current().clone();
+        // a pixel of the picture on the screen, as the window shows it
+        let pixel = |x: i32, y: i32| {
+            let tex = ui.picture.paintable().and_downcast::<gdk::Texture>().expect("a picture");
+            let mut down = gdk::TextureDownloader::new(&tex);
+            down.set_format(gdk::MemoryFormat::R8g8b8a8);
+            let (bytes, stride) = down.download_bytes();
+            let at = y.min(tex.height() - 1) as usize * stride + x.min(tex.width() - 1) as usize * 4;
+            [bytes[at], bytes[at + 1], bytes[at + 2]]
+        };
+        let (left, right) = (|| pixel(2, 100), || pixel(10_000, 100));
+        let config = glib::user_config_dir().join("revela").join("escopo.toml");
+        let before = crate::scopes::load_mode(&config);
+        ui.window.set_default_size(1134, 768);
+
+        // no photo: what needs one is not listed
+        crate::set_mode(&ui, crate::simple::Mode::Pro);
+        let ids: Vec<String> = crate::palette::entries(&ui).into_iter().map(|e| e.id).collect();
+        assert!(ids.contains(&"action:open".to_owned()) && !ids.contains(&"action:export".to_owned()) && !ids.iter().any(|i| i.starts_with("look:") || i.starts_with("panel:")), "{ids:?}");
+
+        crate::open_photo(&ui, root.join("clip-00.png"));
+        wait("the photo", Duration::from_secs(60), || ui.state.borrow().photo.is_some());
+        wait("the picture", Duration::from_secs(60), || ui.stack.visible_child_name().as_deref() == Some("foto"));
+        // everything that is not black is brought to white by the exposure, so the ends are certain
+        let mut e = now();
+        e.exposure = 2.0;
+        crate::changed(&ui, e);
+        crate::settle(&ui);
+        wait("the ends of the scale", Duration::from_secs(60), || ui.scopes.lit() == (true, true));
+        wait("the picture with the edit", Duration::from_secs(60), || right() == [255, 255, 255]);
+        assert_eq!(left(), [0, 0, 0]);
+
+        // J: red on the blown, blue on the crushed, on the screen only
+        assert_eq!(key(gdk::Key::j), glib::Propagation::Stop);
+        assert_eq!(ui.scopes.clip(), Clip { blacks: true, whites: true });
+        wait("the warning on the picture", Duration::from_secs(60), || left() == [0, 80, 255] && right() == [255, 0, 0]);
+        assert_eq!(now().exposure, 2.0, "the edits are the same");
+        shot("clipping");
+        key(gdk::Key::j);
+        wait("the warning off", Duration::from_secs(60), || left() == [0, 0, 0] && right() == [255, 255, 255]);
+        // the split view and the original carry it too: the original has no blown right half
+        ui.scopes.flip(false);
+        wait("only the blown half", Duration::from_secs(60), || left() == [0, 0, 0] && right() == [255, 0, 0]);
+        assert_eq!(ui.scopes.clip(), Clip { blacks: false, whites: true });
+        key(gdk::Key::y);
+        wait("the split view with the warning", Duration::from_secs(60), || right() == [255, 0, 0]);
+        key(gdk::Key::y);
+        key(gdk::Key::j);
+        assert_eq!(ui.scopes.clip(), Clip::default(), "J turns both off when one is on");
+        wait("the warning off again", Duration::from_secs(60), || right() == [255, 255, 255]);
+        println!("PROOF J paints the blown red and the crushed blue on the picture shown, only there; the triangles lit by the photo flip the halves");
+
+        // W: the waveform in place of the histogram, Light then RGB, remembered
+        ui.scopes.set_mode(Scope::Histogram);
+        ui.scopes.set_mode(Scope::Light);
+        ui.scopes.set_mode(Scope::Histogram);
+        assert_eq!(key(gdk::Key::w), glib::Propagation::Stop);
+        assert_eq!(ui.scopes.mode(), Scope::Light);
+        assert_eq!(crate::scopes::load_mode(&config), (Scope::Light, Scope::Light));
+        ui.scopes.set_mode(Scope::Rgb);
+        assert_eq!(crate::scopes::load_mode(&config), (Scope::Rgb, Scope::Rgb));
+        shot("onda-rgb");
+        key(gdk::Key::w);
+        assert_eq!(ui.scopes.mode(), Scope::Histogram);
+        assert_eq!(crate::scopes::load_mode(&config), (Scope::Histogram, Scope::Rgb), "the view is kept for the next time");
+        key(gdk::Key::w);
+        assert_eq!(ui.scopes.mode(), Scope::Rgb, "W comes back to the view last used");
+        println!("PROOF W swaps the histogram for the waveform, Light and RGB, and the choice is remembered");
+
+        // Ctrl+K: "satur" leads to the Colour section, even from the Simple mode
+        let target = |section: &str, name: &str| ui.targets.iter().find(|t| t.section == gettext(section) && t.name == gettext(name)).unwrap_or_else(|| panic!("{section}/{name}"));
+        let colour = target("Cor", "Cor").expander.clone();
+        let saturation = format!("panel:{}", target("Cor", "Saturação").id);
+        colour.set_expanded(false);
+        act("palette");
+        assert!(ui.palette.is_open());
+        ui.palette.set_query("satur");
+        assert_eq!(ui.palette.ids()[0], saturation, "{:?}", ui.palette.names());
+        shot("paleta");
+        ui.palette.activate();
+        assert!(!ui.palette.is_open());
+        wait("the section open", Duration::from_secs(10), || colour.is_expanded());
+        assert_eq!(crate::palette::load_recents(&glib::user_config_dir().join("revela").join("recentes.toml")).first(), Some(&saturation));
+        // without accents, by a piece of a word; the last used leads
+        act("palette");
+        ui.palette.set_query("saturacao");
+        assert!(ui.palette.names().iter().all(|n| crate::palette::fold(n).contains("satur") || ["Cor", "HSL"].contains(&n.as_str())), "{:?}", ui.palette.names());
+        ui.palette.set_query("exp");
+        let names = ui.palette.names();
+        assert!(names.contains(&"Exposição".to_owned()) && names.contains(&"Exportar".to_owned()), "{names:?}");
+        ui.palette.close();
+        // a look, by its name
+        let look = &revela_ajustes::looks()[0];
+        act("palette");
+        ui.palette.set_query(&gettext(&look.name));
+        assert_eq!(ui.palette.ids()[0], format!("look:{}", look.id), "{:?}", ui.palette.names());
+        ui.palette.activate();
+        assert_eq!(now().look.as_ref().map(|l| l.id.clone()), Some(look.id.clone()));
+        // Simple mode: a section of the panel takes the window to the Pro
+        crate::set_mode(&ui, crate::simple::Mode::Simple);
+        act("palette");
+        ui.palette.set_query("curva");
+        assert_eq!(ui.palette.ids()[0], format!("panel:{}", target("Curva", "Curva").id));
+        ui.palette.activate();
+        assert_eq!(ui.mode.get(), crate::simple::Mode::Pro);
+        // Esc closes; the keys typed in the palette are not the window's
+        act("palette");
+        assert_eq!(key(gdk::Key::j), glib::Propagation::Proceed);
+        assert_eq!(ui.scopes.clip(), Clip::default());
+        ui.palette.close();
+        // the Library has no photo's sections or looks
+        crate::show_view(&ui, true);
+        let ids: Vec<String> = crate::palette::entries(&ui).into_iter().map(|e| e.id).collect();
+        assert!(!ids.iter().any(|i| i.starts_with("look:") || i.starts_with("panel:") || i == "action:clipping"), "{ids:?}");
+        crate::show_view(&ui, false);
+        println!("PROOF Ctrl+K finds without accents and by pieces, goes to a section, a look and the Pro; the last used leads; the Library offers none of the photo's");
+        ui.scopes.set_mode(before.1);
+        ui.scopes.set_mode(before.0);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The lens and the perspective in the real window, with a synthetic photo of a building seen from
+    /// below and a little tilted (dark uprights that lean in toward the top, level bars, all turned a few
+    /// degrees): the Auto Vertical fills the bars, two lines drawn in the Guided perspective stand the
+    /// uprights up, Delete takes a line away, the Lens section's Distortion and Vinheta da lente are set
+    /// and Ctrl+Z takes them back. Pictures of the Lens section (`-lente`), of the crop tool with the
+    /// lines drawn (`-guiada`) and after the Auto (`-auto`) when `REVELA_PROBE_PNG_WINDOW` is set.
+    #[test]
+    #[ignore = "a proof for the script, needs a display of its own and a GPU"]
+    fn the_lens_and_perspective_flow() {
+        use revela_ajustes::Perspective;
+        let root = PathBuf::from(std::env::var("REVELA_PROBE_PHOTOS").expect("REVELA_PROBE_PHOTOS"));
+        make_plain(&root, 1);
+        // the building: uprights leaning in 25% toward the top, four level bars, all turned 3 degrees
+        let (w, h) = (900u32, 600u32);
+        let turn = |p: (f32, f32)| {
+            let (s, c) = 3.0f32.to_radians().sin_cos();
+            let (x, y) = (p.0 - w as f32 / 2.0, p.1 - h as f32 / 2.0);
+            (x * c - y * s + w as f32 / 2.0, x * s + y * c + h as f32 / 2.0)
+        };
+        let mut lines = vec![];
+        for i in 0..6 {
+            let xb = 150.0 + i as f32 * 120.0;
+            lines.push((turn((xb, 560.0)), turn((w as f32 / 2.0 + (xb - w as f32 / 2.0) * 0.75, 40.0))));
+        }
+        for j in 0..4 {
+            let y = 150.0 + j as f32 * 110.0;
+            let k = 1.0 - 0.25 * (560.0 - y) / 520.0;
+            lines.push((turn((w as f32 / 2.0 - 375.0 * k, y)), turn((w as f32 / 2.0 + 375.0 * k, y))));
+        }
+        image::RgbImage::from_fn(w, h, |x, y| {
+            let p = (x as f32 + 0.5, y as f32 + 0.5);
+            let d = lines
+                .iter()
+                .map(|&(a, b)| {
+                    let (dx, dy) = (b.0 - a.0, b.1 - a.1);
+                    let t = (((p.0 - a.0) * dx + (p.1 - a.1) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                    (p.0 - a.0 - t * dx).hypot(p.1 - a.1 - t * dy)
+                })
+                .fold(f32::MAX, f32::min);
+            let v = (30.0 + 200.0 * ((d - 0.25) / 1.0).clamp(0.0, 1.0)) as u8;
+            image::Rgb([v, v, v])
+        })
+        .save(root.join("building-00.png"))
+        .unwrap();
+        gtk::init().unwrap();
+        crate::theme::start();
+        crate::i18n::init();
+        let app = gtk::Application::builder().application_id("org.koema.Revela.Probe").flags(gio::ApplicationFlags::NON_UNIQUE).build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let ui = crate::build(&app);
+        let name = |n: &str| std::ffi::OsString::from(format!("{}-{n}.png", std::env::var("REVELA_PROBE_PNG_WINDOW").unwrap_or_default().trim_end_matches(".png")));
+        let shot = |n: &str| {
+            if std::env::var_os("REVELA_PROBE_PNG_WINDOW").is_some() {
+                let window = ui.window.clone();
+                wait("a window with a size", Duration::from_secs(30), || window.width() > 0 && window.height() > 0);
+                settle(1500);
+                picture(&window, &name(n));
+            }
+        };
+        let no = gdk::ModifierType::empty();
+        let now = || ui.state.borrow().history.current().clone();
+        let cropping = || ui.state.borrow().cropping.as_ref().map(|c| c.crop).expect("the crop tool is open");
+        ui.window.set_default_size(1134, 768);
+        crate::set_mode(&ui, crate::simple::Mode::Pro);
+        crate::open_photo(&ui, root.join("building-00.png"));
+        wait("the photo", Duration::from_secs(60), || ui.state.borrow().photo.is_some());
+        wait("the picture", Duration::from_secs(60), || ui.stack.visible_child_name().as_deref() == Some("foto"));
+
+        // the crop tool, then Auto Vertical: the tilt and the vertical bar are filled, the horizontal one is not
+        crate::begin_crop(&ui);
+        assert!(ui.state.borrow().cropping.is_some());
+        assert_eq!(cropping().vertical, 0.0);
+        crate::auto_perspective(&ui, Perspective::Vertical);
+        let auto = cropping();
+        assert!(auto.angle.abs() > 1.0 && auto.vertical.abs() > 0.05 && auto.horizontal == 0.0, "{auto:?}");
+        assert!((ui.crop.bars[0].0.value() as f32 - auto.vertical).abs() < 0.011, "the bar shows what was found");
+        wait("the picture after the Auto", Duration::from_secs(60), || ui.picture.paintable().is_some());
+        shot("auto");
+
+        // the Guided perspective: two lines along the leaning uprights, drawn as the person would (the first
+        // and the last), stand them up
+        crate::end_crop(&ui, false);
+        crate::begin_crop(&ui);
+        ui.crop.guided.set_active(true);
+        {
+            let mut st = ui.state.borrow_mut();
+            let c = st.cropping.as_mut().expect("the crop tool");
+            let p = |x: f32, y: f32| [x / w as f32, y / h as f32];
+            let (a, b) = (turn((150.0, 560.0)), turn((w as f32 / 2.0 - 300.0 * 0.75, 40.0)));
+            let (c2, d) = (turn((750.0, 560.0)), turn((w as f32 / 2.0 + 300.0 * 0.75, 40.0)));
+            c.crop.guides[0] = [p(a.0, a.1)[0], p(a.0, a.1)[1], p(b.0, b.1)[0], p(b.0, b.1)[1]];
+            c.crop.guides[1] = [p(c2.0, c2.1)[0], p(c2.0, c2.1)[1], p(d.0, d.1)[0], p(d.0, d.1)[1]];
+            c.crop.guide_count = 2;
+            c.selected = Some(1);
+        }
+        crate::solve_guides(&ui);
+        let guided = cropping();
+        assert!(guided.vertical.abs() > 0.05 && guided.guide_count == 2, "{guided:?}");
+        shot("guiada");
+        // Delete takes the chosen line away and the answer is found again from the one left
+        crate::on_key(&ui, gdk::Key::Delete, no);
+        assert_eq!(cropping().guide_count, 1);
+        crate::on_key(&ui, gdk::Key::Escape, no);
+        assert!(ui.state.borrow().cropping.is_none());
+        assert_eq!(now().crop.guide_count, 0, "Esc drops what was drawn");
+
+        // keep a crop with the Auto, then the Lens section: Distortion and the lens's vignette, one step each
+        let before = now();
+        crate::auto_perspective(&ui, Perspective::Full);
+        crate::settle(&ui);
+        assert_ne!(now().crop, before.crop, "the Auto outside the crop tool is a step of its own");
+        let kept = now();
+        let mut e = now();
+        e.lens.distortion = -0.4;
+        e.lens.vignette = 0.5;
+        crate::changed(&ui, e);
+        crate::settle(&ui);
+        assert_eq!((now().lens.distortion, now().lens.vignette), (-0.4, 0.5));
+        let section = ui.targets.iter().find(|t| t.section == gettext("Lente") && t.name == gettext("Lente")).expect("the Lens section").expander.clone();
+        section.set_expanded(false);
+        gio::prelude::ActionGroupExt::activate_action(&ui.window, "palette", None);
+        ui.palette.set_query("lente");
+        ui.palette.activate();
+        wait("the Lens section open", Duration::from_secs(10), || section.is_expanded());
+        assert!(!ui.lens.camera.is_sensitive() && ui.lens.hint.is_visible(), "a PNG carries no calibration: the switch is off and says why");
+        shot("lente");
+        // Ctrl+Z (the same step the key does) takes the Lens edits back, one at a time
+        crate::step(&ui, true);
+        assert_eq!(now().lens, kept.lens);
+        assert_eq!(now().crop, kept.crop);
+        crate::step(&ui, true);
+        assert_eq!(now().crop, before.crop, "and then the Auto");
+        println!("PROOF the Auto Vertical fills the bars, two guide lines stand the uprights up, Delete takes one away, the Lens section's edits and the Auto undo one step at a time");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
     /// The strip of Revelar and the Cull in the real window, with 50 synthetic photos and the keys only:
     /// the 50 are chosen in the Cull and their marks read back from the files; the strip's arrows, marks
     /// and key to hide it; the Cull from Revelar; a photo opened from outside the Library.

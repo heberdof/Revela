@@ -30,6 +30,7 @@ fn name_of(s: Section) -> String {
         Section::Hsl => gettext("HSL"),
         Section::Grading => gettext("Color grading"),
         Section::Detail => gettext("Detalhe"),
+        Section::Lens => gettext("Lente"),
         Section::Effects => gettext("Efeitos"),
         Section::Look => gettext("Look"),
         Section::Crop => gettext("Recorte e endireitar"),
@@ -253,6 +254,7 @@ fn reload_open<'a>(ui: &Rc<Ui>, touched: impl Iterator<Item = &'a Path>) {
         crate::set_sliders(ui);
         crate::request(ui);
         crate::thumbnails(ui);
+        crate::sync_source(ui);
     }
 }
 

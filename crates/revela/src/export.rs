@@ -95,7 +95,8 @@ pub fn run_batch(
 /// Develops one photo of a batch on `worker`, with the edits saved for it (none: as it is).
 pub fn develop(worker: &revela_render::Worker, data: &Path, long_edge: Option<u32>, path: &Path) -> Result<(Exported, Option<Vec<u8>>), String> {
     let edits = revela_ajustes::EditsFile::new(path, data).load().map_err(|e| e.to_string())?.unwrap_or_default();
-    let photo = revela_abrir::open(path).map_err(|e| e.to_string())?;
+    // the camera's lens correction is part of how the file is opened
+    let photo = revela_abrir::open_with(path, edits.lens.camera).map_err(|e| e.to_string())?;
     let scene = photo.kind == revela_abrir::Kind::Raw;
     worker.set_photo(photo.width, photo.height, photo.orientation, photo.base_exposure, scene, photo.rgb);
     let picture = worker.export(edits, long_edge).recv().map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;

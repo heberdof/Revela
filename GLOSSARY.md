@@ -85,6 +85,42 @@ _Avoid_: comparar (como nome do modo)
 As fotos selecionadas todas juntas num mosaico, para ver a série de uma vez.
 _Avoid_: mosaico (como nome do modo), visão geral
 
+**Aviso de clipping**:
+A tecla J pinta a foto na tela: vermelho onde um canal chegou ao branco, azul onde todos chegaram ao preto. Não muda os Ajustes nem a exportação. Os dois triângulos do histograma ligam cada lado e acendem quando a foto tem pixels naquele extremo.
+_Avoid_: estouro, zebra
+
+**Forma de onda**:
+O quadro do histograma trocado, pela tecla W, por um gráfico da foto coluna a coluna, da esquerda para a direita: Luz (a luminância) ou RGB (os três canais lado a lado).
+_Avoid_: waveform (em português), osciloscópio
+
+**Paleta de comandos**:
+A caixa de busca do Ctrl K, no alto da janela: acha ações, vistas, looks, predefinições e seções ou controles do painel, sem acento e por pedaço de palavra, com o atalho de cada um à vista.
+_Avoid_: menu de comandos, barra de busca
+
+**Lente**:
+A seção do painel com a correção do que a lente faz na foto: a correção que a própria câmera grava no RAW (um interruptor que só vale para o arquivo que a traz, e que revela a foto de novo), a Distorção, a Vinheta da lente e as Franjas. Em inglês, Lens; em espanhol, Lente.
+_Avoid_: correção de lente (como nome da seção), banco de lentes (o Revela não tem)
+
+**Distorção**:
+O quanto a lente curva as linhas retas: de -100 (corrige o barril, em que as bordas estufam) a 100 (corrige a almofada, em que se afundam). Em inglês, Distortion; em espanhol, Distorsión.
+_Avoid_: aberração (é outra coisa)
+
+**Vinheta da lente**:
+O escurecimento dos cantos que a própria lente faz, que a Quantidade clareia ou escurece e o Ponto médio decide onde começa. Fica centrada no meio da foto antes do recorte, ao contrário da Vinheta dos Efeitos, que segue o recorte. Em inglês, Lens vignette; em espanhol, Viñeta de la lente.
+_Avoid_: vinheta (sozinha: é a dos Efeitos)
+
+**Franjas**:
+A cor falsa, roxa ou verde, que aparece nas bordas de alto contraste. Roxo e Verde tiram cada uma, só junto das bordas, e o Automático escolhe quanto medindo as bordas da foto. Em inglês, Fringes; em espanhol, Franjas.
+_Avoid_: aberração cromática (é a causa, não o que se vê), halo
+
+**Perspectiva**:
+No Recortar, as barras Vertical, Horizontal, Escala e Proporção, que deformam a foto como uma câmera deslocada faria, e o Auto e a Guiada, que as acham sozinhos. Guarda-se junto com o recorte. Em inglês, Perspective; em espanhol, Perspectiva.
+_Avoid_: keystone, correção de linhas
+
+**Guiada**:
+A perspectiva por linhas desenhadas pela pessoa: até 4 linhas sobre a foto, que ela move pelas pontas ou apaga com Delete; as mais em pé viram verticais e as mais deitadas viram horizontais, e o Revela acha o giro e a perspectiva que as endireitam. Em inglês, Guided; em espanhol, Guiada.
+_Avoid_: manual
+
 ## Termos nos três idiomas
 
 | pt-BR | en | es |
@@ -127,6 +163,12 @@ _Avoid_: mosaico (como nome do modo), visão geral
 | Vinheta | Vignette | Viñeta |
 | Recortar | Crop | Recortar |
 | Endireitar | Straighten | Enderezar |
+| Lente | Lens | Lente |
+| Distorção | Distortion | Distorsión |
+| Vinheta da lente | Lens vignette | Viñeta de la lente |
+| Franjas | Fringes | Franjas |
+| Perspectiva | Perspective | Perspectiva |
+| Guiada | Guided | Guiada |
 | Antes e depois | Before and after | Antes y después |
 | Exportar | Export | Exportar |
 | Desfazer / Refazer | Undo / Redo | Deshacer / Rehacer |
@@ -153,6 +195,9 @@ _Avoid_: mosaico (como nome do modo), visão geral
 | Cull | Cull | Cull |
 | Compare | Compare | Compare |
 | Survey | Survey | Survey |
+| Aviso de clipping | Clipping warning | Aviso de recorte |
+| Forma de onda | Waveform | Forma de onda |
+| Paleta de comandos | Command palette | Paleta de comandos |
 
 Os nomes próprios dos 28 looks entram aqui quando cada família for aprovada pelo dono.
 

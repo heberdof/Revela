@@ -101,6 +101,19 @@
 /* The histogram and the curve lie on the card of the palette. */
 .revela .grafico { background: @koema_card; border-radius: 8px; color: @koema_text; }
 
+/* The two views of the waveform, small, in the corner of the frame: words, the chosen one marked. */
+.revela .seletor-onda button { min-height: 18px; min-width: 0; padding: 0 6px; font-size: 11px; border-radius: 4px; color: @koema_dimmed; }
+.revela .seletor-onda button:checked { color: @koema_text; background: alpha(@koema_text, 0.12); }
+
+/* The command palette: a band under the bar of tools, on the surface of the columns, set apart by a
+ * hairline; no shadow, no pills. The chosen line is marked as the chosen look is, by the accent. */
+.revela .paleta { background: @koema_background; color: @koema_text; border: 1px solid @revela_linha; border-radius: 8px; margin-top: 52px; padding: 8px; box-shadow: none; }
+.revela .paleta list, .revela .paleta scrolledwindow { background: none; }
+.revela .paleta row { padding: 6px 8px; border-radius: 4px; min-height: 20px; }
+.revela .paleta row:hover { background: alpha(@koema_text, 0.06); }
+.revela .paleta row:selected { background: alpha(@koema_accent, 0.18); color: @koema_text; }
+.revela .paleta .pouco { color: @koema_dimmed; font-size: 12px; font-feature-settings: "tnum"; }
+
 /* The looks: a contact sheet of the photo, two to a row, the name under each. */
 .revela .faixa, .revela .faixa > viewport { background: none; }
 /* room on the left for the frame of the chosen look (3 outside the picture); the strip moves left as

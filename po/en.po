@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: revela\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-21 05:03-0300\n"
+"POT-Creation-Date: 2026-12-21 12:15-0300\n"
 "PO-Revision-Date: 2026-12-20 21:30-0300\n"
 "Last-Translator: Revela\n"
 "Language-Team: Revela\n"
@@ -85,6 +85,7 @@ msgstr ""
 "the focus. Esc or Shift+C go back."
 
 #: crates/revela/src/copy.rs crates/revela/src/main.rs
+#: crates/revela/src/scopes.rs
 msgid "Luz"
 msgstr "Light"
 
@@ -110,10 +111,14 @@ msgid "Detalhe"
 msgstr "Detail"
 
 #: crates/revela/src/copy.rs crates/revela/src/main.rs
+msgid "Lente"
+msgstr "Lens"
+
+#: crates/revela/src/copy.rs crates/revela/src/main.rs
 msgid "Efeitos"
 msgstr "Effects"
 
-#: crates/revela/src/copy.rs
+#: crates/revela/src/copy.rs crates/revela/src/palette.rs
 msgid "Look"
 msgstr "Look"
 
@@ -570,27 +575,27 @@ msgstr ""
 msgid "Abrir"
 msgstr "Open"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Abrir foto"
 msgstr "Open photo"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Mover e ampliar"
 msgstr "Move and zoom"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Recortar e endireitar"
 msgstr "Crop and straighten"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Vista dividida"
 msgstr "Split view"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Antes e depois"
 msgstr "Before and after"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Espaço"
 msgstr "Space"
 
@@ -602,15 +607,15 @@ msgstr "Auto"
 msgid "Ajusta a luz e a cor pela foto (A)"
 msgstr "Sets light and colour from the photo (A)"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Desfazer"
 msgstr "Undo"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Refazer"
 msgstr "Redo"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Biblioteca"
 msgstr "Library"
 
@@ -618,7 +623,7 @@ msgstr "Library"
 msgid "Biblioteca: as fotos das pastas, em grade"
 msgstr "Library: the photos of the folders, in a grid"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Revelar"
 msgstr "Develop"
 
@@ -626,7 +631,7 @@ msgstr "Develop"
 msgid "Revelar: a foto aberta, para ajustar"
 msgstr "Develop: the open photo, to adjust"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Simples"
 msgstr "Simple"
 
@@ -634,7 +639,7 @@ msgstr "Simple"
 msgid "Simples: a foto grande, com os looks e quatro barras"
 msgstr "Simple: the big photo, with the looks and four bars"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Pro"
 msgstr "Pro"
 
@@ -642,23 +647,23 @@ msgstr "Pro"
 msgid "Pro: todos os controles"
 msgstr "Pro: every control"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Exportar"
 msgstr "Export"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Copiar ajustes…"
 msgstr "Copy edits…"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Colar ajustes"
 msgstr "Paste edits"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Guardar como predefinição…"
 msgstr "Save as preset…"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Sobre o Revela"
 msgstr "About Revela"
 
@@ -677,10 +682,6 @@ msgstr "Open photo…"
 #: crates/revela/src/main.rs
 msgid "Dê um duplo clique numa barra para voltá-la ao padrão."
 msgstr "Double-click a slider to put it back to its default."
-
-#: crates/revela/src/main.rs
-msgid "Histograma"
-msgstr "Histogram"
 
 #: crates/revela/src/main.rs
 msgid "Intensidade"
@@ -764,16 +765,16 @@ msgid "Meios-tons"
 msgstr "Midtones"
 
 #: crates/revela/src/main.rs
-msgid "Força"
-msgstr "Strength"
-
-#: crates/revela/src/main.rs
 msgid "Equilíbrio"
 msgstr "Balance"
 
 #: crates/revela/src/main.rs
 msgid "Mistura"
 msgstr "Blending"
+
+#: crates/revela/src/main.rs
+msgid "Força"
+msgstr "Strength"
 
 #: crates/revela/src/main.rs
 msgid "Nitidez"
@@ -804,20 +805,60 @@ msgid "Ruído de cor"
 msgstr "Color noise"
 
 #: crates/revela/src/main.rs
-msgid "Grão"
-msgstr "Grain"
+msgid "Usar a correção da câmera"
+msgstr "Use the camera correction"
 
 #: crates/revela/src/main.rs
-msgid "Tamanho do grão"
-msgstr "Grain size"
+msgid "Distorção"
+msgstr "Distortion"
+
+#: crates/revela/src/main.rs
+msgid "Vinheta da lente"
+msgstr "Lens vignette"
+
+#: crates/revela/src/main.rs
+msgid "Quantidade"
+msgstr "Amount"
+
+#: crates/revela/src/main.rs
+msgid "Ponto médio"
+msgstr "Midpoint"
+
+#: crates/revela/src/main.rs
+msgid "Franjas"
+msgstr "Fringes"
+
+#: crates/revela/src/main.rs
+msgid "Automático"
+msgstr "Automatic"
+
+#: crates/revela/src/main.rs
+msgid "Correção da lente"
+msgstr "Lens correction"
+
+#: crates/revela/src/main.rs
+msgid "Esta foto não traz a correção da lente."
+msgstr "This photo doesn't carry the lens correction."
+
+#: crates/revela/src/main.rs
+msgid "Mede as bordas da foto e escolhe quanto tirar"
+msgstr "Measures the photo's edges and chooses how much to remove"
+
+#: crates/revela/src/main.rs
+msgid "Aberração cromática"
+msgstr "Chromatic aberration"
+
+#: crates/revela/src/main.rs
+msgid "Grão"
+msgstr "Grain"
 
 #: crates/revela/src/main.rs
 msgid "Vinheta"
 msgstr "Vignette"
 
 #: crates/revela/src/main.rs
-msgid "Ponto médio"
-msgstr "Midpoint"
+msgid "Tamanho do grão"
+msgstr "Grain size"
 
 #: crates/revela/src/main.rs
 msgid "Suavidade"
@@ -1029,6 +1070,58 @@ msgid "Arraste ao longo de uma linha que deveria ficar reta"
 msgstr "Drag along a line that should be straight"
 
 #: crates/revela/src/main.rs
+msgid "Perspectiva"
+msgstr "Perspective"
+
+#: crates/revela/src/main.rs
+msgid "Vertical"
+msgstr "Vertical"
+
+#: crates/revela/src/main.rs
+msgid "Horizontal"
+msgstr "Horizontal"
+
+#: crates/revela/src/main.rs
+msgid "Escala"
+msgstr "Scale"
+
+#: crates/revela/src/main.rs
+msgctxt "perspective"
+msgid "Proporção"
+msgstr "Aspect"
+
+#: crates/revela/src/main.rs
+msgid "Nível"
+msgstr "Level"
+
+#: crates/revela/src/main.rs
+msgid "Completo"
+msgstr "Full"
+
+#: crates/revela/src/main.rs
+msgid "Só o giro: endireita pelas linhas retas da foto"
+msgstr "Only the turn: straightens by the photo's straight lines"
+
+#: crates/revela/src/main.rs
+msgid "O giro e a perspectiva vertical"
+msgstr "The turn and the vertical perspective"
+
+#: crates/revela/src/main.rs
+msgid "O giro e a perspectiva vertical e horizontal"
+msgstr "The turn and the vertical and horizontal perspective"
+
+#: crates/revela/src/main.rs
+msgid "Guiada"
+msgstr "Guided"
+
+#: crates/revela/src/main.rs
+msgid ""
+"Arraste para desenhar até 4 linhas que deveriam ficar retas; Delete apaga a "
+"escolhida"
+msgstr ""
+"Drag to draw up to 4 lines that should be straight; Delete removes the chosen one"
+
+#: crates/revela/src/main.rs
 msgid "Girar 90°"
 msgstr "Rotate 90°"
 
@@ -1039,6 +1132,82 @@ msgstr "Mirror"
 #: crates/revela/src/main.rs
 msgid "Aplicar"
 msgstr "Apply"
+
+#: crates/revela/src/palette.rs
+msgid "Buscar um comando, look, predefinição ou controle…"
+msgstr "Search for a command, look, preset or control…"
+
+#: crates/revela/src/palette.rs
+msgid "Paleta de comandos"
+msgstr "Command palette"
+
+#: crates/revela/src/palette.rs
+msgid "Ampliar"
+msgstr "Zoom in"
+
+#: crates/revela/src/palette.rs
+msgid "Reduzir"
+msgstr "Zoom out"
+
+#: crates/revela/src/palette.rs
+msgid "Ajustar à janela"
+msgstr "Fit to window"
+
+#: crates/revela/src/palette.rs
+msgid "Tamanho real"
+msgstr "Actual size"
+
+#: crates/revela/src/palette.rs
+msgid "Aviso de clipping"
+msgstr "Clipping warning"
+
+#: crates/revela/src/palette.rs crates/revela/src/scopes.rs
+msgid "Forma de onda"
+msgstr "Waveform"
+
+#: crates/revela/src/palette.rs
+msgid "Perspectiva automática: Nível"
+msgstr "Automatic perspective: Level"
+
+#: crates/revela/src/palette.rs
+msgid "Perspectiva automática: Vertical"
+msgstr "Automatic perspective: Vertical"
+
+#: crates/revela/src/palette.rs
+msgid "Perspectiva automática: Completa"
+msgstr "Automatic perspective: Full"
+
+#: crates/revela/src/palette.rs
+msgid "Cull"
+msgstr "Cull"
+
+#: crates/revela/src/palette.rs
+msgid "Compare"
+msgstr "Compare"
+
+#: crates/revela/src/palette.rs
+msgid "Survey"
+msgstr "Survey"
+
+#: crates/revela/src/palette.rs
+msgid "Predefinição"
+msgstr "Preset"
+
+#: crates/revela/src/palette.rs
+msgid "Seção"
+msgstr "Section"
+
+#: crates/revela/src/scopes.rs
+msgid "Aviso dos pretos"
+msgstr "Crushed blacks warning"
+
+#: crates/revela/src/scopes.rs
+msgid "Aviso dos brancos"
+msgstr "Blown whites warning"
+
+#: crates/revela/src/scopes.rs
+msgid "Histograma"
+msgstr "Histogram"
 
 #: crates/revela/src/strip.rs
 msgid "Miniaturas das fotos da sequência (T mostra ou esconde)"

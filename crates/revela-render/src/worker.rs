@@ -55,13 +55,82 @@ pub struct Developed {
     pub pixels: Vec<u8>,
     /// Of the edited picture, whatever the view.
     pub histogram: Histogram,
+    /// The same picture's waveform.
+    pub waveform: Waveform,
+    /// The same picture's blown-out pixels.
+    pub clipped: Clipped,
+}
+
+/// The most columns a waveform keeps (our own design: enough to show the shape across the narrow panel
+/// on a high-density screen, small enough to be rebuilt on every change of a slider).
+pub const WAVEFORM_COLUMNS: usize = 512;
+
+/// How the levels of each column of the picture are spread, from left to right: for red, green, blue
+/// and luminance in turn, `columns` columns of 256 counts (the level is the fastest index).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Waveform {
+    pub columns: usize,
+    pub counts: Vec<u32>,
+}
+
+impl Waveform {
+    /// The 256 counts of one column; `plane` is 0 red, 1 green, 2 blue, 3 luminance.
+    pub fn column(&self, plane: usize, column: usize) -> &[u32] {
+        let at = (plane * self.columns + column) * 256;
+        &self.counts[at..at + 256]
+    }
+}
+
+/// How many pixels are at the ends: every channel at 0 (`blacks`) or some channel at 255 (`whites`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Clipped {
+    pub blacks: u32,
+    pub whites: u32,
+}
+
+/// The waveform of RGBA 8-bit pixels, `width` wide, in at most [`WAVEFORM_COLUMNS`] columns. Luminance
+/// as in [`histogram`].
+pub fn waveform(pixels: &[u8], width: u32, height: u32) -> Waveform {
+    let (w, h) = (width as usize, height as usize);
+    if w == 0 || h == 0 || pixels.len() < w * h * 4 {
+        return Waveform::default();
+    }
+    let columns = w.min(WAVEFORM_COLUMNS);
+    let mut counts = vec![0u32; 4 * columns * 256];
+    for row in pixels.chunks_exact(w * 4).take(h) {
+        for (x, p) in row.as_chunks::<4>().0.iter().enumerate() {
+            let column = x * columns / w;
+            let y = (2126 * p[0] as u32 + 7152 * p[1] as u32 + 722 * p[2] as u32 + 5000) / 10000;
+            for (plane, level) in [p[0] as usize, p[1] as usize, p[2] as usize, y as usize].into_iter().enumerate() {
+                counts[(plane * columns + column) * 256 + level] += 1;
+            }
+        }
+    }
+    Waveform { columns, counts }
+}
+
+/// Counts the pixels at the ends of the scale.
+pub fn clipped(pixels: &[u8]) -> Clipped {
+    let mut c = Clipped::default();
+    for p in pixels.chunks_exact(4) {
+        c.blacks += u32::from(p[0] == 0 && p[1] == 0 && p[2] == 0);
+        c.whites += u32::from(p[0] == 255 || p[1] == 255 || p[2] == 255);
+    }
+    c
+}
+
+/// What the interface's scopes read from the edited picture.
+struct Stats {
+    histogram: Histogram,
+    waveform: Waveform,
+    clipped: Clipped,
 }
 
 /// Counts the levels of RGBA 8-bit pixels. Luminance by the sRGB weights (ITU-R BT.709) on
 /// the encoded values, as a histogram reads them.
 pub fn histogram(pixels: &[u8]) -> Histogram {
     let mut h = vec![0u32; 4 * 256];
-    for p in pixels.chunks_exact(4) {
+    for p in pixels.as_chunks::<4>().0 {
         h[p[0] as usize] += 1;
         h[256 + p[1] as usize] += 1;
         h[512 + p[2] as usize] += 1;
@@ -90,6 +159,8 @@ pub struct Exported {
 
 enum Message {
     Auto { edits: Edits, reply: Sender<Edits> },
+    Fringes { edits: Edits, reply: Sender<Edits> },
+    Lines { edits: Edits, mode: revela_ajustes::Perspective, reply: Sender<Edits> },
     Export { edits: Edits, long_edge: Option<u32>, reply: Sender<Result<Exported, Error>> },
     Photo { width: u32, height: u32, orientation: u8, base_exposure: f32, scene: bool, rgb: Vec<f32> },
     Develop(Request),
@@ -148,6 +219,21 @@ impl Worker {
     pub fn auto(&self, edits: Edits) -> Receiver<Edits> {
         let (reply, rx) = mpsc::channel();
         let _ = self.tx.as_ref().expect("open until drop").send(Message::Auto { edits, reply });
+        rx
+    }
+
+    /// The edits with the purple and green fringe amounts the photo's edges call for.
+    pub fn fringes(&self, edits: Edits) -> Receiver<Edits> {
+        let (reply, rx) = mpsc::channel();
+        let _ = self.tx.as_ref().expect("open until drop").send(Message::Fringes { edits, reply });
+        rx
+    }
+
+    /// The edits with the straighten angle and perspective that stand the photo's straight lines up,
+    /// as far as `mode` goes; the same edits back when no lines are found.
+    pub fn perspective(&self, edits: Edits, mode: revela_ajustes::Perspective) -> Receiver<Edits> {
+        let (reply, rx) = mpsc::channel();
+        let _ = self.tx.as_ref().expect("open until drop").send(Message::Lines { edits, mode, reply });
         rx
     }
 
@@ -215,6 +301,22 @@ fn run(r: Renderer, rx: Receiver<Message>, done: impl Fn(Result<Developed, Error
                         None => edits,
                     });
                 }
+                Message::Fringes { mut edits, reply } => {
+                    if let Some(src) = source.as_ref() {
+                        (edits.lens.purple, edits.lens.green) = src.stats.fringes();
+                    }
+                    let _ = reply.send(edits);
+                }
+                Message::Lines { mut edits, mode, reply } => {
+                    if let Some(src) = source.as_ref() {
+                        let (uw, uh) = src.upright();
+                        if let Some(c) = revela_ajustes::fit_lines(&edits.crop, edits.lens.distortion, uw, uh, &src.lines(), mode) {
+                            edits.crop = c;
+                            edits.crop.fit_inside(uw, uh, edits.lens.distortion);
+                        }
+                    }
+                    let _ = reply.send(edits);
+                }
                 Message::Export { edits, long_edge, reply } => {
                     let _ = reply.send(match source.as_ref() {
                         None => Err(Error::Gpu("no photo".into())),
@@ -234,22 +336,23 @@ fn run(r: Renderer, rx: Receiver<Message>, done: impl Fn(Result<Developed, Error
             Some(g) => (g.width, g.height),
             None => src.fit_crop(&req.edits.crop, req.max_w, req.max_h),
         };
-        done(develop_view(&r, src, &req, w, h).map(|(pixels, histogram)| Developed { serial: req.serial, width: w, height: h, pixels, histogram }));
+        done(develop_view(&r, src, &req, w, h).map(|(pixels, s)| Developed { serial: req.serial, width: w, height: h, pixels, histogram: s.histogram, waveform: s.waveform, clipped: s.clipped }));
     }
 }
 
-fn develop_view(r: &Renderer, src: &crate::Source, req: &Request, w: u32, h: u32) -> Result<(Vec<u8>, Histogram), Error> {
+fn develop_view(r: &Renderer, src: &crate::Source, req: &Request, w: u32, h: u32) -> Result<(Vec<u8>, Stats), Error> {
     let develop = |edits: &Edits| match req.region {
         Some(g) => r.develop_region(src, edits, g.rect, w, h),
         None => r.develop(src, edits, w, h),
     };
     let edited = develop(&req.edits)?;
-    // The histogram is of the whole picture, not of the part in view.
-    let hist = match req.region {
-        None => histogram(&edited),
+    // The scopes are of the whole picture, not of the part in view.
+    let stats = |pixels: &[u8], w: u32, h: u32| Stats { histogram: histogram(pixels), waveform: waveform(pixels, w, h), clipped: clipped(pixels) };
+    let stats = match req.region {
+        None => stats(&edited, w, h),
         Some(_) => {
             let (hw, hh) = src.fit_crop(&req.edits.crop, HISTOGRAM_BOX, HISTOGRAM_BOX);
-            histogram(&r.develop(src, &req.edits, hw, hh)?)
+            stats(&r.develop(src, &req.edits, hw, hh)?, hw, hh)
         }
     };
     let shown = match req.view {
@@ -270,7 +373,7 @@ fn develop_view(r: &Renderer, src: &crate::Source, req: &Request, w: u32, h: u32
             out
         }
     };
-    Ok((shown, hist))
+    Ok((shown, stats))
 }
 
 #[cfg(test)]
@@ -345,6 +448,37 @@ mod tests {
         let h = histogram(&[255, 0, 0, 255, 0, 0, 255, 255]);
         assert_eq!((h[255], h[256], h[512], h[512 + 255]), (1, 2, 1, 1));
         assert_eq!(h[768 + 54] + h[768 + 18], 2, "red is dark in luminance, blue darker");
+    }
+
+    #[test]
+    fn the_waveform_counts_the_levels_of_each_column() {
+        // 2 x 2: the left column black over pure red, the right column white over mid grey
+        let px = [0, 0, 0, 255, 255, 255, 255, 255, 255, 0, 0, 255, 100, 100, 100, 255];
+        let wf = waveform(&px, 2, 2);
+        assert_eq!(wf.columns, 2);
+        assert_eq!((wf.column(0, 0)[0], wf.column(0, 0)[255]), (1, 1), "red of the left column");
+        assert_eq!((wf.column(1, 1)[255], wf.column(1, 1)[100]), (1, 1), "green of the right column");
+        assert_eq!((wf.column(3, 0)[0], wf.column(3, 0)[54]), (1, 1), "pure red is 54 in luminance");
+        assert_eq!((wf.column(3, 1)[255], wf.column(3, 1)[100]), (1, 1), "luminance of the right column");
+        for plane in 0..4 {
+            for c in 0..2 {
+                assert_eq!(wf.column(plane, c).iter().sum::<u32>(), 2, "every pixel of the column is counted once");
+            }
+        }
+    }
+
+    #[test]
+    fn a_wide_picture_has_at_most_512_columns_and_none_is_lost() {
+        let wf = waveform(&vec![128; 2000 * 3 * 4], 2000, 3);
+        assert_eq!(wf.columns, WAVEFORM_COLUMNS);
+        assert_eq!(wf.counts.iter().sum::<u32>(), 4 * 2000 * 3);
+        assert_eq!(waveform(&[], 0, 0), Waveform::default());
+    }
+
+    #[test]
+    fn clipped_counts_the_blown_and_the_crushed() {
+        let c = clipped(&[0, 0, 0, 255, 255, 10, 10, 255, 0, 0, 1, 255, 255, 255, 255, 255]);
+        assert_eq!(c, Clipped { blacks: 1, whites: 2 });
     }
 
     #[test]

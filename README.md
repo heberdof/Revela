@@ -16,6 +16,7 @@ Editor de fotos para arquivos RAW de câmera e para os formatos comuns de imagem
 - **Auto**, que ajusta a luz e a cor pela própria foto.
 - **Dois modos**: o Pro, com todos os controles, e o Simples, com a foto grande, os looks por família e quatro barras (Luz, Contraste, Cor e Saturação). Trocar de modo não perde nada, e o Revela lembra o último.
 - **Recorte e endireitar**, antes e depois, vista dividida, histograma, desfazer e refazer.
+- **Lente e perspectiva**: a correção que a câmera grava no RAW (distorção, franjas e vinheta), a Distorção, a Vinheta da lente e as Franjas na seção Lente; no Recortar, a perspectiva (Vertical, Horizontal, Escala e Proporção) com Auto (Nível, Vertical e Completo) e Guiada, que endireita por linhas que você desenha. Tudo numa só conta, sem perder qualidade.
 - **Exporta** em JPEG, PNG ou TIFF (8 ou 16 bits). JPEG e PNG levam os dados da câmera; a localização (GPS) sai da foto, a menos que você peça para manter.
 - **Exporta várias fotos de uma vez**: selecione-as na Biblioteca e aperte Ctrl E; elas saem numa pasta, em segundo plano, com barra de progresso e Cancelar, e nenhuma foto é sobrescrita.
 - **Segue o tema** claro ou escuro do sistema: no KoemaOS, o tema e as opções de acessibilidade do Koema; nas outras distribuições, a preferência clara ou escura da área de trabalho. Em volta da foto fica sempre um cinza neutro, para a moldura não enganar o olho na cor.
@@ -39,6 +40,9 @@ Os termos estão em [`GLOSSARY.md`](GLOSSARY.md) e as decisões de projeto em [`
 | Z | Ampliar ou caber na janela |
 | L | Ir aos looks (← → ↑ ↓ passam de um look a outro) |
 | H | Mostrar ou esconder o histograma |
+| J | Aviso de clipping: vermelho onde um canal chegou ao branco, azul onde tudo chegou ao preto (só na tela; os dois triângulos do histograma ligam cada lado) |
+| W | Trocar o histograma pela forma de onda (Luz ou RGB) e de volta; o Revela lembra |
+| Ctrl K | A paleta de comandos: busca ações, vistas, looks, predefinições e controles do painel (Enter executa, ↑ ↓ andam, Esc fecha) |
 | G | Voltar à Biblioteca (a grade das fotos das pastas) |
 | ← → | A foto vizinha da faixa de miniaturas (um controle com o foco fica com as setas dele) |
 | 1 a 5, 0, P, X, U, 6 a 9 | Marcar a foto aberta, como na Biblioteca, sem passar para a próxima |
@@ -124,6 +128,7 @@ A photo editor for camera RAW files and the common image formats. It is the defa
 - **Auto**, which sets the light and colour from the photo itself.
 - **Two modes**: Pro, with every control, and Simple, with the big photo, the looks by family and four bars (Light, Contrast, Colour and Saturation). Switching modes loses nothing, and Revela remembers the last one.
 - **Crop and straighten**, before and after, split view, histogram, undo and redo.
+- **Lens and perspective**: the correction the camera writes into a RAW (distortion, fringes and vignetting), plus Distortion, Lens vignette and Fringes in the Lens section; in the Crop tool, the perspective (Vertical, Horizontal, Scale and Aspect) with Auto (Level, Vertical and Full) and Guided, which straightens by lines you draw. All of it in one transformation, with one resampling.
 - **Exports** to JPEG, PNG or TIFF (8 or 16 bits). JPEG and PNG carry the camera data; the location (GPS) is left out unless you ask to keep it.
 - **Exports many photos at once**: select them in the Library and press Ctrl E; they go to a folder in the background, with a progress bar and Cancel, and no photo is overwritten.
 - **Follows** the light or dark theme of the system: on KoemaOS, Koema's theme and accessibility options; on other distributions, the desktop's light or dark preference. Around the photo there is always a neutral grey, so the frame does not fool the eye about colour.
@@ -147,6 +152,9 @@ The terms are in [`GLOSSARY.md`](GLOSSARY.md) and the design decisions in [`docs
 | Z | Zoom in or fit the window |
 | L | Go to the looks (← → ↑ ↓ move from one look to another) |
 | H | Show or hide the histogram |
+| J | Clipping warning: red where a channel reached white, blue where everything reached black (on screen only; the two triangles of the histogram switch each side) |
+| W | Swap the histogram for the waveform (Light or RGB) and back; Revela remembers |
+| Ctrl K | The command palette: searches actions, views, looks, presets and the panel's controls (Enter runs, ↑ ↓ move, Esc closes) |
 | G | Back to the Library (the grid of the photos in the folders) |
 | ← → | The neighbouring photo in the thumbnail strip (a focused control keeps its own arrows) |
 | 1 to 5, 0, P, X, U, 6 to 9 | Mark the open photo, as in the Library, without moving on |

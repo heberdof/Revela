@@ -100,7 +100,7 @@ fn main() {
         }
     }
     let (uw, uh) = src.upright();
-    edits.crop.fit_inside(uw, uh);
+    edits.crop.fit_inside(uw, uh, edits.lens.distortion);
     // REVELA_TAMANHO=<px> fits the picture in a smaller square, for quick measuring.
     let most = std::env::var("REVELA_TAMANHO").map_or((2560, 1440), |v| { let n = v.parse().unwrap(); (n, n) });
     let (w, h) = src.fit_crop(&edits.crop, most.0, most.1);

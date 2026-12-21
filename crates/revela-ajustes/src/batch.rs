@@ -73,7 +73,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let file = d.path().join("revela").join("copiar.toml");
         let first = load_choice(&file);
-        assert_eq!(first.len(), 8);
+        assert_eq!(first.len(), 9);
         assert!(!first.contains(&Section::Crop), "no crop the first time");
         save_choice(&file, &[Section::Crop, Section::Light]).unwrap();
         assert_eq!(load_choice(&file), [Section::Light, Section::Crop], "in the order of the panel");

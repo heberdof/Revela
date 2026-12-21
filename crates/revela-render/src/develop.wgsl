@@ -59,6 +59,12 @@ struct Params {
     detail: vec4<f32>,
     noise: vec4<f32>,
     haze: vec4<f32>,
+    // Perspective: the homography's x and y scales and the x and y terms of its denominator.
+    persp: vec4<f32>,
+    // The lens: distortion coefficient, vignette amount, vignette midpoint, -.
+    lens: vec4<f32>,
+    // Fringes: how much purple and how much green to take away, -, -.
+    fringe: vec4<f32>,
     // The person's (0) and the look's (1).
     adjust: array<Adjust, 2>,
 }
@@ -556,19 +562,82 @@ fn unturn(uv: vec2<f32>) -> vec2<f32> {
     }
 }
 
+// Where a point of the output (parts of the cropped picture) comes from in the canvas (parts of
+// it, before the quarter turns and the mirror): the crop, the perspective, the straighten angle
+// and the lens distortion in one go. `Geometry::to_source` in revela-ajustes does the same sums
+// in Rust, and a test holds the two together.
+fn canvas_source(framed: vec2<f32>) -> vec2<f32> {
+    let canvas = vec2<f32>(p.canvas_w, p.canvas_h);
+    let radius = 0.5 * length(canvas);
+    var q = ((vec2<f32>(p.crop_x, p.crop_y) + framed * vec2<f32>(p.crop_w, p.crop_h)) * canvas - canvas * 0.5) / radius;
+    let w = p.persp.z * q.x + p.persp.w * q.y + 1.0;
+    q = vec2<f32>(p.persp.x * q.x, p.persp.y * q.y) / w;
+    let a = -p.angle;
+    q = vec2<f32>(q.x * cos(a) - q.y * sin(a), q.x * sin(a) + q.y * cos(a));
+    let r2 = dot(q, q);
+    // past the radius where the bend turns back there is nothing to sample (as in `Geometry::to_source`)
+    if (1.0 + 3.0 * p.lens.x * r2 <= 0.0) { return vec2<f32>(-2.0); }
+    q = q * (1.0 + p.lens.x * r2) / (1.0 + max(p.lens.x, 0.0));
+    return (q * radius + canvas * 0.5) / canvas;
+}
+
+// The lens's own shading, taken out (or put in): a gain on the linear light that grows from
+// the midpoint to the corners, centred on the middle of the photo before the crop, at most
+// LENS_VIGNETTE_STOPS stops at the slider's end (our own design). `back` is where the pixel
+// lies in the canvas.
+const LENS_VIGNETTE_STOPS: f32 = 2.0;
+fn lens_vignette(c: vec3<f32>, back: vec2<f32>) -> vec3<f32> {
+    if (p.lens.y == 0.0) { return c; }
+    let canvas = vec2<f32>(p.canvas_w, p.canvas_h);
+    let r = length((back - 0.5) * canvas) / (0.5 * length(canvas));
+    // the midpoint bar's end (1) puts the start at 0.9 of the radius, so the smoothstep's edges differ (our own design)
+    let m = smoothstep(p.lens.z * 0.9, 1.0, r);
+    return c * exp2(p.lens.y * m * LENS_VIGNETTE_STOPS);
+}
+
+// Coloured fringes: a pixel near a high-contrast edge (the brightest and darkest of the eight
+// neighbours FRINGE_REACH photo pixels away differ by more than FRINGE_EDGE_LOW to
+// FRINGE_EDGE_HIGH of the brightest) whose colour leans purple (red and blue both above green) or
+// green (green above both) loses that colour toward the grey of its own luminance, by the amount
+// the sliders ask. A flat area of the same colour has no edge near it and stays. Our own design.
+const FRINGE_REACH: f32 = 3.0;
+const FRINGE_EDGE_LOW: f32 = 0.3;
+const FRINGE_EDGE_HIGH: f32 = 0.7;
+const FRINGE_LEAN_LOW: f32 = 0.03;
+const FRINGE_LEAN_HIGH: f32 = 0.2;
+fn defringe(c: vec3<f32>, uv: vec2<f32>, lod: f32) -> vec3<f32> {
+    if (p.fringe.x <= 0.0 && p.fringe.y <= 0.0) { return c; }
+    let y = max(dot(c, LUMA), 1e-5);
+    let reach = FRINGE_REACH / vec2<f32>(textureDimensions(src)) * exp2(lod);
+    var lo = y;
+    var hi = y;
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            if (dx != 0 || dy != 0) {
+                let v = luma_at(uv + vec2<f32>(f32(dx), f32(dy)) * reach, lod);
+                lo = min(lo, v);
+                hi = max(hi, v);
+            }
+        }
+    }
+    let edge = smoothstep(FRINGE_EDGE_LOW, FRINGE_EDGE_HIGH, (hi - lo) / hi);
+    let purple = smoothstep(FRINGE_LEAN_LOW, FRINGE_LEAN_HIGH, max(min(c.r, c.b) - c.g, 0.0) / y);
+    let green = smoothstep(FRINGE_LEAN_LOW, FRINGE_LEAN_HIGH, max(c.g - max(c.r, c.b), 0.0) / y);
+    let k = clamp(edge * (p.fringe.x * purple + p.fringe.y * green), 0.0, 1.0);
+    return mix(c, vec3<f32>(y), k);
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = textureDimensions(dst);
     if (id.x >= size.x || id.y >= size.y) { return; }
     let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size);
-    // The point of the canvas this pixel shows, in canvas pixels, turned back by the
-    // straighten angle around the canvas centre.
     let canvas = vec2<f32>(p.canvas_w, p.canvas_h);
     // `framed`: where this pixel is in the cropped picture (equal to `uv` unless zoomed in).
     let framed = p.view.xy + uv * p.view.zw;
+    // The same point as canvas pixels from the centre, for the grain.
     let at = (vec2<f32>(p.crop_x, p.crop_y) + framed * vec2<f32>(p.crop_w, p.crop_h)) * canvas - canvas * 0.5;
-    let a = -p.angle;
-    let back = vec2<f32>(at.x * cos(a) - at.y * sin(a), at.x * sin(a) + at.y * cos(a)) / canvas + 0.5;
+    let back = canvas_source(framed);
     // Outside the photo (only while the crop is being drawn): transparent.
     if (any(back < vec2<f32>(0.0)) || any(back > vec2<f32>(1.0))) {
         textureStore(dst, vec2<i32>(id.xy), vec4<f32>(0.0));
@@ -576,10 +645,13 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     }
     // The mipmap level whose pixels are about the size of this picture's: no aliasing when the
     // view is much smaller than the photo, the full photo when exporting at full size.
-    let lod_view = log2(max(p.crop_w * p.view.z * p.canvas_w / f32(size.x), 1e-3));
+    // (the scale bar zooms the picture, so the same output pixel covers more or fewer photo pixels)
+    let lod_view = log2(max(p.crop_w * p.view.z * p.canvas_w / f32(size.x) * sqrt(p.persp.x * p.persp.y), 1e-3));
     let at_photo = stored(unturn(back));
     var c = textureSampleLevel(src, smp, at_photo, max(lod_view, 0.0)).rgb;
+    c = defringe(c, at_photo, max(lod_view, 0.0));
     c = detail(c, at_photo, lod_view);
+    c = lens_vignette(c, back);
     c = base_curve(balance(light(c), p.adjust[0]));
     // The look, after the person's exposure and white balance, under the rest (ADR 0011).
     if (p.look > 0.0) {

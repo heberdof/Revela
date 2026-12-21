@@ -12,6 +12,8 @@ pub enum Section {
     Hsl,
     Grading,
     Detail,
+    /// The lens: the camera's correction, distortion, the lens's vignette and the fringes.
+    Lens,
     Effects,
     Look,
     /// Crop and straighten, with the quarter turns and the mirror.
@@ -20,13 +22,14 @@ pub enum Section {
 
 impl Section {
     /// In the order of the panel.
-    pub const ALL: [Section; 9] = [
+    pub const ALL: [Section; 10] = [
         Section::Light,
         Section::Colour,
         Section::Curve,
         Section::Hsl,
         Section::Grading,
         Section::Detail,
+        Section::Lens,
         Section::Effects,
         Section::Look,
         Section::Crop,
@@ -53,6 +56,7 @@ impl Section {
             Section::Hsl => to.hsl = from.hsl,
             Section::Grading => to.grading = from.grading,
             Section::Detail => to.detail = from.detail,
+            Section::Lens => to.lens = from.lens,
             Section::Effects => (to.grain, to.vignette) = (from.grain, from.vignette),
             Section::Look => to.look = from.look.clone(),
             Section::Crop => to.crop = from.crop,
@@ -92,6 +96,7 @@ fn every_field_has_a_section(e: Edits) {
         grain: _,
         vignette: _,
         detail: _,
+        lens: _,
     } = e;
 }
 
@@ -115,12 +120,13 @@ mod tests {
             monochrome: 1.0,
             look: Some(LookChoice { id: "mel".into(), intensity: 0.7 }),
             curves: Curves { all: Curve(vec![[0.0, 0.1], [1.0, 0.9]]), ..Default::default() },
-            crop: Crop { angle: 3.0, turns: 1, mirror: true, ..Default::default() },
+            crop: Crop { angle: 3.0, turns: 1, mirror: true, vertical: 0.2, horizontal: -0.1, scale: 1.1, aspect: 0.3, guide_count: 1, guides: [[0.1, 0.2, 0.3, 0.9], [0.0; 4], [0.0; 4], [0.0; 4]], ..Default::default() },
             ..Default::default()
         };
         e.hsl.saturation[2] = 0.5;
         e.grading.shadows.strength = 0.4;
         e.detail.sharpening = 0.6;
+        e.lens = crate::Lens { camera: true, distortion: 0.2, vignette: 0.3, midpoint: 0.4, purple: 0.5, green: 0.1 };
         e.grain.amount = 0.3;
         e.vignette.amount = -0.4;
         e
@@ -147,7 +153,7 @@ mod tests {
     #[test]
     fn the_crop_is_not_ticked_at_first() {
         let ticked: Vec<_> = Section::ALL.into_iter().filter(|s| s.ticked_at_first()).collect();
-        assert_eq!(ticked.len(), 8);
+        assert_eq!(ticked.len(), 9);
         assert!(!ticked.contains(&Section::Crop));
     }
 
@@ -157,5 +163,24 @@ mod tests {
         let out = paste(&edited(), &mine, &[Section::Colour, Section::Look]);
         assert_eq!((out.exposure, out.crop.angle), (-1.0, -2.0));
         assert_eq!((out.temperature, out.look), (0.2, edited().look));
+    }
+}
+
+#[cfg(test)]
+mod perspective_tests {
+    use super::*;
+    use crate::Crop;
+
+    #[test]
+    fn the_perspective_travels_with_the_crop_section_only() {
+        let from = Edits { crop: Crop { vertical: 0.4, horizontal: 0.2, ..Default::default() }, ..Default::default() };
+        let without_crop: Vec<_> = Section::ALL.into_iter().filter(|s| *s != Section::Crop).collect();
+        assert_eq!(paste(&from, &Edits::default(), &without_crop).crop, Crop::default());
+        assert_eq!(paste(&from, &Edits::default(), &[Section::Crop]).crop.vertical, 0.4);
+    }
+
+    #[test]
+    fn the_lens_is_ticked_at_first() {
+        assert!(Section::Lens.ticked_at_first());
     }
 }

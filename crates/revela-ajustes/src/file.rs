@@ -332,4 +332,20 @@ mod tests {
         assert_eq!(fnv1a(b""), 0xcbf29ce484222325);
         assert_eq!(fnv1a(b"a"), 0xaf63dc4c8601ec8c);
     }
+
+    #[test]
+    fn a_file_from_before_the_lens_and_the_perspective_opens_the_same() {
+        let d = tempfile::tempdir().unwrap();
+        let photo = d.path().join("old.jpg");
+        std::fs::write(d.path().join("old.jpg.revela"), "version = 1\n[edits]\nexposure = 1.0\n[edits.crop]\nrect = [0.1, 0.1, 0.5, 0.5]\nangle = 2.0\nturns = 1\nmirror = false\n").unwrap();
+        let f = EditsFile::new(&photo, &d.path().join("data"));
+        let e = f.load().unwrap().unwrap();
+        assert_eq!(e.lens, crate::Lens::default());
+        assert_eq!((e.crop.vertical, e.crop.horizontal, e.crop.scale, e.crop.aspect, e.crop.guide_count), (0.0, 0.0, 1.0, 0.0, 0));
+        assert_eq!((e.crop.angle, e.crop.turns, e.exposure), (2.0, 1, 1.0));
+        // and what is new survives a save and a read
+        let new = Edits { lens: crate::Lens { camera: true, distortion: -0.3, ..Default::default() }, crop: crate::Crop { vertical: 0.2, guide_count: 1, guides: [[0.1, 0.2, 0.3, 0.4], [0.0; 4], [0.0; 4], [0.0; 4]], ..Default::default() }, ..Default::default() };
+        f.save(&new).unwrap();
+        assert_eq!(f.load().unwrap(), Some(new));
+    }
 }

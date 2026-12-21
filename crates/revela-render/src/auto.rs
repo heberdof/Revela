@@ -38,14 +38,32 @@ pub struct Stats {
     /// Sum of (max - min) / max over the samples of middle luminance, and how many.
     chroma: f64,
     chroma_n: u32,
+    /// Samples at a high-contrast edge, and how many of them lean purple or green.
+    edge_n: u32,
+    purple_n: u32,
+    green_n: u32,
 }
+
+/// The fringes, as `defringe` in `develop.wgsl` sees them: how far from a sample its neighbours
+/// are read (photo pixels), the contrast ratio that makes an edge, and how far red and blue (or
+/// green) must lie above the other for the colour to lean. The middle of the shader's ramps.
+const FRINGE_REACH: usize = 3;
+const FRINGE_EDGE: f32 = 0.5;
+const FRINGE_LEAN: f32 = 0.1;
+/// Fewer edge samples than this and the fringes are not measured (our own design).
+const FRINGE_MIN_EDGES: u32 = 200;
+/// Among the edge samples, this share leaning purple (or green) is what a clean photo has by
+/// chance (a purple flower, a green leaf against the sky), and this much more is a fringe at the
+/// strongest setting (our own design, from the fringes of ordinary lenses).
+const FRINGE_CHANCE: f32 = 0.02;
+const FRINGE_FULL: f32 = 0.10;
 
 impl Stats {
     /// Reads linear Rec. 2020 RGB (three floats a pixel, row by row) on a grid.
     pub fn measure(width: u32, height: u32, rgb: &[f32]) -> Stats {
         let (w, h) = (width as usize, height as usize);
         let k = ((w as f64 * h as f64 / SAMPLES).sqrt().ceil() as usize).max(1);
-        let mut s = Stats { hist: [0; BINS], samples: 0, neutral: [0.0; 3], neutral_n: 0, chroma: 0.0, chroma_n: 0 };
+        let mut s = Stats { hist: [0; BINS], samples: 0, neutral: [0.0; 3], neutral_n: 0, chroma: 0.0, chroma_n: 0, edge_n: 0, purple_n: 0, green_n: 0 };
         for y in (0..h).step_by(k) {
             for x in (0..w).step_by(k) {
                 let c = &rgb[(y * w + x) * 3..][..3];
@@ -53,6 +71,7 @@ impl Stats {
                 let bin = ((luma.max(1e-9) / MIDDLE_GREY).log2() - FIRST_STOP) * BINS_PER_STOP;
                 s.hist[(bin.max(0.0) as usize).min(BINS - 1)] += 1;
                 s.samples += 1;
+                s.fringe_sample(w, h, rgb, x, y, luma);
                 let top = c[0].max(c[1]).max(c[2]);
                 if top <= 0.0 || !(NEUTRAL_LOW..NEUTRAL_HIGH).contains(&luma) {
                     continue;
@@ -67,6 +86,40 @@ impl Stats {
             }
         }
         s
+    }
+
+    /// Counts the sample at (x, y) among the edges, and among those the purple and green ones.
+    fn fringe_sample(&mut self, w: usize, h: usize, rgb: &[f32], x: usize, y: usize, luma: f32) {
+        let r = FRINGE_REACH;
+        if x < r || y < r || x + r >= w || y + r >= h || luma <= 0.0 {
+            return;
+        }
+        let lum = |x: usize, y: usize| {
+            let c = &rgb[(y * w + x) * 3..][..3];
+            c[0] * LUMA[0] + c[1] * LUMA[1] + c[2] * LUMA[2]
+        };
+        let (mut lo, mut hi) = (luma, luma);
+        for (dx, dy) in [(-1i32, -1i32), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
+            let v = lum((x as i32 + dx * r as i32) as usize, (y as i32 + dy * r as i32) as usize);
+            (lo, hi) = (lo.min(v), hi.max(v));
+        }
+        if (hi - lo) / hi <= FRINGE_EDGE {
+            return;
+        }
+        self.edge_n += 1;
+        let c = &rgb[(y * w + x) * 3..][..3];
+        self.purple_n += u32::from((c[0].min(c[2]) - c[1]) / luma > FRINGE_LEAN);
+        self.green_n += u32::from((c[1] - c[0].max(c[2])) / luma > FRINGE_LEAN);
+    }
+
+    /// The purple and green amounts (0 to 1) that suit the photo, from how many of its edges lean
+    /// to each; (0, 0) when the photo has too few edges to tell.
+    pub fn fringes(&self) -> (f32, f32) {
+        if self.edge_n < FRINGE_MIN_EDGES {
+            return (0.0, 0.0);
+        }
+        let amount = |n: u32| (((n as f32 / self.edge_n as f32 - FRINGE_CHANCE) / (FRINGE_FULL - FRINGE_CHANCE)).clamp(0.0, 1.0) * 100.0).round() / 100.0;
+        (amount(self.purple_n), amount(self.green_n))
     }
 
     /// The luminance (scene-linear) that `q` of the samples lie below, 0 to 1.
@@ -194,6 +247,33 @@ mod tests {
     }
 
     const GREY: [f32; 3] = [1.0, 1.0, 1.0];
+
+    /// Stripes of light and dark, 20 pixels each; `fringe` colours the two dark pixels next to each edge.
+    fn stripes(fringe: Option<[f32; 3]>) -> Stats {
+        let (w, h) = (300usize, 300usize);
+        let rgb: Vec<f32> = (0..w * h)
+            .flat_map(|i| {
+                let x = i % w % 40;
+                match (x < 20, fringe) {
+                    (true, _) => [0.8; 3],
+                    (false, Some(f)) if x == 20 || x == 21 || x == 38 || x == 39 => f,
+                    _ => [0.02; 3],
+                }
+            })
+            .collect();
+        Stats::measure(w as u32, h as u32, &rgb)
+    }
+
+    #[test]
+    fn the_fringes_are_measured_at_the_edges_and_a_clean_photo_has_none() {
+        assert_eq!(stripes(None).fringes(), (0.0, 0.0));
+        let (purple, green) = stripes(Some([0.3, 0.05, 0.3])).fringes();
+        assert!(purple > 0.9 && green == 0.0, "{purple} {green}");
+        let (purple, green) = stripes(Some([0.05, 0.3, 0.05])).fringes();
+        assert!(green > 0.9 && purple == 0.0, "{purple} {green}");
+        // a photo without edges says nothing
+        assert_eq!(photo(0.1, 0.5, GREY).fringes(), (0.0, 0.0));
+    }
 
     fn run(s: &Stats, scene: bool) -> Edits {
         auto(s, 0.0, scene, &Edits::default())

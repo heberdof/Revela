@@ -4,14 +4,18 @@ mod batch;
 mod crop;
 mod curve;
 mod file;
+mod geometry;
 mod history;
+mod lines;
 mod looks;
 mod marks;
 mod presets;
 mod sections;
 
 pub use batch::{Batch, load_choice, paste_into, restore, save_choice};
-pub use crop::Crop;
+pub use crop::{Crop, GUIDES};
+pub use geometry::Geometry;
+pub use lines::{Axis, Perspective, Segment, detect_lines, fit_guides, fit_lines};
 pub use curve::{Curve, Curves};
 pub use file::{EditsFile, LoadError, SaveError, FOLDER, VERSION, fnv1a};
 pub use history::History;
@@ -56,6 +60,34 @@ pub struct Edits {
     pub grain: Grain,
     pub vignette: Vignette,
     pub detail: Detail,
+    pub lens: Lens,
+}
+
+/// The lens: whether the camera's own correction is used, the radial distortion, the lens's
+/// vignetting and the coloured fringes at high-contrast edges.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Lens {
+    /// Use the correction the camera wrote in the RAW file (a change of the source: the photo
+    /// is developed again from the file).
+    pub camera: bool,
+    /// -1 (corrects barrel) to 1 (corrects pincushion).
+    pub distortion: f32,
+    /// -1 to 1: positive lightens the corners, negative darkens them (the lens's own shading,
+    /// centred on the middle of the photo before the crop).
+    pub vignette: f32,
+    /// 0 (starts at the centre) to 1 (only the corners).
+    pub midpoint: f32,
+    /// 0 to 1: how much of the purple (magenta) fringes is taken away.
+    pub purple: f32,
+    /// 0 to 1: how much of the green fringes is taken away.
+    pub green: f32,
+}
+
+impl Default for Lens {
+    fn default() -> Self {
+        Lens { camera: false, distortion: 0.0, vignette: 0.0, midpoint: 0.5, purple: 0.0, green: 0.0 }
+    }
 }
 
 /// Detail: noise reduction, how sharp the fine edges are and how strong the local contrast is.

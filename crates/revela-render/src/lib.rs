@@ -5,7 +5,7 @@ pub use auto::{Stats, auto};
 mod oklab;
 pub use oklab::{band_centres, oklch_to_srgb};
 mod worker;
-pub use worker::{Developed, Exported, Histogram, Region, Request, Thumbnail, ThumbnailsReply, View, Worker, histogram};
+pub use worker::{Clipped, Developed, Exported, Histogram, Region, Request, Thumbnail, ThumbnailsReply, View, Waveform, Worker, clipped, histogram, waveform};
 
 use revela_ajustes::Edits;
 use wgpu::util::DeviceExt;
@@ -72,6 +72,11 @@ struct Params {
     detail: [f32; 4],
     noise: [f32; 4],
     haze: [f32; 4],
+    // Perspective (see `Geometry::persp`); the lens (distortion coefficient, vignette amount and
+    // midpoint, -); the fringes (purple, green, -, -).
+    persp: [f32; 4],
+    lens: [f32; 4],
+    fringe: [f32; 4],
     // The person's tone and colour, then the look's.
     adjust: [Adjust; 2],
 }
@@ -137,9 +142,61 @@ pub struct Source {
     /// Scene light (a RAW): the base curve applies. Otherwise the picture was already made
     /// for a screen and only the person's edits change it.
     pub scene: bool,
+    /// A small grey copy, upright, for finding straight lines (see [`Source::lines`]).
+    grey: (usize, usize, Vec<f32>),
+}
+
+/// The long side of the grey picture the lines are found in (our own design: enough for the
+/// edges of a building, small enough to answer at once).
+const LINES_BOX: usize = 640;
+
+/// `rgb` (linear, `width` × `height`, stored orientation) as a grey picture of at most
+/// [`LINES_BOX`] on its long side, upright, in a perceptual scale (the 1/2.2 power of the
+/// luminance, so a shadow edge and a highlight edge count alike).
+fn small_grey(width: u32, height: u32, orientation: u8, rgb: &[f32]) -> (usize, usize, Vec<f32>) {
+    let (w, h) = (width as usize, height as usize);
+    let k = w.max(h).div_ceil(LINES_BOX).max(1);
+    let (sw, sh) = ((w / k).max(1), (h / k).max(1));
+    let mut stored = vec![0.0f32; sw * sh];
+    for y in 0..sh {
+        for x in 0..sw {
+            let (mut sum, mut n) = (0.0f32, 0.0f32);
+            for (yy, xx) in (y * k..((y + 1) * k).min(h)).flat_map(|yy| (x * k..((x + 1) * k).min(w)).map(move |xx| (yy, xx))) {
+                let c = &rgb[(yy * w + xx) * 3..][..3];
+                sum += c[0] * 0.2627 + c[1] * 0.6780 + c[2] * 0.0593;
+                n += 1.0;
+            }
+            stored[y * sw + x] = (sum / n).clamp(0.0, 1.0).powf(1.0 / 2.2);
+        }
+    }
+    let (uw, uh) = if orientation >= 5 { (sh, sw) } else { (sw, sh) };
+    let mut out = vec![0.0f32; uw * uh];
+    for y in 0..uh {
+        for x in 0..uw {
+            let (u, v) = ((x as f32 + 0.5) / uw as f32, (y as f32 + 0.5) / uh as f32);
+            // as `stored` in develop.wgsl
+            let (a, b) = match orientation {
+                2 => (1.0 - u, v),
+                3 => (1.0 - u, 1.0 - v),
+                4 => (u, 1.0 - v),
+                5 => (v, u),
+                6 => (v, 1.0 - u),
+                7 => (1.0 - v, 1.0 - u),
+                8 => (1.0 - v, u),
+                _ => (u, v),
+            };
+            out[y * uw + x] = stored[((b * sh as f32) as usize).min(sh - 1) * sw + ((a * sw as f32) as usize).min(sw - 1)];
+        }
+    }
+    (uw, uh, out)
 }
 
 impl Source {
+    /// The straight segments found in the photo, in parts of the upright picture, longest first.
+    pub fn lines(&self) -> Vec<revela_ajustes::Segment> {
+        revela_ajustes::detect_lines(&self.grey.2, self.grey.0, self.grey.1)
+    }
+
     /// Size of the upright picture.
     pub fn upright(&self) -> (u32, u32) {
         if self.orientation >= 5 { (self.height, self.width) } else { (self.width, self.height) }
@@ -248,7 +305,7 @@ impl Renderer {
             pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
         }
         self.queue.submit([enc.finish()]);
-        Source { texture, width, height, orientation, base_exposure: 0.0, scene: false, haze: haze_light(width, height, rgb), stats: Stats::measure(width, height, rgb) }
+        Source { texture, width, height, orientation, base_exposure: 0.0, scene: false, haze: haze_light(width, height, rgb), stats: Stats::measure(width, height, rgb), grey: small_grey(width, height, orientation, rgb) }
     }
 
     /// Develops the photo upright at `w` × `h` (see [`Source::fit`]) and reads it back: RGBA,
@@ -299,6 +356,8 @@ impl Renderer {
         let ok = oklab::matrices();
         let (look_edits, intensity) = look.unwrap_or((&NO_LOOK, 0.0));
         let intensity = intensity.clamp(0.0, 1.0);
+        let (uw, uh) = src.upright();
+        let geometry = revela_ajustes::Geometry::new(&edits.crop, edits.lens.distortion, uw, uh);
         let params = Params { exposure: edits.exposure,
             orientation: src.orientation as u32,
             base_exposure: src.base_exposure,
@@ -308,11 +367,7 @@ impl Renderer {
             angle: edits.crop.angle.to_radians(),
             turns: edits.crop.turns as u32 % 4,
             mirror: edits.crop.mirror as u32,
-            canvas: {
-                let (uw, uh) = src.upright();
-                let (cw, ch) = edits.crop.canvas(uw, uh);
-                [cw, ch]
-            },
+            canvas: [geometry.canvas.0, geometry.canvas.1],
             _pad: [0.0; 2],
             view,
             band_centres: halves(oklab::band_centres()),
@@ -325,6 +380,9 @@ impl Renderer {
             detail: [edits.detail.sharpening, edits.detail.radius, edits.detail.clarity, 0.0],
             noise: [edits.detail.noise, edits.detail.colour_noise, edits.detail.texture, edits.detail.dehaze],
             haze: [src.haze[0], src.haze[1], src.haze[2], 0.0],
+            persp: geometry.persp,
+            lens: [geometry.k1, edits.lens.vignette, edits.lens.midpoint, 0.0],
+            fringe: [edits.lens.purple, edits.lens.green, 0.0, 0.0],
             adjust: [adjust(edits, 0), adjust(look_edits, 4)],
         };
         let uniform = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -684,7 +742,7 @@ mod tests {
         let whole = Edits { crop, ..Default::default() };
         let px = r.develop(&src, &whole, 60, 40).unwrap();
         assert_eq!(px[3], 0, "the whole canvas, turned, leaves a corner empty");
-        crop.fit_inside(60, 40);
+        crop.fit_inside(60, 40, 0.0);
         let e = Edits { crop, ..Default::default() };
         let (w, h) = src.fit_crop(&e.crop, 60, 40);
         let px = r.develop(&src, &e, w, h).unwrap();
@@ -969,5 +1027,124 @@ mod tests {
         let f = at(&red, &none, Some((&dark_red, 1.0)));
         assert!(m[0].abs_diff(m[2]) <= 1 && f[0].abs_diff(f[2]) <= 1, "both grey: {m:?} {f:?}");
         assert!(f[0] + 15 < m[0], "a red filter darkens what was red: {f:?} {m:?}");
+    }
+
+    /// The photo's own pixel values come back untouched when nothing asks for geometry: every
+    /// output pixel lands on the centre of its source pixel.
+    #[test]
+    fn no_distortion_and_no_perspective_leave_every_pixel_where_it_was() {
+        let Some(r) = renderer() else { return };
+        let (w, h) = (23u32, 17u32);
+        // greys: the sRGB primaries are not the photo's, so a colour would change on its way out
+        let rgb: Vec<f32> = (0..w * h).flat_map(|i| [((i * 7) % 23) as f32 / 23.0; 3]).collect();
+        let src = r.upload(w, h, 1, &rgb);
+        let px = r.develop(&src, &Edits::default(), w, h).unwrap();
+        for (i, v) in rgb.iter().step_by(3).enumerate() {
+            assert!(px[i * 4].abs_diff(encode(*v)) <= 1, "pixel {i}: {} against {}", px[i * 4], encode(*v));
+        }
+    }
+
+    /// The shader and `Geometry::to_source` agree: a photo that is a ramp in x (and another in y),
+    /// developed with every geometry control on, gives at each pixel the source point the Rust
+    /// function names.
+    #[test]
+    fn the_shader_and_the_rust_geometry_name_the_same_source_point() {
+        let Some(r) = renderer() else { return };
+        use revela_ajustes::{Crop, Geometry, Lens};
+        let (w, h) = (256u32, 192u32);
+        // linear values are what the ramp stores; the sampler interpolates them, so the output reads back as the point
+        let ramp = |along_x: bool| {
+            let rgb: Vec<f32> = (0..w * h).flat_map(|i| [if along_x { ((i % w) as f32 + 0.5) / w as f32 } else { ((i / w) as f32 + 0.5) / h as f32 }; 3]).collect();
+            r.upload(w, h, 1, &rgb)
+        };
+        let (rx, ry) = (ramp(true), ramp(false));
+        let decode = |e: u8| {
+            let v = e as f32 / 255.0;
+            if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+        };
+        let cases = [
+            Crop { rect: [0.1, 0.05, 0.8, 0.9], angle: 4.0, vertical: 0.3, horizontal: -0.2, scale: 1.1, aspect: 0.25, ..Default::default() },
+            Crop { turns: 1, mirror: true, angle: -3.0, vertical: -0.25, ..Default::default() },
+            Crop { turns: 3, horizontal: 0.4, scale: 0.8, ..Default::default() },
+            // zoomed out under a strong barrel correction: the part where the bend turns back is outside
+            Crop { scale: 0.6, ..Default::default() },
+        ];
+        for crop in cases {
+            for distortion in [0.0f32, -0.5, 0.4, 1.0] {
+                let edits = Edits { crop, lens: Lens { distortion, ..Default::default() }, ..Default::default() };
+                let (ow, oh) = (60u32, 48u32);
+                let (px, py) = (r.develop(&rx, &edits, ow, oh).unwrap(), r.develop(&ry, &edits, ow, oh).unwrap());
+                let g = Geometry::new(&crop, distortion, w, h);
+                let mut seen = 0;
+                for y in 0..oh {
+                    for x in 0..ow {
+                        let want = g.to_source([(x as f32 + 0.5) / ow as f32, (y as f32 + 0.5) / oh as f32]);
+                        let at = ((y * ow + x) * 4) as usize;
+                        // well inside the photo: the sampler clamps at the very edge
+                        if want.iter().all(|&c| c > 0.02 && c < 0.98) {
+                            assert_eq!(px[at + 3], 255);
+                            let got = [decode(px[at]), decode(py[at])];
+                            // 8-bit sRGB and half floats: a few thousandths of the photo
+                            assert!((got[0] - want[0]).abs() < 0.012 && (got[1] - want[1]).abs() < 0.012, "{crop:?} k={distortion} at ({x}, {y}): {got:?} against {want:?}");
+                            seen += 1;
+                        } else if want.iter().any(|&c| c < -0.02 || c > 1.02) {
+                            assert_eq!(px[at + 3], 0, "{crop:?} k={distortion} at ({x}, {y}) is outside the photo");
+                        }
+                    }
+                }
+                assert!(seen > 500, "{seen} points compared");
+            }
+        }
+    }
+
+    #[test]
+    fn the_lens_vignette_lightens_the_corners_and_leaves_the_middle() {
+        let Some(r) = renderer() else { return };
+        use revela_ajustes::Lens;
+        let (w, h) = (41u32, 41u32);
+        let src = r.upload(w, h, 1, &vec![0.18; (w * h * 3) as usize]);
+        let at = |px: &[u8], x: u32, y: u32| px[((y * w + x) * 4) as usize];
+        let lens = |vignette: f32| Edits { lens: Lens { vignette, ..Default::default() }, ..Default::default() };
+        let flat = r.develop(&src, &lens(0.0), w, h).unwrap();
+        let lit = r.develop(&src, &lens(1.0), w, h).unwrap();
+        let dark = r.develop(&src, &lens(-1.0), w, h).unwrap();
+        assert!(at(&lit, 20, 20).abs_diff(at(&flat, 20, 20)) <= 1, "the middle stays");
+        // two stops at the corner of a 41-pixel photo: its centre is at 0.97 of the radius
+        assert!(at(&lit, 0, 0) > at(&flat, 0, 0) + 40, "{} against {}", at(&lit, 0, 0), at(&flat, 0, 0));
+        assert!(at(&dark, 0, 0) + 40 < at(&flat, 0, 0));
+        // and it follows the photo, not the crop: the same corner pixel in a crop of the middle stays
+        let mid = Edits { crop: revela_ajustes::Crop { rect: [0.25, 0.25, 0.5, 0.5], ..Default::default() }, ..lens(1.0) };
+        let px = r.develop(&src, &mid, 20, 20).unwrap();
+        assert!(px[0].abs_diff(at(&flat, 0, 0)) < 40 && px[0] < at(&lit, 0, 0), "the corner of a crop is not the photo's corner");
+    }
+
+    #[test]
+    fn the_fringes_go_from_a_purple_edge_and_a_flat_purple_square_stays() {
+        let Some(r) = renderer() else { return };
+        use revela_ajustes::Lens;
+        let (w, h) = (64u32, 64u32);
+        let purple = [0.3f32, 0.05, 0.3];
+        // top half: light on the left, dark on the right, with two purple columns at the edge;
+        // bottom half: flat purple
+        let rgb: Vec<f32> = (0..w * h)
+            .flat_map(|i| {
+                let (x, y) = (i % w, i / w);
+                if y >= 32 { purple } else if x < 30 { [0.5; 3] } else if x < 32 { purple } else { [0.02; 3] }
+            })
+            .collect();
+        let src = r.upload(w, h, 1, &rgb);
+        let chroma = |px: &[u8], x: u32, y: u32| {
+            let p = &px[((y * w + x) * 4) as usize..][..3];
+            p.iter().max().unwrap() - p.iter().min().unwrap()
+        };
+        let none = r.develop(&src, &Edits::default(), w, h).unwrap();
+        let on = r.develop(&src, &Edits { lens: Lens { purple: 1.0, ..Default::default() }, ..Default::default() }, w, h).unwrap();
+        assert!(chroma(&none, 30, 10) > 80, "the fringe is there to begin with");
+        assert!(chroma(&on, 30, 10) < 20, "{} left", chroma(&on, 30, 10));
+        assert_eq!(chroma(&on, 32, 50), chroma(&none, 32, 50), "the flat square is untouched");
+        assert_eq!(chroma(&on, 10, 50), chroma(&none, 10, 50));
+        // green is a different colour: the green bar leaves purple alone
+        let green = r.develop(&src, &Edits { lens: Lens { green: 1.0, ..Default::default() }, ..Default::default() }, w, h).unwrap();
+        assert_eq!(chroma(&green, 30, 10), chroma(&none, 30, 10));
     }
 }
