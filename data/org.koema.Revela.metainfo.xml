@@ -32,6 +32,13 @@
     <display_length compare="ge">768</display_length>
   </requires>
   <releases>
+    <release version="0.1.4" date="2026-12-21" type="development">
+      <description>
+        <p>Os botões de minimizar, maximizar e fechar têm o tamanho dos outros botões da barra, e o realce deles também. A moldura do look escolhido aparece inteira.</p>
+        <p xml:lang="en">The minimise, maximise and close buttons are the size of the bar's other buttons, and so is their highlight. The frame of the chosen look shows whole.</p>
+        <p xml:lang="es">Los botones de minimizar, maximizar y cerrar tienen el tamaño de los demás botones de la barra, y su resaltado también. El marco del look elegido se ve entero.</p>
+      </description>
+    </release>
     <release version="0.1.3" date="2026-12-21" type="development">
       <description>
         <p>Antes de abrir uma foto, a coluna dos looks fica apagada e mostra quadros vazios no lugar das miniaturas. Os botões de minimizar, maximizar e fechar ficam no meio da barra, e o de fechar acompanha o canto arredondado da janela.</p>

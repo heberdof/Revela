@@ -11,31 +11,31 @@
 /* The bar of tools is the window's top edge. */
 .revela headerbar.moldura {
   min-height: 44px;
-  padding: 0 0 0 12px;
+  padding: 0 4px 0 12px;
   background: @koema_background;
   border-bottom: 1px solid @revela_linha;
   box-shadow: none;
 }
-/* The buttons of the bar keep the height of a control, centred in it; the window's own fill it. */
+/* The buttons of the bar keep the height of a control, centred in it. */
 .revela headerbar.moldura button { margin: 6px 1px; }
-.revela headerbar.moldura windowcontrols > button { min-height: 44px; margin: 0; }
-/* The icons are drawn for the compositor's bar of 32 (base.css): 6 lower, in the middle of this one. */
+/* The window's own buttons are the size of the bar's other buttons (32, corners of 4), so what lights
+ * up under the pointer is a control, not a slab of the bar; the icons of base.css move into the square. */
+.revela headerbar.moldura windowcontrols > button { min-width: 32px; min-height: 32px; margin: 6px 1px; border-radius: 4px; }
+.revela headerbar.moldura windowcontrols.end > button:last-child { margin-right: 6px; }
 .revela headerbar.moldura windowcontrols > button.minimize,
 .revela headerbar.moldura windowcontrols > button.minimize:hover,
-.revela headerbar.moldura windowcontrols > button.minimize:active { background-position: 18px 21px; }
+.revela headerbar.moldura windowcontrols > button.minimize:active { background-position: 11px 15px; }
 .revela headerbar.moldura windowcontrols > button.maximize,
 .revela headerbar.moldura windowcontrols > button.maximize:hover,
-.revela headerbar.moldura windowcontrols > button.maximize:active { background-position: 18px 17px, 18px 26px, 18px 17px, 27px 17px; }
-.revela.maximized headerbar.moldura windowcontrols > button.maximize,.revela.maximized headerbar.moldura windowcontrols > button.maximize:hover,.revela.maximized headerbar.moldura windowcontrols > button.maximize:active {
-  background-position: 18px 19px, 18px 26px, 18px 19px, 25px 19px, 20px 17px, 20px 17px, 27px 17px, 25px 24px;
+.revela headerbar.moldura windowcontrols > button.maximize:active { background-position: 11px 11px, 11px 20px, 11px 11px, 20px 11px; }
+.revela.maximized headerbar.moldura windowcontrols > button.maximize,
+.revela.maximized headerbar.moldura windowcontrols > button.maximize:hover,
+.revela.maximized headerbar.moldura windowcontrols > button.maximize:active {
+  background-position: 11px 13px, 11px 20px, 11px 13px, 18px 13px, 13px 11px, 13px 11px, 20px 11px, 18px 18px;
 }
 .revela headerbar.moldura windowcontrols > button.close,
 .revela headerbar.moldura windowcontrols > button.close:hover,
-.revela headerbar.moldura windowcontrols > button.close:active { background-position: 18px 17px, 18px 17px; }
-/* The close button sits in the window's rounded corner (8, GTK's) and follows it, unless the window has none. */
-.revela:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-right) headerbar.moldura windowcontrols.end > button:last-child {
-  border-top-right-radius: 8px;
-}
+.revela headerbar.moldura windowcontrols > button.close:active { background-position: 11px 11px, 11px 11px; }
 /* Open is the way in: a quiet filled button, unlike the bare tools beside it. */
 .revela headerbar.moldura button.abrir { background: alpha(@koema_text, 0.07); border-color: @koema_border; padding: 0 8px; }
 .revela headerbar.moldura button.abrir:hover { background: alpha(@koema_text, 0.12); }
@@ -103,7 +103,10 @@
 
 /* The looks: a contact sheet of the photo, two to a row, the name under each. */
 .revela .faixa, .revela .faixa > viewport { background: none; }
-.revela .looks { padding: 4px 4px 12px 0; }
+/* room on the left for the frame of the chosen look (3 outside the picture); the strip moves left as
+ * much, so the pictures stay in line with the column */
+.revela .looks { padding: 4px 4px 12px 4px; }
+.revela .faixa { margin-left: -4px; }
 .revela .looks .look {
   padding: 0 0 6px;
   border-radius: 4px;

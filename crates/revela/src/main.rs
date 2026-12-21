@@ -188,6 +188,8 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     let header = gtk::HeaderBar::new();
     header.add_css_class("moldura");
     header.set_decoration_layout(theme::window_buttons().as_deref());
+    // GTK stretches the window's own buttons to the bar's height; centred, they keep the size of a control
+    header.connect_map(|h| center_window_controls(h.upcast_ref()));
     // On the left the mark and Open; then the tools and the views, each group set apart by a space; on
     // the right Auto, undo and redo, and Export as the main button. The window's own buttons end it.
     header.set_title_widget(Some(&gtk::Box::new(gtk::Orientation::Horizontal, 0)));
@@ -1193,6 +1195,19 @@ fn connect_zoom(ui: &Rc<Ui>) {
         }
     });
     ui.picture.add_controller(drag);
+}
+
+/// Centres the window's own buttons (GTK's `windowcontrols`) found under `widget` in the bar.
+fn center_window_controls(widget: &gtk::Widget) {
+    let mut child = widget.first_child();
+    while let Some(c) = child {
+        if c.css_name() == "windowcontrols" {
+            c.set_valign(gtk::Align::Center);
+        } else {
+            center_window_controls(&c);
+        }
+        child = c.next_sibling();
+    }
 }
 
 fn set_sliders(ui: &Rc<Ui>) {
