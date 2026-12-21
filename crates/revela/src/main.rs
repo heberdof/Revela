@@ -716,6 +716,7 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     window.connect_destroy(move |_| {
         let _ = &keep;
     });
+    set_sliders(&ui);
     refresh_actions(&ui);
     window.present();
     ui
@@ -1237,6 +1238,7 @@ fn refresh_actions(ui: &Rc<Ui>) {
         s.scale.set_sensitive(has_photo);
     }
     ui.curve.set_sensitive(has_photo);
+    ui.looks.root.set_sensitive(has_photo);
     ui.auto_button.set_sensitive(has_photo);
     ui.crop.start.set_sensitive(has_photo);
 }

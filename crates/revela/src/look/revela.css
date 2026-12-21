@@ -11,7 +11,7 @@
 /* The bar of tools is the window's top edge. */
 .revela headerbar.moldura {
   min-height: 44px;
-  padding: 0 4px 0 12px;
+  padding: 0 0 0 12px;
   background: @koema_background;
   border-bottom: 1px solid @revela_linha;
   box-shadow: none;
@@ -19,6 +19,23 @@
 /* The buttons of the bar keep the height of a control, centred in it; the window's own fill it. */
 .revela headerbar.moldura button { margin: 6px 1px; }
 .revela headerbar.moldura windowcontrols > button { min-height: 44px; margin: 0; }
+/* The icons are drawn for the compositor's bar of 32 (base.css): 6 lower, in the middle of this one. */
+.revela headerbar.moldura windowcontrols > button.minimize,
+.revela headerbar.moldura windowcontrols > button.minimize:hover,
+.revela headerbar.moldura windowcontrols > button.minimize:active { background-position: 18px 21px; }
+.revela headerbar.moldura windowcontrols > button.maximize,
+.revela headerbar.moldura windowcontrols > button.maximize:hover,
+.revela headerbar.moldura windowcontrols > button.maximize:active { background-position: 18px 17px, 18px 26px, 18px 17px, 27px 17px; }
+.revela.maximized headerbar.moldura windowcontrols > button.maximize,.revela.maximized headerbar.moldura windowcontrols > button.maximize:hover,.revela.maximized headerbar.moldura windowcontrols > button.maximize:active {
+  background-position: 18px 19px, 18px 26px, 18px 19px, 25px 19px, 20px 17px, 20px 17px, 27px 17px, 25px 24px;
+}
+.revela headerbar.moldura windowcontrols > button.close,
+.revela headerbar.moldura windowcontrols > button.close:hover,
+.revela headerbar.moldura windowcontrols > button.close:active { background-position: 18px 17px, 18px 17px; }
+/* The close button sits in the window's rounded corner (8, GTK's) and follows it, unless the window has none. */
+.revela:not(.maximized):not(.fullscreen):not(.tiled):not(.tiled-top):not(.tiled-right) headerbar.moldura windowcontrols.end > button:last-child {
+  border-top-right-radius: 8px;
+}
 /* Open is the way in: a quiet filled button, unlike the bare tools beside it. */
 .revela headerbar.moldura button.abrir { background: alpha(@koema_text, 0.07); border-color: @koema_border; padding: 0 8px; }
 .revela headerbar.moldura button.abrir:hover { background: alpha(@koema_text, 0.12); }
@@ -96,12 +113,14 @@
   font-weight: 400;
   color: @koema_dimmed;
 }
-.revela .looks .look picture { border-radius: 4px; outline: 1px solid transparent; outline-offset: 1px; margin-bottom: 4px; }
+.revela .looks .look picture { border-radius: 4px; outline: 1px solid transparent; outline-offset: 1px; margin-bottom: 4px; background-color: alpha(@koema_text, 0.06); }
 .revela .looks .look .sobre { font-size: 11px; color: alpha(@koema_dimmed, 0.8); font-weight: 400; }
 .revela .looks .look:hover { background: none; color: @koema_text; }
 .revela .looks .look:hover picture { outline-color: alpha(@koema_text, 0.35); }
 .revela .looks .look:checked { background: none; color: @koema_text; font-weight: 600; }
 .revela .looks .look:checked picture { outline: 2px solid @koema_accent; outline-offset: 1px; }
+/* with no photo the column is off: nothing is chosen yet */
+.revela .looks .look:checked:disabled picture { outline-color: transparent; }
 .revela .looks .familia {
   color: @koema_text;
   font-size: 12px;

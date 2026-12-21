@@ -32,6 +32,13 @@
     <display_length compare="ge">768</display_length>
   </requires>
   <releases>
+    <release version="0.1.3" date="2026-12-21" type="development">
+      <description>
+        <p>Antes de abrir uma foto, a coluna dos looks fica apagada e mostra quadros vazios no lugar das miniaturas. Os botões de minimizar, maximizar e fechar ficam no meio da barra, e o de fechar acompanha o canto arredondado da janela.</p>
+        <p xml:lang="en">Before a photo is open, the looks column is dimmed and shows empty frames in place of the thumbnails. The minimise, maximise and close buttons sit in the middle of the bar, and the close one follows the window's rounded corner.</p>
+        <p xml:lang="es">Antes de abrir una foto, la columna de looks queda atenuada y muestra cuadros vacíos en lugar de las miniaturas. Los botones de minimizar, maximizar y cerrar quedan en el medio de la barra, y el de cerrar sigue la esquina redondeada de la ventana.</p>
+      </description>
+    </release>
     <release version="0.1.2" date="2026-12-21" type="development">
       <description>
         <p>O Revela também sai em AppImage e em Flatpak, para outras distribuições. No Flatpak, ele abre fotos HEIC e segue o tema do KoemaOS.</p>
