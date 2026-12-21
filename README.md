@@ -1,6 +1,6 @@
 # Revela
 
-Editor de fotos feito para o KoemaOS, para arquivos RAW de câmera e para os formatos comuns de imagem. O arquivo original nunca muda: os ajustes ficam guardados ao lado da foto.
+Editor de fotos para arquivos RAW de câmera e para os formatos comuns de imagem. É o editor de fotos padrão do KoemaOS e roda em qualquer distribuição Linux com GTK 4 e Vulkan. O arquivo original nunca muda: os ajustes ficam guardados ao lado da foto.
 
 [English below](#english)
 
@@ -16,7 +16,7 @@ Editor de fotos feito para o KoemaOS, para arquivos RAW de câmera e para os for
 - **Auto**, que ajusta a luz e a cor pela própria foto.
 - **Recorte e endireitar**, antes e depois, vista dividida, histograma, desfazer e refazer.
 - **Exporta** em JPEG, PNG ou TIFF (8 ou 16 bits). JPEG e PNG levam os dados da câmera; a localização (GPS) sai da foto, a menos que você peça para manter.
-- **Segue o tema** claro ou escuro do KoemaOS. Em volta da foto fica sempre um cinza neutro, para a moldura não enganar o olho na cor.
+- **Segue o tema** claro ou escuro do sistema: no KoemaOS, o tema e as opções de acessibilidade do Koema; nas outras distribuições, a preferência clara ou escura da área de trabalho. Em volta da foto fica sempre um cinza neutro, para a moldura não enganar o olho na cor.
 - **Fala** português, inglês e espanhol.
 
 Os termos estão em [`GLOSSARY.md`](GLOSSARY.md) e as decisões de projeto em [`docs/adr/`](docs/adr/).
@@ -37,6 +37,10 @@ Os termos estão em [`GLOSSARY.md`](GLOSSARY.md) e as decisões de projeto em [`
 | H | Mostrar ou esconder o histograma |
 
 Dê um duplo clique numa barra para ela voltar ao padrão.
+
+## Instalar
+
+No KoemaOS, o Revela já vem instalado (pacote `koema-revela`). Nas outras distribuições, por enquanto, ele é compilado pelo código, como abaixo; Flatpak e AppImage vêm depois.
 
 ## Compilar e testar
 
@@ -64,7 +68,7 @@ A foto das capturas é *Ciucaș Peak, Romania*, de David Marcu, em domínio púb
 
 ## Revela
 
-A photo editor made for KoemaOS, for camera RAW files and the common image formats. The original file never changes: the edits are kept beside the photo.
+A photo editor for camera RAW files and the common image formats. It is the default photo editor of KoemaOS and runs on any Linux distribution with GTK 4 and Vulkan. The original file never changes: the edits are kept beside the photo.
 
 ### What it does
 
@@ -74,7 +78,7 @@ A photo editor made for KoemaOS, for camera RAW files and the common image forma
 - **Auto**, which sets the light and colour from the photo itself.
 - **Crop and straighten**, before and after, split view, histogram, undo and redo.
 - **Exports** to JPEG, PNG or TIFF (8 or 16 bits). JPEG and PNG carry the camera data; the location (GPS) is left out unless you ask to keep it.
-- **Follows** the light or dark theme of KoemaOS. Around the photo there is always a neutral grey, so the frame does not fool the eye about colour.
+- **Follows** the light or dark theme of the system: on KoemaOS, Koema's theme and accessibility options; on other distributions, the desktop's light or dark preference. Around the photo there is always a neutral grey, so the frame does not fool the eye about colour.
 - **Speaks** Portuguese, English and Spanish.
 
 The terms are in [`GLOSSARY.md`](GLOSSARY.md) and the design decisions in [`docs/adr/`](docs/adr/) (in Portuguese).
@@ -95,6 +99,10 @@ The terms are in [`GLOSSARY.md`](GLOSSARY.md) and the design decisions in [`docs
 | H | Show or hide the histogram |
 
 Double-click a slider to put it back to its default.
+
+### Install
+
+On KoemaOS, Revela comes installed (package `koema-revela`). On other distributions it is, for now, built from source, as below; Flatpak and AppImage come later.
 
 ### Build and test
 

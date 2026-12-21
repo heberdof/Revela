@@ -8,9 +8,9 @@
   <summary xml:lang="en">Photo editor with RAW development</summary>
   <summary xml:lang="es">Editor de fotos con revelado de archivos RAW</summary>
   <description>
-    <p>O Revela é o editor de fotos do KoemaOS. Abre fotos comuns e arquivos RAW de câmeras, ajusta exposição, cor, detalhe e curvas com a imagem sempre em luz linear e guarda os ajustes sem alterar o arquivo original.</p>
-    <p xml:lang="en">Revela is the photo editor of KoemaOS. It opens common photos and camera RAW files, adjusts exposure, colour, detail and curves with the image always in linear light, and keeps the adjustments without changing the original file.</p>
-    <p xml:lang="es">Revela es el editor de fotos de KoemaOS. Abre fotos comunes y archivos RAW de cámaras, ajusta exposición, color, detalle y curvas con la imagen siempre en luz lineal y guarda los ajustes sin modificar el archivo original.</p>
+    <p>O Revela é o editor de fotos padrão do KoemaOS e roda em outras distribuições Linux. Abre fotos comuns e arquivos RAW de câmeras, ajusta exposição, cor, detalhe e curvas com a imagem sempre em luz linear e guarda os ajustes sem alterar o arquivo original.</p>
+    <p xml:lang="en">Revela is the default photo editor of KoemaOS and runs on other Linux distributions too. It opens common photos and camera RAW files, adjusts exposure, colour, detail and curves with the image always in linear light, and keeps the adjustments without changing the original file.</p>
+    <p xml:lang="es">Revela es el editor de fotos predeterminado de KoemaOS y funciona en otras distribuciones Linux. Abre fotos comunes y archivos RAW de cámaras, ajusta exposición, color, detalle y curvas con la imagen siempre en luz lineal y guarda los ajustes sin modificar el archivo original.</p>
     <p>Formatos: JPEG, PNG, TIFF, WebP, HEIC/HEIF e RAW.</p>
     <p xml:lang="en">Formats: JPEG, PNG, TIFF, WebP, HEIC/HEIF and RAW.</p>
     <p xml:lang="es">Formatos: JPEG, PNG, TIFF, WebP, HEIC/HEIF y RAW.</p>
