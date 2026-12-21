@@ -18,11 +18,15 @@ pub enum Section {
     Look,
     /// Crop and straighten, with the quarter turns and the mirror.
     Crop,
+    /// The masks, with their ranges and local adjustments.
+    Masks,
+    /// The healing corrections: they belong to one photo's own blemishes, so they are not ticked at first.
+    Healing,
 }
 
 impl Section {
     /// In the order of the panel.
-    pub const ALL: [Section; 10] = [
+    pub const ALL: [Section; 12] = [
         Section::Light,
         Section::Colour,
         Section::Curve,
@@ -33,12 +37,14 @@ impl Section {
         Section::Effects,
         Section::Look,
         Section::Crop,
+        Section::Masks,
+        Section::Healing,
     ];
 
-    /// What the list of sections has ticked the first time: everything but the crop, which almost
-    /// always belongs to one photo alone.
+    /// What the list of sections has ticked the first time: everything but the crop and the healing,
+    /// which almost always belong to one photo alone.
     pub fn ticked_at_first(self) -> bool {
-        self != Section::Crop
+        !matches!(self, Section::Crop | Section::Healing)
     }
 
     /// Gives `to` this section of `from`, and leaves the rest of `to` as it is.
@@ -60,6 +66,8 @@ impl Section {
             Section::Effects => (to.grain, to.vignette) = (from.grain, from.vignette),
             Section::Look => to.look = from.look.clone(),
             Section::Crop => to.crop = from.crop,
+            Section::Masks => to.masks = from.masks.clone(),
+            Section::Healing => to.healing = from.healing.clone(),
         }
     }
 }
@@ -97,6 +105,8 @@ fn every_field_has_a_section(e: Edits) {
         vignette: _,
         detail: _,
         lens: _,
+        masks: _,
+        healing: _,
     } = e;
 }
 
@@ -129,6 +139,8 @@ mod tests {
         e.lens = crate::Lens { camera: true, distortion: 0.2, vignette: 0.3, midpoint: 0.4, purple: 0.5, green: 0.1 };
         e.grain.amount = 0.3;
         e.vignette.amount = -0.4;
+        e.masks = vec![crate::Mask { name: "Radial 1".into(), adjust: crate::Local { exposure: 0.5, ..Default::default() }, ..Default::default() }];
+        e.healing = vec![crate::Correction { points: vec![[0.4, 0.4]], source: [0.6, 0.4], ..Default::default() }];
         e
     }
 
@@ -151,10 +163,10 @@ mod tests {
     }
 
     #[test]
-    fn the_crop_is_not_ticked_at_first() {
+    fn the_crop_and_the_healing_are_not_ticked_at_first() {
         let ticked: Vec<_> = Section::ALL.into_iter().filter(|s| s.ticked_at_first()).collect();
-        assert_eq!(ticked.len(), 9);
-        assert!(!ticked.contains(&Section::Crop));
+        assert_eq!(ticked.len(), 10);
+        assert!(!ticked.contains(&Section::Crop) && !ticked.contains(&Section::Healing));
     }
 
     #[test]

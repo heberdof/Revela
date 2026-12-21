@@ -106,7 +106,8 @@ impl Geometry {
             let d = 1.0 + 3.0 * self.k1 * a * a;
             a -= g / if d.abs() < 1e-3 { 1e-3f32.copysign(d) } else { d };
         }
-        let k = if rd > 1e-9 { a / rd } else { 1.0 };
+        // the point moves from radius `rd / (1 + k)` (when k > 0) to radius `a`
+        let k = if rd > 1e-9 { a * (1.0 + self.k1.max(0.0)) / rd } else { 1.0 };
         let (u, v) = (u * k, v * k);
         let (s, c) = self.angle.sin_cos();
         let (u, v) = (u * c - v * s, u * s + v * c);
@@ -187,6 +188,23 @@ mod tests {
                 let p = [i as f32 / 10.0, j as f32 / 10.0];
                 let back = g.to_output(g.to_source(p));
                 assert!((back[0] - p[0]).abs() < 2e-4 && (back[1] - p[1]).abs() < 2e-4, "{p:?} {back:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn there_and_back_holds_for_both_signs_of_the_distortion() {
+        for distortion in [-1.0, -0.4, 0.2, 1.0] {
+            for turns in 0..4 {
+                let g = Geometry::new(&Crop { turns, mirror: turns % 2 == 1, angle: 4.0, ..Default::default() }, distortion, 3000, 2000);
+                for p in [[0.3, 0.4], [0.5, 0.5], [0.8, 0.7], [0.05, 0.9]] {
+                    let at = g.to_source(p);
+                    if !Geometry::inside_photo(at, 0.0) {
+                        continue;
+                    }
+                    let back = g.to_output(at);
+                    assert!((back[0] - p[0]).abs() < 2e-4 && (back[1] - p[1]).abs() < 2e-4, "distortion {distortion}, turns {turns}: {p:?} {back:?}");
+                }
             }
         }
     }

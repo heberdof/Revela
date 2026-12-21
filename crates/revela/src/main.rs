@@ -14,8 +14,12 @@ mod i18n;
 mod library;
 mod library_view;
 mod look;
+mod healing_tool;
+mod masks_tool;
 mod looks_strip;
 mod palette;
+mod proof;
+mod proof_window;
 mod scopes;
 mod sequence;
 mod simple;
@@ -142,6 +146,10 @@ struct Ui {
     swatches: Vec<gtk::DrawingArea>,
     crop: CropTools,
     lens: LensTools,
+    /// The masks' section and the handles drawn over the photo.
+    masks: masks_tool::MaskTools,
+    /// The healing tool's section and the outlines drawn over the photo.
+    healing: healing_tool::HealingTools,
     /// Biblioteca and Revelar, the two views of the window.
     views: gtk::Stack,
     library: Rc<library_view::Library>,
@@ -170,6 +178,8 @@ struct Ui {
     /// The export of many photos: its progress, "Cancelar" and the notice at the end, in the same bar.
     export_bar: batch_export::Bar,
     export_button: gtk::Button,
+    /// The paper proof: what the person chose and the name in the bar under the photo.
+    proof: proof_window::Proof,
     /// The person's presets, each with its file.
     presets: RefCell<Vec<(PathBuf, revela_ajustes::Preset)>>,
     state: RefCell<State>,
@@ -349,6 +359,10 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     edits_menu.append(Some(&gettext("Colar ajustes")), Some("win.paste-edits"));
     edits_menu.append(Some(&gettext("Guardar como predefinição…")), Some("win.save-preset"));
     menu.append_section(None, &edits_menu);
+    let proof_menu = gio::Menu::new();
+    proof_menu.append(Some(&gettext("Prova de papel…")), Some("win.proof-window"));
+    proof_menu.append(Some(&gettext("Prova de papel")), Some("win.proof"));
+    menu.append_section(None, &proof_menu);
     menu.append(Some(&gettext("Sobre o Revela")), Some("win.about"));
     let menu_button = gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).tooltip_text(gettext("Menu")).build();
     menu_button.add_css_class("flat");
@@ -384,6 +398,14 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&stack));
     overlay.add_overlay(&frame);
+    // the handles of the masks: drawn over the photo, never in the way of the pointer
+    let mask_frame = gtk::DrawingArea::new();
+    mask_frame.set_can_target(false);
+    overlay.add_overlay(&mask_frame);
+    // the outlines of the healing corrections, the same way
+    let heal_frame = gtk::DrawingArea::new();
+    heal_frame.set_can_target(false);
+    overlay.add_overlay(&heal_frame);
     overlay.add_overlay(&notice);
     overlay.set_hexpand(true);
     overlay.set_vexpand(true);
@@ -404,7 +426,9 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     tip.set_xalign(0.0);
     tip.set_hexpand(true);
     tip.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    let proof = proof_window::Proof::new(glib::user_config_dir().join("revela").join("prova.toml"));
     under.append(&tip);
+    under.append(&proof.note);
     under.append(&info);
     surround.append(&under);
 
@@ -690,6 +714,13 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         sliders.push(Slider { scale, value, get: Box::new(get), set: Box::new(set), default, shown });
     }
 
+    // The masks, made last so the places of the controls above stay in the list, then moved to the top of the panel.
+    let masks = masks_tool::build(&panel, &mut sliders, &mut targets, &mut resets, mask_frame);
+    panel.reorder_child_after(&masks.section, None::<&gtk::Widget>);
+    // the healing right after them: the two tools that draw over the photo
+    let healing = healing_tool::build(&panel, &mut sliders, &mut targets, &mut resets, heal_frame);
+    panel.reorder_child_after(&healing.section, Some(&masks.section));
+
     // The Simple mode's bars: the same edits as the panel's, each on a scale of its own, after the
     // panel's so their places in the list stay.
     let l = late.clone();
@@ -824,6 +855,8 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         swatches,
         crop,
         lens: lens_tools,
+        masks,
+        healing,
         views,
         library,
         strip,
@@ -842,6 +875,7 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         bar_undo: bar_undo.clone(),
         export_bar,
         export_button: export_button.clone(),
+        proof,
         presets: RefCell::new(Vec::new()),
         state: RefCell::new(State { worker, photo: None, exif: None, file: None, history: History::default(), settling_from: None, settle_timer: None, serial: 0, quiet: false, view: View::Edited, space_down: None, size: (1, 1), cropping: None, zoom: None, source_lens: false, lens_calibration: false, pointer: None, pan: None, panned: false }),
     });
@@ -921,6 +955,8 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     }
     connect_crop(&ui);
     connect_lens(&ui);
+    masks_tool::connect(&ui);
+    healing_tool::connect(&ui);
     let weak = Rc::downgrade(&ui);
     ui.scopes.on_clip(move || {
         if let Some(ui) = weak.upgrade() {
@@ -964,6 +1000,11 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         ("cull", Box::new(|ui: &Rc<Ui>| press(ui, gdk::Key::c, gdk::ModifierType::empty()))),
         ("compare-many", Box::new(|ui: &Rc<Ui>| press(ui, gdk::Key::C, gdk::ModifierType::SHIFT_MASK))),
         ("survey", Box::new(|ui: &Rc<Ui>| press(ui, gdk::Key::n, gdk::ModifierType::empty()))),
+        ("masks", Box::new(|ui: &Rc<Ui>| masks_tool::toggle(ui))),
+        ("healing", Box::new(|ui: &Rc<Ui>| healing_tool::toggle(ui))),
+        ("mask-linear", Box::new(|ui: &Rc<Ui>| masks_tool::add_action(ui, masks_tool::Kind::Linear))),
+        ("mask-radial", Box::new(|ui: &Rc<Ui>| masks_tool::add_action(ui, masks_tool::Kind::Radial))),
+        ("mask-brush", Box::new(|ui: &Rc<Ui>| masks_tool::add_action(ui, masks_tool::Kind::Brush))),
         ("upright-level", Box::new(|ui: &Rc<Ui>| auto_perspective(ui, revela_ajustes::Perspective::Level))),
         ("upright-vertical", Box::new(|ui: &Rc<Ui>| auto_perspective(ui, revela_ajustes::Perspective::Vertical))),
         ("upright-full", Box::new(|ui: &Rc<Ui>| auto_perspective(ui, revela_ajustes::Perspective::Full))),
@@ -978,6 +1019,8 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         });
         window.add_action(&a);
     }
+
+    proof_window::add_actions(&ui);
 
     // The window's size decides the size developed.
     for prop in ["default-width", "default-height", "maximized", "fullscreened"] {
@@ -1051,6 +1094,7 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     apply_mode(&ui);
     set_sliders(&ui);
     refresh_actions(&ui);
+    proof_window::apply(&ui);
     window.present();
     ui
 }
@@ -1141,6 +1185,10 @@ fn on_key(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagat
         }
         return if ui.library.handle_key(key, mods) { Stop } else { Proceed };
     }
+    // a name being typed in the list of masks takes its letters
+    if masks_tool::typing(ui) {
+        return Proceed;
+    }
     if !plain {
         return Proceed;
     }
@@ -1191,6 +1239,21 @@ fn on_key(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagat
         gdk::Key::Return | gdk::Key::KP_Enter if cropping => end_crop(ui, true),
         gdk::Key::Escape if cropping => end_crop(ui, false),
         gdk::Key::Delete | gdk::Key::KP_Delete if cropping => guide_delete(ui),
+        gdk::Key::Delete | gdk::Key::KP_Delete if !cropping && healing_tool::delete_chosen(ui) => {}
+        gdk::Key::Delete | gdk::Key::KP_Delete if masks_tool::list_has_focus(ui) => {
+            if let Some(i) = ui.masks.selected.get() {
+                masks_tool::remove(ui, i);
+            }
+        }
+        gdk::Key::m if !cropping => masks_tool::toggle(ui),
+        gdk::Key::q if !cropping => healing_tool::toggle(ui),
+        gdk::Key::o if !cropping => masks_tool::toggle_red(ui),
+        _ if !cropping && masks_tool::size_key(key).is_some() && masks_tool::brush_active(ui) => {
+            masks_tool::resize_brush(ui, masks_tool::size_key(key) == Some(true));
+        }
+        _ if !cropping && masks_tool::size_key(key).is_some() && healing_tool::size_active(ui) => {
+            healing_tool::resize(ui, masks_tool::size_key(key) == Some(true));
+        }
         // the strip's arrows, but not in the crop tool and not where the arrows are a control's own
         gdk::Key::Left | gdk::Key::Right => {
             if cropping || !arrows_are_ours(ui) {
@@ -1629,6 +1692,8 @@ fn open_photo(ui: &Rc<Ui>, path: PathBuf) {
                     st.file = Some(file);
                     st.history = History::new(edits);
                 }
+                ui.masks.selected.set(None);
+                ui.healing.selected.set(None);
                 set_sliders(&ui);
                 set_title(&ui, false);
                 refresh_actions(&ui);
@@ -1695,8 +1760,24 @@ fn export_dialog(ui: &Rc<Ui>) -> Option<gtk::Window> {
         grid.attach(&l, 0, i as i32, 1, 1);
         grid.attach(w, 1, i as i32, 1, 1);
     }
+    // the colours go out in sRGB, or in the profile of the paper proof when there is one
+    let profile = ui.proof.output();
+    let mut profiles = vec![gettext("sRGB (padrão)")];
+    profiles.extend(profile.iter().map(|o| o.profile.name.clone()));
+    let color = gtk::DropDown::from_strings(&profiles.iter().map(String::as_str).collect::<Vec<_>>());
+    let color_label = gtk::Label::new(Some(&gettext("Perfil de cor")));
+    color_label.set_xalign(0.0);
+    grid.attach(&color_label, 0, 3, 1, 1);
+    grid.attach(&color, 1, 3, 1, 1);
     let gps = gtk::CheckButton::with_label(&gettext("Manter localização (GPS)"));
-    grid.attach(&gps, 0, 3, 2, 1);
+    grid.attach(&gps, 0, 4, 2, 1);
+    let cmyk_note = gtk::Label::new(Some(&gettext("Um perfil CMYK só pode ser gravado em TIFF: JPEG e PNG não guardam as quatro tintas. Escolha TIFF ou o perfil sRGB.")));
+    cmyk_note.set_xalign(0.0);
+    cmyk_note.set_wrap(true);
+    cmyk_note.set_max_width_chars(44);
+    cmyk_note.add_css_class("info-foto");
+    cmyk_note.set_visible(false);
+    grid.attach(&cmyk_note, 0, 5, 2, 1);
     let q = quality.clone();
     format.connect_selected_notify(move |f| q.set_sensitive(f.selected() == 0));
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -1707,8 +1788,17 @@ fn export_dialog(ui: &Rc<Ui>) -> Option<gtk::Window> {
     go.add_css_class("suggested-action");
     buttons.append(&cancel);
     buttons.append(&go);
-    grid.attach(&buttons, 0, 4, 2, 1);
+    grid.attach(&buttons, 0, 6, 2, 1);
     dialog.set_child(Some(&grid));
+    // a CMYK profile goes in a TIFF only (the formats 2 and 4 of the list)
+    let cmyk = profile.as_ref().is_some_and(|o| o.profile.kind == proof::Kind::Cmyk);
+    let fit = glib::clone!(#[weak] format, #[weak] color, #[weak] go, #[weak] cmyk_note, move || {
+        let refused = cmyk && color.selected() == 1 && !matches!(format.selected(), 2 | 4);
+        cmyk_note.set_visible(refused);
+        go.set_sensitive(!refused);
+    });
+    format.connect_selected_notify(glib::clone!(#[strong] fit, move |_| fit()));
+    color.connect_selected_notify(glib::clone!(#[strong] fit, move |_| fit()));
     cancel.connect_clicked(glib::clone!(#[weak] dialog, move |_| dialog.close()));
     let ui2 = ui.clone();
     go.connect_clicked(glib::clone!(#[weak] dialog, move |_| {
@@ -1721,16 +1811,17 @@ fn export_dialog(ui: &Rc<Ui>) -> Option<gtk::Window> {
         };
         let long_edge = [None, Some(3840), Some(2048), Some(1080)][size.selected().min(3) as usize];
         dialog.close();
+        let out = if color.selected() == 1 { profile.clone() } else { None };
         match &batch {
-            Some(photos) => batch_export::choose_folder(&ui2, photos.clone(), f, long_edge, gps.is_active()),
-            None => choose_target(&ui2, f, long_edge, gps.is_active()),
+            Some(photos) => batch_export::choose_folder(&ui2, photos.clone(), f, long_edge, gps.is_active(), out),
+            None => choose_target(&ui2, f, long_edge, gps.is_active(), out),
         }
     }));
     dialog.present();
     Some(dialog)
 }
 
-fn choose_target(ui: &Rc<Ui>, format: export::Format, long_edge: Option<u32>, keep_gps: bool) {
+fn choose_target(ui: &Rc<Ui>, format: export::Format, long_edge: Option<u32>, keep_gps: bool, color: Option<export::Output>) {
     let Some(photo) = ui.state.borrow().photo.clone() else { return };
     let save = gtk::FileDialog::builder().title(gettext("Exportar foto")).initial_name(export::suggested_name(&photo, format)).modal(true).build();
     if let Some(dir) = photo.parent() {
@@ -1748,7 +1839,7 @@ fn choose_target(ui: &Rc<Ui>, format: export::Format, long_edge: Option<u32>, ke
         // shortcut: no progress bar and no cancel; the export takes a second or two, add them if large files make it longer.
         std::thread::spawn(move || {
             let done = match answer.recv() {
-                Ok(Ok(picture)) => export::write(&t, &picture, format, exif.as_deref(), keep_gps),
+                Ok(Ok(picture)) => export::write(&t, &picture, format, exif.as_deref(), keep_gps, color.as_ref()),
                 Ok(Err(e)) => Err(e.to_string()),
                 Err(e) => Err(e.to_string()),
             };
@@ -2002,9 +2093,14 @@ fn request(ui: &Rc<Ui>) {
     if let Some(c) = &st.cropping {
         edits.crop = Crop { rect: [0.0, 0.0, 1.0, 1.0], ..c.crop };
     }
-    let req = Request { edits, max_w: w.max(64) as u32 * scale, max_h: h.max(64) as u32 * scale, serial: st.serial, view, region };
+    ui.masks.frame.queue_draw();
+    ui.healing.frame.queue_draw();
+    // the mask being edited shows in red, except under the crop tool's frame
+    let overlay = if st.cropping.is_none() { ui.masks.overlay(ui.mode.get() == simple::Mode::Pro) } else { None };
+    let req = Request { edits, max_w: w.max(64) as u32 * scale, max_h: h.max(64) as u32 * scale, serial: st.serial, view, region, overlay };
     st.worker.develop(req);
     let cursor = match (st.zoom.is_some(), st.pan.is_some()) {
+        _ if ui.masks.picking() => Some("crosshair"),
         (_, true) => Some("grabbing"),
         (true, false) => Some("grab"),
         _ => None,
@@ -2200,6 +2296,8 @@ fn set_sliders(ui: &Rc<Ui>) {
     ui.looks.select(e.look.as_ref().map(|l| l.id.as_str()));
     ui.simple.select(e.look.as_ref().map(|l| l.id.as_str()));
     refresh_lens(ui);
+    masks_tool::sync(ui);
+    healing_tool::sync(ui);
     set_values(ui);
 }
 

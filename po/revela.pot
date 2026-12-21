@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: revela\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-21 12:15-0300\n"
+"POT-Creation-Date: 2026-12-21 13:54-0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: Revela\n"
 "Language-Team: Revela\n"
@@ -84,11 +84,12 @@ msgid ""
 msgstr ""
 
 #: crates/revela/src/copy.rs crates/revela/src/main.rs
-#: crates/revela/src/scopes.rs
+#: crates/revela/src/masks_tool.rs crates/revela/src/scopes.rs
 msgid "Luz"
 msgstr ""
 
 #: crates/revela/src/copy.rs crates/revela/src/main.rs
+#: crates/revela/src/masks_tool.rs
 msgid "Cor"
 msgstr ""
 
@@ -106,10 +107,12 @@ msgid "Color grading"
 msgstr ""
 
 #: crates/revela/src/copy.rs crates/revela/src/main.rs
+#: crates/revela/src/masks_tool.rs
 msgid "Detalhe"
 msgstr ""
 
-#: crates/revela/src/copy.rs crates/revela/src/main.rs
+#: crates/revela/src/copy.rs crates/revela/src/library_view.rs
+#: crates/revela/src/main.rs
 msgid "Lente"
 msgstr ""
 
@@ -123,6 +126,16 @@ msgstr ""
 
 #: crates/revela/src/copy.rs
 msgid "Recorte e endireitar"
+msgstr ""
+
+#: crates/revela/src/copy.rs crates/revela/src/masks_tool.rs
+#: crates/revela/src/palette.rs
+msgid "Máscaras"
+msgstr ""
+
+#: crates/revela/src/copy.rs crates/revela/src/healing_tool.rs
+#: crates/revela/src/palette.rs
+msgid "Corretivo"
 msgstr ""
 
 #: crates/revela/src/copy.rs
@@ -254,6 +267,81 @@ msgstr ""
 
 #: crates/revela/src/curve_editor.rs
 msgid "Canal da curva"
+msgstr ""
+
+#: crates/revela/src/export.rs crates/revela/src/main.rs
+msgid ""
+"Um perfil CMYK só pode ser gravado em TIFF: JPEG e PNG não guardam as quatro "
+"tintas. Escolha TIFF ou o perfil sRGB."
+msgstr ""
+
+#: crates/revela/src/export.rs
+msgid "A foto é grande demais para um TIFF CMYK. Exporte num tamanho menor."
+msgstr ""
+
+#: crates/revela/src/healing_tool.rs
+msgid "Corrigir"
+msgstr ""
+
+#: crates/revela/src/healing_tool.rs
+msgid "Corrigir: a textura da origem com o tom e a luz da borda"
+msgstr ""
+
+#: crates/revela/src/healing_tool.rs
+msgid "Clonar"
+msgstr ""
+
+#: crates/revela/src/healing_tool.rs
+msgid "Clonar: uma cópia fiel da origem"
+msgstr ""
+
+#: crates/revela/src/healing_tool.rs crates/revela/src/main.rs
+#: crates/revela/src/masks_tool.rs
+msgid "Tamanho"
+msgstr ""
+
+#: crates/revela/src/healing_tool.rs crates/revela/src/main.rs
+#: crates/revela/src/masks_tool.rs
+msgid "Suavidade"
+msgstr ""
+
+#: crates/revela/src/healing_tool.rs
+msgid "Opacidade"
+msgstr ""
+
+#: crates/revela/src/healing_tool.rs
+msgid "O diâmetro da correção, em parte do lado maior da foto ([ e ] mudam)"
+msgstr ""
+
+#: crates/revela/src/healing_tool.rs crates/revela/src/masks_tool.rs
+msgid "Quanto da borda cai aos poucos"
+msgstr ""
+
+#: crates/revela/src/healing_tool.rs
+msgid "Mostrar as correções"
+msgstr ""
+
+#: crates/revela/src/healing_tool.rs
+msgid "Mostra o contorno de cada correção e a sua origem sobre a foto"
+msgstr ""
+
+#: crates/revela/src/healing_tool.rs
+msgid "Correções da foto"
+msgstr ""
+
+#: crates/revela/src/healing_tool.rs
+msgid ""
+"Clique no defeito ou arraste sobre ele: a origem se escolhe sozinha e pode "
+"ser arrastada. [ e ] mudam o tamanho, , e . também; Delete apaga a correção "
+"escolhida. Até 200 correções por foto."
+msgstr ""
+
+#: crates/revela/src/healing_tool.rs
+msgid "Apagar esta correção"
+msgstr ""
+
+#: crates/revela/src/healing_tool.rs
+msgid "Já são 200 correções: apague uma para fazer outra"
 msgstr ""
 
 #: crates/revela/src/library_view.rs
@@ -658,6 +746,15 @@ msgid "Guardar como predefinição…"
 msgstr ""
 
 #: crates/revela/src/main.rs crates/revela/src/palette.rs
+msgid "Prova de papel…"
+msgstr ""
+
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
+#: crates/revela/src/proof_window.rs
+msgid "Prova de papel"
+msgstr ""
+
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Sobre o Revela"
 msgstr ""
 
@@ -705,11 +802,11 @@ msgstr ""
 msgid "Pretos"
 msgstr ""
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/masks_tool.rs
 msgid "Temperatura"
 msgstr ""
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/masks_tool.rs
 msgctxt "white balance"
 msgid "Matiz"
 msgstr ""
@@ -718,7 +815,7 @@ msgstr ""
 msgid "Vibração"
 msgstr ""
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/masks_tool.rs
 msgid "Saturação"
 msgstr ""
 
@@ -853,10 +950,6 @@ msgid "Tamanho do grão"
 msgstr ""
 
 #: crates/revela/src/main.rs
-msgid "Suavidade"
-msgstr ""
-
-#: crates/revela/src/main.rs
 msgid "Recortar"
 msgstr ""
 
@@ -864,7 +957,7 @@ msgstr ""
 msgid "Cada look muda o tom e a cor da foto. A Intensidade decide quanto."
 msgstr ""
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/proof_window.rs
 msgid "Fechar"
 msgstr ""
 
@@ -974,7 +1067,11 @@ msgid "Qualidade do JPEG"
 msgstr ""
 
 #: crates/revela/src/main.rs
-msgid "Tamanho"
+msgid "sRGB (padrão)"
+msgstr ""
+
+#: crates/revela/src/main.rs crates/revela/src/proof_window.rs
+msgid "Perfil de cor"
 msgstr ""
 
 #: crates/revela/src/main.rs
@@ -1118,6 +1215,121 @@ msgstr ""
 msgid "Aplicar"
 msgstr ""
 
+#: crates/revela/src/masks_tool.rs
+msgid "Gradiente"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Radial"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Pincel"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Gradiente linear: cheio no começo, nada no fim"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Radial: uma elipse, com o centro e dois raios"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Pincel: pinta a máscara na foto"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Máscaras da foto"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid ""
+"Duplo clique no nome troca o nome; Delete apaga a máscara escolhida. Até 16 "
+"máscaras por foto."
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Mostrar a máscara em vermelho"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Inverter"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Borracha"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Apaga o que o pincel pintou (ou segure Alt ao pintar)"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "O diâmetro do pincel, em parte do lado maior da foto ([ e ] mudam)"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Fluxo"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Quanto cada toque do pincel acrescenta"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "[ e ] diminuem e aumentam o tamanho; , e . também."
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Faixa de luminância"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Limitar a uma faixa de luz"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Faixa de cor"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Conta-gotas"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid ""
+"Clique numa cor da foto: a máscara fica só nela e no que se parece com ela"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Tirar"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Tira a faixa de cor"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Tolerância"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Já são 16 máscaras: apague uma para fazer outra"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Mostrar ou esconder esta máscara"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Duplo clique para trocar o nome"
+msgstr ""
+
+#: crates/revela/src/masks_tool.rs
+msgid "Apagar esta máscara"
+msgstr ""
+
 #: crates/revela/src/palette.rs
 msgid "Buscar um comando, look, predefinição ou controle…"
 msgstr ""
@@ -1151,6 +1363,18 @@ msgid "Forma de onda"
 msgstr ""
 
 #: crates/revela/src/palette.rs
+msgid "Nova máscara: Gradiente linear"
+msgstr ""
+
+#: crates/revela/src/palette.rs
+msgid "Nova máscara: Radial"
+msgstr ""
+
+#: crates/revela/src/palette.rs
+msgid "Nova máscara: Pincel"
+msgstr ""
+
+#: crates/revela/src/palette.rs
 msgid "Perspectiva automática: Nível"
 msgstr ""
 
@@ -1180,6 +1404,71 @@ msgstr ""
 
 #: crates/revela/src/palette.rs
 msgid "Seção"
+msgstr ""
+
+#: crates/revela/src/proof.rs
+msgid "O arquivo do perfil não pôde ser lido."
+msgstr ""
+
+#: crates/revela/src/proof.rs
+msgid "Este arquivo não é um perfil de cor ICC."
+msgstr ""
+
+#: crates/revela/src/proof.rs
+msgid ""
+"A prova de papel só usa perfis de cor RGB ou CMYK. Este é de outro tipo."
+msgstr ""
+
+#: crates/revela/src/proof.rs
+msgid ""
+"Este perfil não descreve um dispositivo de cor (uma impressora, uma tela). "
+"Ele não serve para a prova."
+msgstr ""
+
+#: crates/revela/src/proof_window.rs
+msgid "O perfil {nome} não pôde ser usado: a prova ficou desligada."
+msgstr ""
+
+#: crates/revela/src/proof_window.rs
+msgid "Prova de papel: {perfil}"
+msgstr ""
+
+#: crates/revela/src/proof_window.rs
+msgid ""
+"Nenhum perfil escolhido. O Revela não traz perfis: escolha o arquivo .icc "
+"ou .icm do papel e da impressora."
+msgstr ""
+
+#: crates/revela/src/proof_window.rs
+msgid "Perfis de cor ICC"
+msgstr ""
+
+#: crates/revela/src/proof_window.rs
+msgid "Escolher o perfil de cor"
+msgstr ""
+
+#: crates/revela/src/proof_window.rs
+msgid "Escolher arquivo…"
+msgstr ""
+
+#: crates/revela/src/proof_window.rs
+msgid "Perceptual"
+msgstr ""
+
+#: crates/revela/src/proof_window.rs
+msgid "Relativa"
+msgstr ""
+
+#: crates/revela/src/proof_window.rs
+msgid "Simular o papel e a tinta"
+msgstr ""
+
+#: crates/revela/src/proof_window.rs
+msgid "Mostrar as cores fora do papel"
+msgstr ""
+
+#: crates/revela/src/proof_window.rs
+msgid "Encaixe das cores"
 msgstr ""
 
 #: crates/revela/src/scopes.rs
@@ -1343,4 +1632,16 @@ msgstr ""
 
 #: crates/revela-ajustes/looks-names.rs
 msgid "Preto e branco"
+msgstr ""
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "De"
+msgstr ""
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Até"
+msgstr ""
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Ruído"
 msgstr ""

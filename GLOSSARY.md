@@ -93,6 +93,22 @@ _Avoid_: estouro, zebra
 O quadro do histograma trocado, pela tecla W, por um gráfico da foto coluna a coluna, da esquerda para a direita: Luz (a luminância) ou RGB (os três canais lado a lado).
 _Avoid_: waveform (em português), osciloscópio
 
+**Prova de papel**:
+A foto na tela mostrada como o perfil ICC do papel e da impressora a imprimiria, pelo item do menu ☰ (a janela escolhe o perfil, o encaixe e as opções; o interruptor liga e desliga). Vale só para a vista da foto, não entra nos Ajustes nem nas miniaturas, no histograma e na forma de onda, e a barra de baixo diz o nome do perfil enquanto está ligada.
+_Avoid_: soft proof, simulação de impressão
+
+**Perfil de cor**:
+O arquivo `.icc` ou `.icm` de uma impressora, de um papel ou de uma tela, escolhido pela pessoa (o Revela não traz perfis). Serve à Prova de papel e à exportação, que grava a foto nesse perfil em vez do sRGB (RGB em JPEG, PNG e TIFF; CMYK só em TIFF).
+_Avoid_: perfil ICC (na interface), paleta de cores
+
+**Simular o papel e a tinta**:
+Opção da Prova de papel: o branco e o preto da foto passam a ser os do papel e da tinta (colorimetria absoluta), em vez de ficarem brancos e pretos.
+_Avoid_: papel realista
+
+**Fora do papel**:
+Cor da foto que o papel e a tinta do perfil não conseguem imprimir. A opção "Mostrar as cores fora do papel" as pinta de cinza médio na tela; a exportação nunca as pinta.
+_Avoid_: fora de gama, gamut
+
 **Paleta de comandos**:
 A caixa de busca do Ctrl K, no alto da janela: acha ações, vistas, looks, predefinições e seções ou controles do painel, sem acento e por pedaço de palavra, com o atalho de cada um à vista.
 _Avoid_: menu de comandos, barra de busca
@@ -120,6 +136,44 @@ _Avoid_: keystone, correção de linhas
 **Guiada**:
 A perspectiva por linhas desenhadas pela pessoa: até 4 linhas sobre a foto, que ela move pelas pontas ou apaga com Delete; as mais em pé viram verticais e as mais deitadas viram horizontais, e o Revela acha o giro e a perspectiva que as endireitam. Em inglês, Guided; em espanhol, Guiada.
 _Avoid_: manual
+
+**Máscara**:
+Uma área da foto com ajustes só dela: uma forma (Gradiente linear, Radial ou Pincel), as faixas que a afinam e os ajustes de Luz, Cor, Claridade, Textura, Neblina, Nitidez e Ruído, somados aos da foto onde a máscara pesa. A lista fica na seção Máscaras, no alto do Revelar; até 16 por foto. A posição é guardada em partes da foto em pé, não da tela. Em inglês, Mask; em espanhol, Máscara.
+_Avoid_: camada, seleção
+
+**Gradiente linear**:
+A máscara que pesa cheio no começo e nada no fim, com a faixa entre as duas linhas como transição; arrasta-se pelas pontas. Em inglês, Linear gradient; em espanhol, Degradado lineal.
+_Avoid_: degradê
+
+**Radial**:
+A máscara em elipse: o centro, dois raios e o giro (a ponta do primeiro raio os muda juntos), com a Suavidade da borda e o Inverter. Em inglês, Radial; em espanhol, Radial.
+_Avoid_: círculo, oval
+
+**Pincel**:
+A máscara pintada à mão: cada traço guarda os seus pontos com o Tamanho, a Suavidade e o Fluxo de quando foi feito, e a Borracha (ou Alt) tira o que foi pintado. Em inglês, Brush; em espanhol, Pincel.
+_Avoid_: spray, caneta
+
+**Faixa de luminância**:
+O que estreita uma máscara a um trecho da luz da foto: de onde até onde, com a Suavidade da queda fora dele. Mede a luz da foto com a exposição dela, não a do ajuste da máscara. Em inglês, Luminance range; em espanhol, Rango de luminancia.
+_Avoid_: máscara de luminosidade
+
+**Faixa de cor**:
+O que estreita uma máscara a uma cor da foto, escolhida com o conta-gotas, e ao que se parece com ela, na medida da Tolerância. Em inglês, Colour range; em espanhol, Rango de color.
+_Avoid_: seletor de cor
+
+**Corretivo**:
+A ferramenta que cobre um defeito (uma mancha, um fio de cabelo, um ponto de poeira) com a textura de outro lugar da foto: um clique faz uma correção redonda, um arrasto faz uma com a forma do traço. Cada correção guarda o seu lugar, a sua Origem, o modo, o Tamanho, a Suavidade e a Opacidade, em partes da foto em pé, e por isso acompanha recorte, giro, espelho, perspectiva e distorção. Vale sobre a foto da fonte, antes de qualquer ajuste. Em inglês, Healing; em espanhol, Corrector.
+_Avoid_: carimbo, remover objeto (outra coisa: preencher inventando o fundo)
+
+**Corrigir**:
+O modo do Corretivo em que a textura da Origem chega com o tom e a luz da borda do lugar corrigido (uma clonagem seguida de uma correção pela diferença das bordas, na linha do preenchimento de Poisson). Em inglês, Heal; em espanhol, Corregir.
+
+**Clonar**:
+O modo do Corretivo que copia a Origem fielmente, sem acertar o tom. Em inglês, Clone; em espanhol, Clonar.
+
+**Origem**:
+O lugar da foto de onde uma correção copia. O Revela o escolhe sozinho perto do defeito, numa área cuja borda se parece com a dele, e a pessoa pode arrastá-lo para outro lugar. Em inglês, Source; em espanhol, Origen.
+_Avoid_: fonte (é a foto de onde tudo vem), amostra
 
 ## Termos nos três idiomas
 
@@ -167,6 +221,16 @@ _Avoid_: manual
 | Distorção | Distortion | Distorsión |
 | Vinheta da lente | Lens vignette | Viñeta de la lente |
 | Franjas | Fringes | Franjas |
+| Máscara | Mask | Máscara |
+| Gradiente linear | Linear gradient | Degradado lineal |
+| Radial | Radial | Radial |
+| Pincel | Brush | Pincel |
+| Faixa de luminância | Luminance range | Rango de luminancia |
+| Faixa de cor | Colour range | Rango de color |
+| Corretivo | Healing | Corrector |
+| Corrigir | Heal | Corregir |
+| Clonar | Clone | Clonar |
+| Origem | Source | Origen |
 | Perspectiva | Perspective | Perspectiva |
 | Guiada | Guided | Guiada |
 | Antes e depois | Before and after | Antes y después |
@@ -197,6 +261,10 @@ _Avoid_: manual
 | Survey | Survey | Survey |
 | Aviso de clipping | Clipping warning | Aviso de recorte |
 | Forma de onda | Waveform | Forma de onda |
+| Prova de papel | Paper proof | Prueba de papel |
+| Perfil de cor | Colour profile | Perfil de color |
+| Simular o papel e a tinta | Simulate the paper and the ink | Simular el papel y la tinta |
+| Fora do papel | Beyond the paper | Fuera del papel |
 | Paleta de comandos | Command palette | Paleta de comandos |
 
 Os nomes próprios dos 28 looks entram aqui quando cada família for aprovada pelo dono.

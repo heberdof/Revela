@@ -32,6 +32,13 @@
     <display_length compare="ge">768</display_length>
   </requires>
   <releases>
+    <release version="0.5.0" date="2026-12-21" type="development">
+      <description>
+        <p>Na nova seção Máscaras (M): gradiente linear, radial e pincel, refinados por faixa de luminância e de cor, cada máscara com a sua Luz, Cor, Claridade, Textura, Neblina, Nitidez e Ruído; O mostra a máscara em vermelho. O Corretivo (Q) tira poeira e manchas: Corrigir mistura a textura de perto com o tom do lugar, Clonar copia fiel, e a origem se escolhe sozinha. A Prova de papel, no menu, mostra a foto como sai num papel, pelo perfil de cor que você escolher, com as cores fora do papel em cinza, e a exportação pode converter para esse perfil, em CMYK no TIFF.</p>
+        <p xml:lang="en">In the new Masks section (M): linear gradient, radial and brush, refined by luminance range and colour range, each mask with its own Light, Color, Clarity, Texture, Dehaze, Sharpening and Noise; O shows the mask in red. Healing (Q) takes dust and spots away: Heal blends the nearby texture with the tone of the place, Clone copies it as it is, and the source is chosen by itself. The Paper proof, in the menu, shows the photo as it comes out on a paper, through the colour profile you choose, with the colours beyond the paper in grey, and the export can convert to that profile, in CMYK in TIFF.</p>
+        <p xml:lang="es">En la nueva sección Máscaras (M): degradado lineal, radial y pincel, refinados por rango de luminancia y de color, cada máscara con su Luz, Color, Claridad, Textura, Neblina, Enfoque y Ruido; O muestra la máscara en rojo. El Corrector (Q) quita polvo y manchas: Corregir mezcla la textura cercana con el tono del lugar, Clonar copia tal cual, y el origen se elige solo. La Prueba de papel, en el menú, muestra la foto como sale en un papel, con el perfil de color que elijas, con los colores fuera del papel en gris, y la exportación puede convertir a ese perfil, en CMYK en TIFF.</p>
+      </description>
+    </release>
     <release version="0.4.0" date="2026-12-21" type="development">
       <description>
         <p>O aviso de clipping (J) pinta de vermelho os brancos estourados e de azul os pretos puros, e dois triângulos no histograma mostram se há algum. A forma de onda (W) mostra a luz de cada coluna da foto, em Luz ou RGB. A paleta de comandos (Ctrl+K) acha qualquer ação, look, predefinição ou seção pelo nome, sem acento. Na nova seção Lente: a correção que a câmera grava no RAW, Distorção, Vinheta da lente e Franjas. No Recortar, a Perspectiva com Vertical, Horizontal, Escala e Proporção, o Auto (Nível, Vertical, Completo) e a Guiada, por até 4 linhas desenhadas na foto.</p>

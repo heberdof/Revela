@@ -103,7 +103,7 @@ pub fn wire(ui: &Rc<Ui>) {
 }
 
 /// The folder to write to, then the export itself.
-pub fn choose_folder(ui: &Rc<Ui>, photos: Vec<PathBuf>, format: Format, long_edge: Option<u32>, keep_gps: bool) {
+pub fn choose_folder(ui: &Rc<Ui>, photos: Vec<PathBuf>, format: Format, long_edge: Option<u32>, keep_gps: bool, color: Option<crate::export::Output>) {
     let ask = gtk::FileDialog::builder().title(gettext("Exportar para a pasta")).modal(true).build();
     if let Some(dir) = photos.first().and_then(|p| p.parent()) {
         ask.set_initial_folder(Some(&gio::File::for_path(dir)));
@@ -111,7 +111,7 @@ pub fn choose_folder(ui: &Rc<Ui>, photos: Vec<PathBuf>, format: Format, long_edg
     let ui = ui.clone();
     ask.select_folder(Some(&ui.window.clone()), gio::Cancellable::NONE, move |r| {
         let Some(dir) = r.ok().and_then(|f| f.path()) else { return };
-        start(&ui, Batch { photos, dir, format, keep_gps }, long_edge);
+        start(&ui, Batch { photos, dir, format, keep_gps, color }, long_edge);
     });
 }
 

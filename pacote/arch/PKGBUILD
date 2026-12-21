@@ -19,6 +19,7 @@ depends=(
   graphene
   gtk4
   hicolor-icon-theme
+  lcms2
   libgcc
   libheif
   pango

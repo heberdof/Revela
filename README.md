@@ -17,6 +17,9 @@ Editor de fotos para arquivos RAW de câmera e para os formatos comuns de imagem
 - **Dois modos**: o Pro, com todos os controles, e o Simples, com a foto grande, os looks por família e quatro barras (Luz, Contraste, Cor e Saturação). Trocar de modo não perde nada, e o Revela lembra o último.
 - **Recorte e endireitar**, antes e depois, vista dividida, histograma, desfazer e refazer.
 - **Lente e perspectiva**: a correção que a câmera grava no RAW (distorção, franjas e vinheta), a Distorção, a Vinheta da lente e as Franjas na seção Lente; no Recortar, a perspectiva (Vertical, Horizontal, Escala e Proporção) com Auto (Nível, Vertical e Completo) e Guiada, que endireita por linhas que você desenha. Tudo numa só conta, sem perder qualidade.
+- **Máscaras**: Gradiente linear, Radial e Pincel (com Borracha, Suavidade e Fluxo), cada uma com a Faixa de luminância e a Faixa de cor (um conta-gotas na foto) para afinar onde vale, e com os seus ajustes de Luz, Cor, Claridade, Textura, Neblina, Nitidez e Ruído, somados aos da foto. Até 16 por foto, numa lista que esconde, renomeia e apaga; a escolhida aparece em vermelho enquanto se edita. As posições ficam em partes da foto em pé, então acompanham o recorte, o giro, a perspectiva e a lente, e cabem em fotos de outro tamanho. O modo Simples aplica as máscaras, mas não as mostra.
+- **Prova de papel** (menu ☰): escolha o perfil ICC do papel e da impressora (RGB ou CMYK; o Revela não traz perfis), o encaixe das cores (Perceptual ou Relativa), "Simular o papel e a tinta" e "Mostrar as cores fora do papel" (em cinza médio), e a foto na tela passa a mostrar como sairia impressa. Ela vale só para a vista da foto (não para as miniaturas, o histograma e a forma de onda), não entra nos ajustes e fica guardada na janela; liga e desliga pelo interruptor do mesmo menu. Ao exportar, "Perfil de cor" grava o arquivo no perfil escolhido (RGB em JPEG, PNG e TIFF; CMYK só em TIFF).
+- **Corretivo**: um clique no defeito faz uma correção redonda, um arrasto faz uma com a forma do traço; a origem se escolhe sozinha perto dali (a área cuja borda mais se parece com a do defeito) e pode ser arrastada. Dois modos, Corrigir (a textura da origem com o tom e a luz da borda) e Clonar (cópia fiel), com Tamanho, Suavidade e Opacidade em cada correção, até 200 por foto, guardadas no arquivo de ajustes e valendo sobre a foto antes de qualquer outro ajuste. Acompanham recorte, giro, espelho, perspectiva e distorção.
 - **Exporta** em JPEG, PNG ou TIFF (8 ou 16 bits). JPEG e PNG levam os dados da câmera; a localização (GPS) sai da foto, a menos que você peça para manter.
 - **Exporta várias fotos de uma vez**: selecione-as na Biblioteca e aperte Ctrl E; elas saem numa pasta, em segundo plano, com barra de progresso e Cancelar, e nenhuma foto é sobrescrita.
 - **Segue o tema** claro ou escuro do sistema: no KoemaOS, o tema e as opções de acessibilidade do Koema; nas outras distribuições, a preferência clara ou escura da área de trabalho. Em volta da foto fica sempre um cinza neutro, para a moldura não enganar o olho na cor.
@@ -35,6 +38,11 @@ Os termos estão em [`GLOSSARY.md`](GLOSSARY.md) e as decisões de projeto em [`
 | Ctrl Shift V | Colar os ajustes copiados na foto aberta (Ctrl Z desfaz) |
 | A | Auto |
 | R | Recortar e endireitar (Enter aplica, Esc cancela) |
+| M | Abrir ou fechar as máscaras (a seção no alto do Revelar, com as alças sobre a foto) |
+| O | Mostrar ou esconder o vermelho sobre a máscara escolhida |
+| Q | Abrir ou fechar o Corretivo (a seção ao lado das máscaras; no Simples, passa para o Pro) |
+| [ ] , . | No pincel das máscaras e no Corretivo: diminuem (`[` ou `,`) e aumentam (`]` ou `.`) o Tamanho; vale a tecla pelo que ela escreve, em qualquer teclado |
+| Delete | Com a lista de máscaras em foco, apaga a máscara escolhida; com o Corretivo aberto, apaga a correção escolhida |
 | Espaço | Antes e depois (segurar mostra o original só enquanto segura) |
 | Y | Vista dividida, antes e depois |
 | Z | Ampliar ou caber na janela |
@@ -129,6 +137,9 @@ A photo editor for camera RAW files and the common image formats. It is the defa
 - **Two modes**: Pro, with every control, and Simple, with the big photo, the looks by family and four bars (Light, Contrast, Colour and Saturation). Switching modes loses nothing, and Revela remembers the last one.
 - **Crop and straighten**, before and after, split view, histogram, undo and redo.
 - **Lens and perspective**: the correction the camera writes into a RAW (distortion, fringes and vignetting), plus Distortion, Lens vignette and Fringes in the Lens section; in the Crop tool, the perspective (Vertical, Horizontal, Scale and Aspect) with Auto (Level, Vertical and Full) and Guided, which straightens by lines you draw. All of it in one transformation, with one resampling.
+- **Masks**: Linear gradient, Radial and Brush (with Eraser, Softness and Flow), each refined by a Luminance range and a Colour range (a picker on the photo) to say where it holds, and each with its own Light, Colour, Clarity, Texture, Dehaze, Sharpening and Noise adjustments, added to the photo's. Up to 16 per photo, in a list that hides, renames and deletes; the chosen one shows in red while it is edited. Positions are kept as parts of the upright photo, so they follow the crop, the turns, the perspective and the lens, and fit a photo of another size. Simple mode applies the masks but does not show them.
+- **Paper proof** (the ☰ menu): choose the ICC profile of the paper and the printer (RGB or CMYK; Revela brings none), how the colours are fitted (Perceptual or Relative), "Simulate the paper and the ink" and "Show the colours beyond the paper" (in middle grey), and the photo on the screen shows how it would print. It only touches the photo's own view (not the thumbnails, the histogram or the waveform), is not part of the edits and is kept by the window; the switch in the same menu turns it on and off. When exporting, "Colour profile" writes the file in the chosen profile (RGB in JPEG, PNG and TIFF; CMYK in TIFF only).
+- **Healing**: a click on a blemish makes a round correction, a drag one the shape of the stroke; the source picks itself nearby (the area whose edge looks most like the blemish's) and can be dragged. Two modes, Heal (the source's texture with the tone and light of the edge) and Clone (a faithful copy), with Size, Softness and Opacity on each correction, up to 200 per photo, kept in the edits file and applied to the photo before any other adjustment. They follow the crop, turns, mirror, perspective and distortion.
 - **Exports** to JPEG, PNG or TIFF (8 or 16 bits). JPEG and PNG carry the camera data; the location (GPS) is left out unless you ask to keep it.
 - **Exports many photos at once**: select them in the Library and press Ctrl E; they go to a folder in the background, with a progress bar and Cancel, and no photo is overwritten.
 - **Follows** the light or dark theme of the system: on KoemaOS, Koema's theme and accessibility options; on other distributions, the desktop's light or dark preference. Around the photo there is always a neutral grey, so the frame does not fool the eye about colour.
@@ -147,6 +158,11 @@ The terms are in [`GLOSSARY.md`](GLOSSARY.md) and the design decisions in [`docs
 | Ctrl Shift V | Paste the copied edits onto the open photo (Ctrl Z undoes) |
 | A | Auto |
 | R | Crop and straighten (Enter applies, Esc cancels) |
+| M | Open or close the masks (the section at the top of Develop, with the handles over the photo) |
+| O | Show or hide the red over the chosen mask |
+| Q | Open or close Healing (the section beside the masks; in Simple it goes to Pro) |
+| [ ] , . | On the masks' brush and in Healing: make the Size smaller (`[` or `,`) and larger (`]` or `.`); a key counts by what it types, on any keyboard |
+| Delete | With the list of masks focused, deletes the chosen mask; with Healing open, deletes the chosen correction |
 | Space | Before and after (holding it shows the original only while held) |
 | Y | Split view, before and after |
 | Z | Zoom in or fit the window |

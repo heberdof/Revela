@@ -2,7 +2,10 @@
 
 mod auto;
 pub use auto::{Stats, auto};
+mod heal;
 mod oklab;
+mod proof;
+pub use proof::ProofLut;
 pub use oklab::{band_centres, oklch_to_srgb};
 mod worker;
 pub use worker::{Clipped, Developed, Exported, Histogram, Region, Request, Thumbnail, ThumbnailsReply, View, Waveform, Worker, clipped, histogram, waveform};
@@ -77,6 +80,10 @@ struct Params {
     persp: [f32; 4],
     lens: [f32; 4],
     fringe: [f32; 4],
+    // The masks: how many, the upright photo's size in pixels, the one shown in red (or -1).
+    masks: [f32; 4],
+    // The paper proof: on (1) or off (0), and the table's size along each side.
+    proof: [f32; 4],
     // The person's tone and colour, then the look's.
     adjust: [Adjust; 2],
 }
@@ -110,6 +117,95 @@ fn adjust(e: &Edits, first_row: u32) -> Adjust {
     }
 }
 
+/// A mask as the shader reads it (`Mask` there).
+#[repr(C)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct GpuMask {
+    kind: [f32; 4],
+    a: [f32; 4],
+    b: [f32; 4],
+    lum: [f32; 4],
+    colour: [f32; 4],
+    pick: [f32; 4],
+    tone: [f32; 4],
+    tint: [f32; 4],
+    detail: [f32; 4],
+    noise: [f32; 4],
+}
+
+/// The masks the shader develops with, in order, hidden ones left out: each as the shader reads it,
+/// with the strokes of the brush ones (their layer is their place in the list). The one shown in
+/// red, `overlay`, is an index into the masks of the edits; it comes back as an index into the
+/// ones kept (-1 when it is hidden or there is none).
+fn gpu_masks(edits: &Edits, overlay: Option<usize>) -> (Vec<GpuMask>, Vec<&[revela_ajustes::Stroke]>, f32) {
+    use revela_ajustes::Shape;
+    let (mut out, mut brushes, mut shown) = (vec![], vec![], -1.0);
+    for (i, m) in edits.masks.iter().enumerate().take(revela_ajustes::MAX_MASKS) {
+        if !m.visible {
+            continue;
+        }
+        let mut g = GpuMask::default();
+        match &m.shape {
+            Shape::Linear { start, end, invert } => {
+                g.kind = [0.0, *invert as u32 as f32, 0.0, 0.0];
+                g.a = [start[0], start[1], end[0], end[1]];
+            }
+            Shape::Radial { centre, radius, angle, feather, invert } => {
+                g.kind = [1.0, *invert as u32 as f32, 0.0, 0.0];
+                g.a = [centre[0], centre[1], radius[0], radius[1]];
+                g.b = [angle.to_radians(), *feather, 0.0, 0.0];
+            }
+            Shape::Brush { strokes } => {
+                g.kind = [2.0, 0.0, brushes.len() as f32, 0.0];
+                brushes.push(strokes.as_slice());
+            }
+        }
+        if let Some(l) = &m.luminance {
+            g.lum = [1.0, l.from, l.to, l.smooth];
+        }
+        if let Some(c) = &m.colour {
+            g.colour = [1.0, c.tolerance, 0.0, 0.0];
+            g.pick = [c.colour[0], c.colour[1], c.colour[2], 0.0];
+        }
+        let a = &m.adjust;
+        g.tone = [a.exposure, a.contrast, a.highlights, a.shadows];
+        g.tint = [a.temperature, a.tint, a.saturation, 0.0];
+        g.detail = [a.sharpening, a.clarity, a.texture, a.dehaze];
+        g.noise = [a.noise, 0.0, 0.0, 0.0];
+        if overlay == Some(i) {
+            shown = out.len() as f32;
+        }
+        out.push(g);
+    }
+    (out, brushes, shown)
+}
+
+/// How many brush pictures (8 bits) the renderer keeps painted, one per brush mask a photo may carry
+/// (our own design: at the brush's picture size they are a few megabytes each).
+const BRUSH_CACHE: usize = revela_ajustes::MAX_MASKS * 2;
+
+/// The brush pictures already painted, and the picture of all the strokes but the last of the
+/// brush that was painted last (so a stroke that grows is painted over it, not from the start).
+#[derive(Default)]
+struct BrushCache {
+    uses: u64,
+    /// (key, last use, weights 0 to 255)
+    pictures: Vec<(u64, u64, std::sync::Arc<Vec<u8>>)>,
+    base: Option<(u64, std::sync::Arc<Vec<f32>>)>,
+}
+
+/// The brushes' pictures as the card holds them: one layer for each brush mask, and which strokes each
+/// layer was painted from, so a layer is sent again only when its strokes change.
+struct BrushLayers {
+    size: (u32, u32),
+    keys: Vec<Option<u64>>,
+    texture: wgpu::Texture,
+}
+
+/// The brush layers the card is given room for at a time, a few more than asked, so one more brush does not
+/// make the texture again.
+const LAYER_STEP: usize = 4;
+
 fn halves(v: [f32; 8]) -> [[f32; 4]; 2] {
     [[v[0], v[1], v[2], v[3]], [v[4], v[5], v[6], v[7]]]
 }
@@ -122,12 +218,25 @@ pub struct Renderer {
     /// The same pass writing 16-bit floats, for export at 16 bits.
     pipeline16: wgpu::ComputePipeline,
     mip: wgpu::ComputePipeline,
+    /// The healing pass (see [`heal`]) and the copies of the photo it made.
+    heal: wgpu::ComputePipeline,
+    healed: std::sync::Mutex<Option<heal::Healed>>,
     sampler: wgpu::Sampler,
+    /// The brushes' pictures, painted again only when a stroke changes (see [`BrushCache`]), and the
+    /// card's copy of them.
+    brushes: std::sync::Mutex<BrushCache>,
+    layers: std::sync::Mutex<Option<BrushLayers>>,
+    /// The paper proof's table on the card, when there is one, and the empty one the shader is given when
+    /// there is none.
+    proof: std::sync::Mutex<Option<proof::ProofGpu>>,
+    no_proof: wgpu::TextureView,
 }
 
 /// A photo uploaded to the GPU: linear Rec. 2020, half floats.
 pub struct Source {
     texture: wgpu::Texture,
+    /// Tells this photo from another, for the copies the healing keeps.
+    id: u64,
     /// Size of the stored pixels.
     pub width: u32,
     pub height: u32,
@@ -197,6 +306,12 @@ impl Source {
         revela_ajustes::detect_lines(&self.grey.2, self.grey.0, self.grey.1)
     }
 
+    /// Where a correction at `points` (parts of the upright picture) of diameter `size` should copy
+    /// from: the most alike place near it, found on the small grey picture (see [`revela_ajustes::find_source`]).
+    pub fn heal_source(&self, points: &[[f32; 2]], size: f32) -> Option<[f32; 2]> {
+        revela_ajustes::find_source((self.grey.0, self.grey.1, &self.grey.2), points, size)
+    }
+
     /// Size of the upright picture.
     pub fn upright(&self) -> (u32, u32) {
         if self.orientation >= 5 { (self.height, self.width) } else { (self.width, self.height) }
@@ -252,13 +367,15 @@ impl Renderer {
         let pipeline = make(wgsl.to_owned(), "develop");
         let pipeline16 = make(wgsl.replace("rgba8unorm", "rgba16float"), "develop16");
         let mip = make(include_str!("mip.wgsl").to_owned(), "mip");
+        let heal = make(include_str!("heal.wgsl").to_owned(), "heal");
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
-        Ok(Renderer { device, queue, pipeline, pipeline16, mip, sampler })
+        let no_proof = proof::blank(&device);
+        Ok(Renderer { device, queue, pipeline, pipeline16, mip, heal, healed: Default::default(), sampler, brushes: Default::default(), layers: Default::default(), proof: Default::default(), no_proof })
     }
 
     /// Uploads linear Rec. 2020 RGB (three f32 per pixel, row by row), with its mipmaps (each
@@ -278,7 +395,7 @@ impl Renderer {
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba16Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_DST,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_DST | wgpu::TextureUsages::COPY_SRC,
             view_formats: &[],
         });
         self.queue.write_texture(
@@ -287,25 +404,12 @@ impl Renderer {
             wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 8), rows_per_image: Some(height) },
             size,
         );
-        let level = |n: u32| texture.create_view(&wgpu::TextureViewDescriptor { base_mip_level: n, mip_level_count: Some(1), ..Default::default() });
         let mut enc = self.device.create_command_encoder(&Default::default());
-        for n in 1..levels {
-            let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: None,
-                layout: &self.mip.get_bind_group_layout(0),
-                entries: &[
-                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&level(n - 1)) },
-                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&level(n)) },
-                ],
-            });
-            let (w, h) = ((width >> n).max(1), (height >> n).max(1));
-            let mut pass = enc.begin_compute_pass(&Default::default());
-            pass.set_pipeline(&self.mip);
-            pass.set_bind_group(0, &bind, &[]);
-            pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
-        }
+        self.mipmaps(&mut enc, &texture, width, height);
         self.queue.submit([enc.finish()]);
-        Source { texture, width, height, orientation, base_exposure: 0.0, scene: false, haze: haze_light(width, height, rgb), stats: Stats::measure(width, height, rgb), grey: small_grey(width, height, orientation, rgb) }
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Source { texture, id, width, height, orientation, base_exposure: 0.0, scene: false, haze: haze_light(width, height, rgb), stats: Stats::measure(width, height, rgb), grey: small_grey(width, height, orientation, rgb) }
     }
 
     /// Develops the photo upright at `w` × `h` (see [`Source::fit`]) and reads it back: RGBA,
@@ -323,7 +427,18 @@ impl Renderer {
     /// As [`Renderer::develop`], but only `view` of the cropped picture (x, y, width, height, in
     /// parts of it) fills the `w` × `h` output: the zoomed-in view.
     pub fn develop_region(&self, src: &Source, edits: &Edits, view: [f32; 4], w: u32, h: u32) -> Result<Vec<u8>, Error> {
-        self.run(src, edits, chosen_look(edits), view, w, h, false)
+        self.run_with(src, edits, chosen_look(edits), view, None, true, w, h, false)
+    }
+
+    /// Whether a paper proof is set.
+    pub fn proofing(&self) -> bool {
+        self.proof.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+
+    /// Puts the paper proof on the pictures the view asks for (`develop_region`, `develop_overlay`) from now
+    /// on, or takes it off with `None`. Thumbnails, the scopes' pictures and the export never have it.
+    pub fn set_proof(&self, lut: Option<&ProofLut>) {
+        *self.proof.lock().unwrap_or_else(|e| e.into_inner()) = lut.map(|l| proof::upload(&self.device, &self.queue, l));
     }
 
     /// As [`Renderer::develop`], at 16 bits a channel (for export).
@@ -335,9 +450,124 @@ impl Renderer {
             .collect())
     }
 
+    /// As [`Renderer::develop_region`], with the mask at `mask` of the edits shown in red over the
+    /// picture (nothing shows for a hidden one).
+    pub fn develop_overlay(&self, src: &Source, edits: &Edits, view: [f32; 4], mask: usize, w: u32, h: u32) -> Result<Vec<u8>, Error> {
+        self.run_with(src, edits, chosen_look(edits), view, Some(mask), true, w, h, false)
+    }
+
+    /// The colour of the photo at `p` (parts of the upright picture), linear Rec. 2020: the average
+    /// of a block of about a two-hundredth of the long side, so a grain of noise does not decide it.
+    pub fn pick(&self, src: &Source, p: [f32; 2]) -> Result<[f32; 3], Error> {
+        let levels = src.texture.mip_level_count();
+        let level = ((src.width.max(src.height) as f32 / PICK_BLOCKS).log2().floor().max(0.0) as u32).min(levels - 1);
+        let (w, h) = ((src.width >> level).max(1), (src.height >> level).max(1));
+        let s = stored_point(src.orientation, p);
+        let (x, y) = (((s[0] * w as f32) as u32).min(w - 1), ((s[1] * h as f32) as u32).min(h - 1));
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("pick"),
+            size: wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo { texture: &src.texture, mip_level: level, origin: wgpu::Origin3d { x, y, z: 0 }, aspect: wgpu::TextureAspect::All },
+            wgpu::TexelCopyBufferInfo { buffer: &readback, layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT), rows_per_image: Some(1) } },
+            wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+        );
+        self.queue.submit([enc.finish()]);
+        let slice = readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| Error::Gpu(e.to_string()))?;
+        let data = slice.get_mapped_range().map_err(|e| Error::Gpu(e.to_string()))?;
+        let at = |i: usize| half::f16::from_le_bytes([data[i * 2], data[i * 2 + 1]]).to_f32();
+        Ok([at(0), at(1), at(2)])
+    }
+
+    /// The weights of the brush strokes on a `w` × `h` picture, 8 bits, from the cache when they were
+    /// painted already, or painted over the picture of the strokes before the last one.
+    fn brush_layer(&self, strokes: &[revela_ajustes::Stroke], w: u32, h: u32) -> (u64, std::sync::Arc<Vec<u8>>) {
+        let key = revela_ajustes::raster_key(strokes, w, h);
+        let mut cache = self.brushes.lock().unwrap_or_else(|e| e.into_inner());
+        cache.uses += 1;
+        let used = cache.uses;
+        if let Some(e) = cache.pictures.iter_mut().find(|e| e.0 == key) {
+            e.1 = used;
+            return (key, e.2.clone());
+        }
+        let (rest, last) = match strokes.split_last() {
+            Some((last, rest)) => (rest, Some(last)),
+            None => (strokes, None),
+        };
+        let base_key = revela_ajustes::raster_key(rest, w, h);
+        let base = match &cache.base {
+            Some((k, b)) if *k == base_key => b.clone(),
+            _ => {
+                let b = std::sync::Arc::new(revela_ajustes::raster(rest, w, h));
+                cache.base = Some((base_key, b.clone()));
+                b
+            }
+        };
+        let mut picture = base.as_ref().clone();
+        if let Some(last) = last {
+            revela_ajustes::paint(&mut picture, w, h, last);
+        }
+        let bytes = std::sync::Arc::new(picture.iter().map(|v| (v * 255.0).round() as u8).collect::<Vec<_>>());
+        if cache.pictures.len() >= BRUSH_CACHE
+            && let Some(oldest) = cache.pictures.iter().enumerate().min_by_key(|(_, e)| e.1).map(|(i, _)| i)
+        {
+            cache.pictures.swap_remove(oldest);
+        }
+        cache.pictures.push((key, used, bytes.clone()));
+        (key, bytes)
+    }
+
+    /// The card's copy of the brushes' pictures, with each layer made current (a layer is sent only when the
+    /// strokes it holds are not the ones asked for), as a view over the array.
+    fn brush_view(&self, brushes: &[&[revela_ajustes::Stroke]], size: (u32, u32)) -> wgpu::TextureView {
+        let mut held = self.layers.lock().unwrap_or_else(|e| e.into_inner());
+        let wanted = brushes.len().max(1);
+        if held.as_ref().is_none_or(|l| l.size != size || l.keys.len() < wanted) {
+            let layers = wanted.next_multiple_of(LAYER_STEP);
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("brushes"),
+                size: wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: layers as u32 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::R8Unorm,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            *held = Some(BrushLayers { size, keys: vec![None; layers], texture });
+        }
+        let l = held.as_mut().expect("made above");
+        for (slot, strokes) in brushes.iter().enumerate() {
+            let (key, bytes) = self.brush_layer(strokes, size.0, size.1);
+            if l.keys[slot] != Some(key) {
+                self.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo { texture: &l.texture, mip_level: 0, origin: wgpu::Origin3d { x: 0, y: 0, z: slot as u32 }, aspect: wgpu::TextureAspect::All },
+                    &bytes,
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(size.0), rows_per_image: Some(size.1) },
+                    wgpu::Extent3d { width: size.0, height: size.1, depth_or_array_layers: 1 },
+                );
+                l.keys[slot] = Some(key);
+            }
+        }
+        l.texture.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() })
+    }
+
     /// `look`: the look's edits and its intensity, 0 to 1.
     #[allow(clippy::too_many_arguments)] // the develop's inputs, each used once
     fn run(&self, src: &Source, edits: &Edits, look: Option<(&Edits, f32)>, view: [f32; 4], w: u32, h: u32, sixteen: bool) -> Result<Vec<u8>, Error> {
+        self.run_with(src, edits, look, view, None, false, w, h, sixteen)
+    }
+
+    /// `overlay`: the mask shown in red, if any. `screen`: the picture is for the screen, so the paper proof
+    /// (if one is set) is on it.
+    #[allow(clippy::too_many_arguments)] // the develop's inputs, each used once
+    fn run_with(&self, src: &Source, edits: &Edits, look: Option<(&Edits, f32)>, view: [f32; 4], overlay: Option<usize>, screen: bool, w: u32, h: u32, sixteen: bool) -> Result<Vec<u8>, Error> {
         let (pipeline, format, px) = match sixteen {
             false => (&self.pipeline, wgpu::TextureFormat::Rgba8Unorm, 4),
             true => (&self.pipeline16, wgpu::TextureFormat::Rgba16Float, 8),
@@ -358,6 +588,8 @@ impl Renderer {
         let intensity = intensity.clamp(0.0, 1.0);
         let (uw, uh) = src.upright();
         let geometry = revela_ajustes::Geometry::new(&edits.crop, edits.lens.distortion, uw, uh);
+        let (masks, brushes, shown) = gpu_masks(edits, overlay);
+        let proof = self.proof.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|_| screen);
         let params = Params { exposure: edits.exposure,
             orientation: src.orientation as u32,
             base_exposure: src.base_exposure,
@@ -383,6 +615,11 @@ impl Renderer {
             persp: geometry.persp,
             lens: [geometry.k1, edits.lens.vignette, edits.lens.midpoint, 0.0],
             fringe: [edits.lens.purple, edits.lens.green, 0.0, 0.0],
+            masks: [masks.len() as f32, uw as f32, uh as f32, shown],
+            proof: match &proof {
+                Some(p) => [1.0, p.size as f32, 0.0, 0.0],
+                None => [0.0; 4],
+            },
             adjust: [adjust(edits, 0), adjust(look_edits, 4)],
         };
         let uniform = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -400,15 +637,30 @@ impl Renderer {
             contents: bytemuck::cast_slice(&table),
             usage: wgpu::BufferUsages::STORAGE,
         });
+        // The masks (one empty one when there are none: a buffer cannot be empty) and the brushes'
+        // pictures, one layer each (one empty layer when there are none).
+        let none = [GpuMask::default()];
+        let mask_buffer = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("masks"),
+            contents: bytemuck::cast_slice(if masks.is_empty() { &none[..] } else { &masks[..] }),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let (bw, bh) = revela_ajustes::raster_size((uw, uh));
+        let brush_view = self.brush_view(&brushes, (bw, bh));
+        // the photo with its corrections, when it has any: everything after reads that
+        let healed = self.healed(src, &edits.healing);
         let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: None,
             layout: &pipeline.get_bind_group_layout(0),
             entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&src.texture.create_view(&Default::default())) },
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&healed.as_ref().unwrap_or(&src.texture).create_view(&Default::default())) },
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&out.create_view(&Default::default())) },
                 wgpu::BindGroupEntry { binding: 2, resource: uniform.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.sampler) },
                 wgpu::BindGroupEntry { binding: 4, resource: curves.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 5, resource: mask_buffer.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&brush_view) },
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(proof.as_ref().map_or(&self.no_proof, |p| &p.view)) },
             ],
         });
         let row = (w * px).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -443,6 +695,25 @@ impl Renderer {
             pixels.extend_from_slice(&r[..(w * px) as usize]);
         }
         Ok(pixels)
+    }
+}
+
+/// How many blocks across the long side the colour picker averages (our own design: a block is
+/// about a two-hundredth of the photo, wide enough to average grain, small enough to stay on one thing).
+const PICK_BLOCKS: f32 = 200.0;
+
+/// Where a point of the upright picture lies in the stored pixels (the same as `stored` in the shader).
+fn stored_point(orientation: u8, p: [f32; 2]) -> [f32; 2] {
+    let [u, v] = p;
+    match orientation {
+        2 => [1.0 - u, v],
+        3 => [1.0 - u, 1.0 - v],
+        4 => [u, 1.0 - v],
+        5 => [v, u],
+        6 => [v, 1.0 - u],
+        7 => [1.0 - v, 1.0 - u],
+        8 => [1.0 - v, u],
+        _ => p,
     }
 }
 
@@ -510,6 +781,41 @@ mod tests {
         for v in [0.0, 0.01, 0.18, 0.5, 1.0] {
             assert!(grey(&r, v, &Edits::default()).abs_diff(encode(v)) <= 1, "value {v}");
         }
+    }
+
+    /// A table of `n` samples a side that turns each colour into `f(rgb)`, flagged when `f` says so.
+    fn table(n: u32, f: impl Fn([f32; 3]) -> ([f32; 3], bool)) -> ProofLut {
+        let at = |i: u32| i as f32 / (n - 1) as f32;
+        let texels = (0..n * n * n)
+            .map(|i| {
+                let (rgb, out) = f([at(i % n), at(i / n % n), at(i / (n * n))]);
+                [rgb[0], rgb[1], rgb[2], out as u8 as f32]
+            })
+            .collect();
+        ProofLut { size: n, texels }
+    }
+
+    #[test]
+    fn the_paper_proof_goes_through_the_table_on_the_screen_only_and_the_scopes_do_not_see_it() {
+        let Some(r) = renderer() else { return };
+        let src = r.upload(2, 1, 1, &[0.18, 0.18, 0.18, 1.0, 0.0, 0.0]);
+        let plain = r.develop(&src, &Edits::default(), 2, 1).unwrap();
+        // blue and green swapped, and a flag for strong red
+        r.set_proof(Some(&table(9, |[r, g, b]| ([r, b, g], r > 0.9 && g < 0.1))));
+        assert!(r.proofing());
+        let on = r.develop_region(&src, &Edits::default(), WHOLE, 2, 1).unwrap();
+        let grey_in = plain[0];
+        assert!(on[0].abs_diff(grey_in) <= 1 && on[1].abs_diff(grey_in) <= 1 && on[2].abs_diff(grey_in) <= 1, "a grey passes: {on:?}");
+        let marked = (0.46_f32 * 255.0).round() as u8;
+        assert!(on[4..7].iter().all(|v| v.abs_diff(marked) <= 1), "the red beyond the paper is the middle grey: {:?}", &on[4..7]);
+        assert_eq!(r.develop(&src, &Edits::default(), 2, 1).unwrap(), plain, "the unproofed develop is untouched");
+        // the table's own colours: green and blue change places
+        let g = r.upload(1, 1, 1, &[0.0, 0.5, 0.0]);
+        let (before, after) = (r.develop(&g, &Edits::default(), 1, 1).unwrap(), r.develop_region(&g, &Edits::default(), WHOLE, 1, 1).unwrap());
+        assert!(after[2].abs_diff(before[1]) <= 2 && after[1].abs_diff(before[2]) <= 2, "{before:?} -> {after:?}");
+        r.set_proof(None);
+        assert!(!r.proofing());
+        assert_eq!(r.develop_region(&src, &Edits::default(), WHOLE, 2, 1).unwrap(), plain);
     }
 
     #[test]
@@ -1148,3 +1454,9 @@ mod tests {
         assert_eq!(chroma(&green, 30, 10), chroma(&none, 30, 10));
     }
 }
+
+#[cfg(test)]
+mod masks_tests;
+
+#[cfg(test)]
+mod heal_tests;

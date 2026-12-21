@@ -1675,7 +1675,7 @@ mod probe {
         let out = root.join("saida");
         std::fs::create_dir_all(&out).unwrap();
         let started = Instant::now();
-        crate::batch_export::start(&ui, crate::export::Batch { photos: photos.clone(), dir: out.clone(), format: crate::export::Format::Jpeg(90), keep_gps: false }, None);
+        crate::batch_export::start(&ui, crate::export::Batch { photos: photos.clone(), dir: out.clone(), format: crate::export::Format::Jpeg(90), keep_gps: false, color: None }, None);
         assert!(ui.export_bar.running() && ui.bar.is_visible());
         let mut seen = vec![];
         let mut shown = false;
@@ -1702,7 +1702,7 @@ mod probe {
         println!("PROOF 20 files named -revela, photo 0 with its own edits");
 
         // again to the same folder: nothing is overwritten, the names go on
-        crate::batch_export::start(&ui, crate::export::Batch { photos: photos.clone(), dir: out.clone(), format: crate::export::Format::Jpeg(90), keep_gps: false }, Some(1080));
+        crate::batch_export::start(&ui, crate::export::Batch { photos: photos.clone(), dir: out.clone(), format: crate::export::Format::Jpeg(90), keep_gps: false, color: None }, Some(1080));
         wait("the second export", Duration::from_secs(120), || !ui.export_bar.running());
         assert_eq!(std::fs::read_dir(&out).unwrap().count(), 40);
         assert!(out.join("cull-05-revela-2.jpg").exists());
@@ -1710,7 +1710,7 @@ mod probe {
         // cancelled in the middle: whole files only
         let half = root.join("cancelada");
         std::fs::create_dir_all(&half).unwrap();
-        crate::batch_export::start(&ui, crate::export::Batch { photos, dir: half.clone(), format: crate::export::Format::Png { sixteen: true }, keep_gps: false }, None);
+        crate::batch_export::start(&ui, crate::export::Batch { photos, dir: half.clone(), format: crate::export::Format::Png { sixteen: true }, keep_gps: false, color: None }, None);
         wait("the second photo", Duration::from_secs(60), || ui.bar_text.text().contains("2 de 20") || !ui.export_bar.running());
         ui.export_bar.widgets()[1].downcast_ref::<gtk::Button>().unwrap().emit_clicked();
         wait("the end of the cancelled export", Duration::from_secs(60), || !ui.export_bar.running());
@@ -2111,6 +2111,592 @@ mod probe {
         crate::step(&ui, true);
         assert_eq!(now().crop, before.crop, "and then the Auto");
         println!("PROOF the Auto Vertical fills the bars, two guide lines stand the uprights up, Delete takes one away, the Lens section's edits and the Auto undo one step at a time");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The masks in the real window, with a synthetic photo (a blue sky, green ground and a red door):
+    /// a gradient, an ellipse and a brush are made from the buttons' own function, each takes its default
+    /// name and a bar of its own; the ellipse is narrowed to the door's colour with the picker, the brush
+    /// gets a stroke and its size changes with `[`, `]`, `,` and `.`; hiding, renaming and deleting each
+    /// make one step that Ctrl+Z takes back; the 17th is refused. Pictures of the list with the three and an
+    /// ellipse's controls (`-mascaras`), of the brush in red (`-vermelho`) and of the ellipse's handles
+    /// over the photo (`-radial`) when `REVELA_PROBE_PNG_WINDOW` is set.
+    #[test]
+    #[ignore = "a proof for the script, needs a display of its own and a GPU"]
+    fn the_masks_flow() {
+        use crate::masks_tool::{self, Kind};
+        use revela_ajustes::{Mask, Shape, Stroke};
+        let root = PathBuf::from(std::env::var("REVELA_PROBE_PHOTOS").expect("REVELA_PROBE_PHOTOS"));
+        make_plain(&root, 1);
+        image::RgbImage::from_fn(900, 600, |x, y| {
+            if (600..750).contains(&x) && (350..500).contains(&y) {
+                image::Rgb([200, 40, 40])
+            } else if y < 300 {
+                image::Rgb([90, 140, (220 - y / 5) as u8])
+            } else {
+                image::Rgb([70, 120 - (y - 300) as u8 / 8, 60])
+            }
+        })
+        .save(root.join("masks-00.png"))
+        .unwrap();
+        gtk::init().unwrap();
+        crate::theme::start();
+        crate::i18n::init();
+        let app = gtk::Application::builder().application_id("org.koema.Revela.Probe").flags(gio::ApplicationFlags::NON_UNIQUE).build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let ui = crate::build(&app);
+        let name = |n: &str| std::ffi::OsString::from(format!("{}-{n}.png", std::env::var("REVELA_PROBE_PNG_WINDOW").unwrap_or_default().trim_end_matches(".png")));
+        let shot = |n: &str| {
+            if std::env::var_os("REVELA_PROBE_PNG_WINDOW").is_some() {
+                let window = ui.window.clone();
+                wait("a window with a size", Duration::from_secs(30), || window.width() > 0 && window.height() > 0);
+                settle(1500);
+                picture(&window, &name(n));
+            }
+        };
+        let no = gdk::ModifierType::empty();
+        let now = || ui.state.borrow().history.current().clone();
+        let names = || now().masks.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+        ui.window.set_default_size(1134, 768);
+        crate::set_mode(&ui, crate::simple::Mode::Pro);
+        crate::open_photo(&ui, root.join("masks-00.png"));
+        wait("the photo", Duration::from_secs(60), || ui.state.borrow().photo.is_some());
+        wait("the picture", Duration::from_secs(60), || ui.stack.visible_child_name().as_deref() == Some("foto"));
+        assert!(now().masks.is_empty() && !ui.masks.section.is_expanded());
+
+        // the bar of the chosen mask that writes an adjustment: found by what it does to a probe
+        let bar = |write: fn(&Mask) -> f32| {
+            ui.sliders
+                .iter()
+                .position(|s| {
+                    let mut probe = revela_ajustes::Edits { masks: vec![Mask::default()], ..Default::default() };
+                    (s.set)(&mut probe, 0.37);
+                    ui.masks.selected.get().is_some() && (write(&probe.masks[0]) - 0.37).abs() < 1e-6
+                })
+                .expect("a bar of the mask")
+        };
+        let drag_bar = |i: usize, v: f64| {
+            ui.sliders[i].scale.set_value(v);
+            crate::settle(&ui);
+        };
+
+        // the gradient, with Exposição from its own bar
+        masks_tool::add(&ui, Kind::Linear);
+        assert_eq!(names(), ["Gradiente 1"]);
+        assert_eq!(ui.masks.selected.get(), Some(0));
+        assert!(ui.masks.section.is_expanded() && ui.masks.overlay(true) == Some(0), "the section opens and the red is on the chosen mask");
+        let exposure = bar(|m| m.adjust.exposure);
+        drag_bar(exposure, -1.0);
+        assert_eq!(now().masks[0].adjust.exposure, -1.0);
+        // the ellipse, its Exposição and a range of colour from the door
+        masks_tool::add(&ui, Kind::Radial);
+        assert_eq!(names(), ["Gradiente 1", "Radial 1"]);
+        assert_eq!(now().masks[0].adjust.exposure, -1.0, "the other mask is not touched");
+        drag_bar(exposure, 1.0);
+        masks_tool::pick_at(&ui, [0.75, 0.7]);
+        let door = now().masks[1].colour.expect("the picker made a range of colour");
+        assert!(door.colour[0] > 2.0 * door.colour[1], "a red door: {door:?}");
+        // the brush, a stroke over the door, then its size from the keys
+        masks_tool::add(&ui, Kind::Brush);
+        assert_eq!(names(), ["Gradiente 1", "Radial 1", "Pincel 1"]);
+        crate::settle(&ui);
+        let mut e = now();
+        if let Shape::Brush { strokes } = &mut e.masks[2].shape {
+            strokes.push(Stroke { size: 0.12, points: vec![[0.68, 0.7], [0.75, 0.72], [0.82, 0.7]], ..Default::default() });
+        }
+        e.masks[2].adjust.saturation = -1.0;
+        crate::changed(&ui, e);
+        crate::settle(&ui);
+        drag_bar(exposure, 0.5);
+        assert_eq!(now().masks[2].adjust.exposure, 0.5, "the brush's own Exposição");
+        assert_eq!(now().masks[1].adjust.exposure, 1.0, "the ellipse keeps its own");
+        let size = ui.masks.brush.get().size;
+        crate::on_key(&ui, gdk::Key::bracketright, no);
+        assert!(ui.masks.brush.get().size > size, "] makes it larger");
+        crate::on_key(&ui, gdk::Key::bracketleft, no);
+        crate::on_key(&ui, gdk::Key::bracketleft, no);
+        assert!(ui.masks.brush.get().size < size, "[ makes it smaller");
+        let small = ui.masks.brush.get().size;
+        crate::on_key(&ui, gdk::Key::period, no);
+        assert!(ui.masks.brush.get().size > small, ". makes it larger too");
+        crate::on_key(&ui, gdk::Key::comma, no);
+        assert!((ui.masks.brush.get().size - small).abs() < 1e-5, ", makes it smaller too");
+
+        // hide, rename, delete: a step each, and Ctrl+Z takes each back
+        masks_tool::set_visible(&ui, 0, false);
+        assert!(!now().masks[0].visible);
+        crate::step(&ui, true);
+        assert!(now().masks[0].visible, "the eye is a step");
+        masks_tool::rename(&ui, 2, "Porta");
+        assert_eq!(names()[2], "Porta");
+        crate::step(&ui, true);
+        assert_eq!(names()[2], "Pincel 1");
+        masks_tool::remove(&ui, 0);
+        assert_eq!(names(), ["Radial 1", "Pincel 1"]);
+        assert_eq!(ui.masks.selected.get(), Some(1), "the choice follows the mask it was on");
+        crate::step(&ui, true);
+        assert_eq!(names(), ["Gradiente 1", "Radial 1", "Pincel 1"]);
+        assert!(!now().masks[2].adjust.saturation.is_nan() && now().masks[2].adjust.saturation == -1.0, "and the mask comes back whole");
+
+        // the keys: M closes and opens the section, O the red
+        assert_eq!(crate::on_key(&ui, gdk::Key::m, no), glib::Propagation::Stop);
+        assert!(!ui.masks.section.is_expanded() && ui.masks.overlay(true).is_none());
+        crate::on_key(&ui, gdk::Key::m, no);
+        assert!(ui.masks.section.is_expanded());
+        crate::on_key(&ui, gdk::Key::o, no);
+        assert!(ui.masks.overlay(true).is_none(), "O takes the red away");
+        crate::on_key(&ui, gdk::Key::o, no);
+        assert_eq!(ui.masks.overlay(true), ui.masks.selected.get());
+
+        // pictures: the list with the ellipse's controls, the brush in red, the ellipse's handles
+        ui.masks.selected.set(Some(1));
+        crate::set_sliders(&ui);
+        crate::request(&ui);
+        shot("mascaras");
+        ui.masks.selected.set(Some(2));
+        crate::set_sliders(&ui);
+        crate::request(&ui);
+        shot("vermelho");
+        ui.masks.selected.set(Some(1));
+        crate::on_key(&ui, gdk::Key::o, no);
+        crate::set_sliders(&ui);
+        crate::request(&ui);
+        shot("radial");
+
+        // sixteen at most: the 17th is refused and its buttons are off with a tip
+        while now().masks.len() < 16 {
+            masks_tool::add(&ui, Kind::Radial);
+        }
+        masks_tool::add(&ui, Kind::Brush);
+        assert_eq!(now().masks.len(), 16);
+        assert!(ui.masks.add_buttons().iter().all(|b| !b.is_sensitive() && b.tooltip_text().is_some_and(|t| t.contains("16"))));
+        println!("PROOF the three kinds are made with their names and bars, the picker narrows the ellipse to the door, the brush keys change the size by their meaning, hide, rename and delete are one step each, and the 17th is refused");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Sixteen masks on a 24 megapixel photo, one bar dragged: the window's loop keeps answering (a timer
+    /// ticks every 10 ms) and the longest gap between ticks is printed.
+    #[test]
+    #[ignore = "a proof for the script, needs a display of its own and a GPU"]
+    fn sixteen_masks_keep_the_window_answering() {
+        use crate::masks_tool::{self, Kind};
+        let root = PathBuf::from(std::env::var("REVELA_PROBE_PHOTOS").expect("REVELA_PROBE_PHOTOS"));
+        make_plain(&root, 1);
+        image::RgbImage::from_fn(6000, 4000, |x, y| image::Rgb([(x / 24) as u8, (y / 16) as u8, ((x + y) / 40) as u8])).save(root.join("big-00.png")).unwrap();
+        gtk::init().unwrap();
+        crate::theme::start();
+        crate::i18n::init();
+        let app = gtk::Application::builder().application_id("org.koema.Revela.Probe").flags(gio::ApplicationFlags::NON_UNIQUE).build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let ui = crate::build(&app);
+        ui.window.set_default_size(1134, 768);
+        crate::set_mode(&ui, crate::simple::Mode::Pro);
+        crate::open_photo(&ui, root.join("big-00.png"));
+        wait("the photo", Duration::from_secs(120), || ui.state.borrow().photo.is_some());
+        wait("the picture", Duration::from_secs(120), || ui.stack.visible_child_name().as_deref() == Some("foto"));
+        for n in 0..16 {
+            masks_tool::add(&ui, [Kind::Linear, Kind::Radial, Kind::Brush][n % 3]);
+        }
+        // a stroke on each brush, with colour ranges and a range of light on the ellipses, so the sixteen are not idle
+        let mut e = ui.state.borrow().history.current().clone();
+        for (n, m) in e.masks.iter_mut().enumerate() {
+            m.adjust.exposure = 0.2;
+            m.adjust.clarity = 0.3;
+            if n % 3 == 1 {
+                m.luminance = Some(Default::default());
+                m.colour = Some(Default::default());
+            }
+            if let revela_ajustes::Shape::Brush { strokes } = &mut m.shape {
+                strokes.push(revela_ajustes::Stroke { points: vec![[0.2, 0.2], [0.8, 0.7]], ..Default::default() });
+            }
+        }
+        crate::changed(&ui, e);
+        crate::settle(&ui);
+        ui.masks.selected.set(Some(0));
+        crate::set_sliders(&ui);
+        settle(2000);
+        let (last, longest, ticks) = (Rc::new(Cell::new(Instant::now())), Rc::new(Cell::new(Duration::ZERO)), Rc::new(Cell::new(0u32)));
+        let timer = {
+            let (last, longest, ticks) = (last.clone(), longest.clone(), ticks.clone());
+            glib::timeout_add_local(Duration::from_millis(10), move || {
+                longest.set(longest.get().max(last.get().elapsed()));
+                last.set(Instant::now());
+                ticks.set(ticks.get() + 1);
+                glib::ControlFlow::Continue
+            })
+        };
+        let exposure = ui
+            .sliders
+            .iter()
+            .position(|s| {
+                let mut probe = revela_ajustes::Edits { masks: vec![revela_ajustes::Mask::default()], ..Default::default() };
+                (s.set)(&mut probe, 0.37);
+                (probe.masks[0].adjust.exposure - 0.37).abs() < 1e-6
+            })
+            .expect("the exposure bar");
+        let started = Instant::now();
+        for step in 0..60 {
+            ui.sliders[exposure].scale.set_value(-1.0 + step as f64 / 30.0);
+            settle(30);
+        }
+        timer.remove();
+        println!("PROOF 60 moves of a bar with 16 masks on a 24 MP photo in {:?}; {} ticks, longest gap between them {:?}", started.elapsed(), ticks.get(), longest.get());
+        assert!(longest.get() < Duration::from_secs(1), "the window answered: longest gap {:?}", longest.get());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The healing tool in the real window, on a textured photo with a dark spot: Q opens it, a click on
+    /// the spot makes a round correction whose source the search picks off the spot and inside the photo, the
+    /// export has no spot left, the source is dragged (one step), Clonar and a stroke make a second correction,
+    /// `[` and `]` change the size, Delete takes the chosen one away and Ctrl+Z brings it back. Pictures with the
+    /// outlines and the panel (`-corretivo`) and with the outlines off (`-corrigido`) when
+    /// `REVELA_PROBE_PNG_WINDOW` is set.
+    #[test]
+    #[ignore = "a proof for the script, needs a display of its own and a GPU"]
+    fn the_healing_flow() {
+        use crate::healing_tool;
+        use revela_ajustes::HealMode;
+        let root = PathBuf::from(std::env::var("REVELA_PROBE_PHOTOS").expect("REVELA_PROBE_PHOTOS"));
+        make_plain(&root, 1);
+        let spot = (300u32, 300u32);
+        image::RgbImage::from_fn(900, 600, |x, y| {
+            if (x as f32 - spot.0 as f32).hypot(y as f32 - spot.1 as f32) <= 4.0 {
+                return image::Rgb([8, 8, 8]);
+            }
+            let v = 140.0 + 40.0 * (x as f32 / 6.0).sin() * (y as f32 / 8.0).cos() + (x as f32 / 900.0) * 20.0;
+            image::Rgb([v as u8, (v * 0.9) as u8, (v * 0.8) as u8])
+        })
+        .save(root.join("healing-00.png"))
+        .unwrap();
+        gtk::init().unwrap();
+        crate::theme::start();
+        crate::i18n::init();
+        let app = gtk::Application::builder().application_id("org.koema.Revela.Probe").flags(gio::ApplicationFlags::NON_UNIQUE).build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let ui = crate::build(&app);
+        let name = |n: &str| std::ffi::OsString::from(format!("{}-{n}.png", std::env::var("REVELA_PROBE_PNG_WINDOW").unwrap_or_default().trim_end_matches(".png")));
+        let shot = |n: &str| {
+            if std::env::var_os("REVELA_PROBE_PNG_WINDOW").is_some() {
+                let window = ui.window.clone();
+                wait("a window with a size", Duration::from_secs(30), || window.width() > 0 && window.height() > 0);
+                settle(1500);
+                picture(&window, &name(n));
+            }
+        };
+        let no = gdk::ModifierType::empty();
+        let now = || ui.state.borrow().history.current().clone();
+        ui.window.set_default_size(1134, 768);
+        crate::set_mode(&ui, crate::simple::Mode::Pro);
+        crate::open_photo(&ui, root.join("healing-00.png"));
+        wait("the photo", Duration::from_secs(60), || ui.state.borrow().photo.is_some());
+        wait("the picture", Duration::from_secs(60), || ui.stack.visible_child_name().as_deref() == Some("foto"));
+        assert!(now().healing.is_empty() && !ui.healing.section.is_expanded());
+        // the light at the spot, as the export sees it (16 bits, RGBA)
+        let at_spot = || {
+            let ex = ui.state.borrow().worker.export(now(), None).recv().unwrap().unwrap();
+            ex.pixels[((spot.1 * ex.width + spot.0) * 4) as usize] as f32 / 65535.0
+        };
+        let before = at_spot();
+
+        // Q opens the tool and closes the masks
+        crate::on_key(&ui, gdk::Key::m, no);
+        assert!(ui.masks.section.is_expanded());
+        assert_eq!(crate::on_key(&ui, gdk::Key::q, no), glib::Propagation::Stop);
+        assert!(ui.healing.section.is_expanded() && !ui.masks.section.is_expanded(), "one tool at a time");
+
+        // a click on the spot: a round correction, its source off the spot and inside the photo
+        let p = [(spot.0 as f32 + 0.5) / 900.0, (spot.1 as f32 + 0.5) / 600.0];
+        healing_tool::add(&ui, vec![p]);
+        let c = now().healing[0].clone();
+        assert_eq!((now().healing.len(), ui.healing.selected.get(), c.mode), (1, Some(0), HealMode::Heal));
+        let (dx, dy) = ((c.source[0] - p[0]) * 900.0, (c.source[1] - p[1]) * 600.0);
+        let radius = c.size * 900.0 / 2.0;
+        assert!(dx.hypot(dy) > 2.0 * radius, "the source is off the spot: {dx},{dy}");
+        assert!((0.0..=1.0).contains(&c.source[0]) && (0.0..=1.0).contains(&c.source[1]));
+        let after = at_spot();
+        assert!(before < 0.05 && after > 0.2, "the spot is gone from the export: {before} then {after}");
+
+        // the source dragged: one step, which Ctrl+Z takes back
+        let first = c.source;
+        healing_tool::move_source(&ui, [0.8, 0.8]);
+        assert_eq!(now().healing[0].source, [0.8, 0.8]);
+        crate::step(&ui, true);
+        assert_eq!(now().healing[0].source, first, "the drag is a step");
+
+        // Clonar with none chosen is for the next correction; then a stroke makes it
+        ui.healing.selected.set(None);
+        crate::set_sliders(&ui);
+        ui.healing.controls().0[1].set_active(true);
+        healing_tool::add(&ui, vec![[0.5, 0.2], [0.55, 0.22], [0.6, 0.2]]);
+        assert_eq!(now().healing.len(), 2);
+        assert_eq!((now().healing[1].mode, ui.healing.selected.get()), (HealMode::Clone, Some(1)));
+        assert_eq!(now().healing[0].mode, HealMode::Heal, "the first keeps its own mode");
+
+        // the size keys by their meaning, on the chosen correction
+        let (size, first_size) = (now().healing[1].size, now().healing[0].size);
+        crate::on_key(&ui, gdk::Key::bracketright, no);
+        assert!(now().healing[1].size > size, "] makes it larger");
+        crate::on_key(&ui, gdk::Key::comma, no);
+        crate::on_key(&ui, gdk::Key::bracketleft, no);
+        assert!(now().healing[1].size < size, "[ and , make it smaller");
+        assert_eq!(now().healing[0].size, first_size, "the other keeps its own");
+
+        // Delete takes the chosen one away, Ctrl+Z brings it back whole
+        crate::settle(&ui);
+        let second = now().healing[1].clone();
+        crate::on_key(&ui, gdk::Key::Delete, no);
+        assert_eq!(now().healing.len(), 1);
+        crate::step(&ui, true);
+        assert_eq!(now().healing.get(1), Some(&second));
+
+        // the pictures: the outlines and the panel, then the outlines off
+        ui.healing.selected.set(Some(0));
+        crate::set_sliders(&ui);
+        crate::request(&ui);
+        shot("corretivo");
+        ui.healing.controls().1.set_active(false);
+        shot("corrigido");
+        println!("PROOF Q opens the tool and closes the masks, a click heals the spot ({before:.3} to {after:.3}) with a source off it, dragging the source and deleting are one step each, Clonar and a stroke make the second correction, the size keys change the chosen one");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Two hundred corrections on a 24 megapixel photo, one global bar dragged: the window's loop keeps answering
+    /// (a timer ticks every 10 ms) and the longest gap between ticks is printed, as is the first develop with them.
+    #[test]
+    #[ignore = "a proof for the script, needs a display of its own and a GPU"]
+    fn two_hundred_corrections_keep_the_window_answering() {
+        use revela_ajustes::{Correction, HealMode};
+        let root = PathBuf::from(std::env::var("REVELA_PROBE_PHOTOS").expect("REVELA_PROBE_PHOTOS"));
+        make_plain(&root, 1);
+        image::RgbImage::from_fn(6000, 4000, |x, y| image::Rgb([(x / 24) as u8, (y / 16) as u8, ((x + y) / 40) as u8])).save(root.join("big-00.png")).unwrap();
+        gtk::init().unwrap();
+        crate::theme::start();
+        crate::i18n::init();
+        let app = gtk::Application::builder().application_id("org.koema.Revela.Probe").flags(gio::ApplicationFlags::NON_UNIQUE).build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let ui = crate::build(&app);
+        ui.window.set_default_size(1134, 768);
+        crate::set_mode(&ui, crate::simple::Mode::Pro);
+        crate::open_photo(&ui, root.join("big-00.png"));
+        wait("the photo", Duration::from_secs(120), || ui.state.borrow().photo.is_some());
+        wait("the picture", Duration::from_secs(120), || ui.stack.visible_child_name().as_deref() == Some("foto"));
+        let mut e = ui.state.borrow().history.current().clone();
+        e.healing = (0..200)
+            .map(|i| {
+                let (cx, cy) = (0.05 + 0.9 * ((i % 20) as f32 / 19.0), 0.08 + 0.8 * ((i / 20) as f32 / 9.0));
+                Correction { points: vec![[cx, cy]], source: [(cx + 0.03).min(0.98), cy], size: 0.02, mode: if i % 2 == 0 { HealMode::Heal } else { HealMode::Clone }, ..Default::default() }
+            })
+            .collect();
+        let started = Instant::now();
+        crate::changed(&ui, e);
+        crate::settle(&ui);
+        settle(2000);
+        println!("PROOF the first picture with 200 corrections on a 24 MP photo: about {:?} counting 2 s of waiting", started.elapsed());
+        let (last, longest, ticks) = (Rc::new(Cell::new(Instant::now())), Rc::new(Cell::new(Duration::ZERO)), Rc::new(Cell::new(0u32)));
+        let timer = {
+            let (last, longest, ticks) = (last.clone(), longest.clone(), ticks.clone());
+            glib::timeout_add_local(Duration::from_millis(10), move || {
+                longest.set(longest.get().max(last.get().elapsed()));
+                last.set(Instant::now());
+                ticks.set(ticks.get() + 1);
+                glib::ControlFlow::Continue
+            })
+        };
+        let exposure = ui
+            .sliders
+            .iter()
+            .position(|s| {
+                let mut probe = revela_ajustes::Edits::default();
+                (s.set)(&mut probe, 0.37);
+                (probe.exposure - 0.37).abs() < 1e-6
+            })
+            .expect("the exposure bar");
+        let started = Instant::now();
+        for step in 0..60 {
+            ui.sliders[exposure].scale.set_value(-1.0 + step as f64 / 30.0);
+            settle(30);
+        }
+        timer.remove();
+        println!("PROOF 60 moves of the Exposição bar with 200 corrections on a 24 MP photo in {:?}; {} ticks, longest gap between them {:?}", started.elapsed(), ticks.get(), longest.get());
+        assert!(longest.get() < Duration::from_secs(1), "the window answered: longest gap {:?}", longest.get());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The pixel `(x, y)` (parts of the picture) of the picture the window shows: red, green, blue.
+    fn shown_pixel(ui: &Rc<crate::Ui>, x: f64, y: f64) -> Option<[u8; 3]> {
+        let tex = ui.picture.paintable()?.downcast::<gdk::Texture>().ok()?;
+        let (w, h) = (tex.width() as usize, tex.height() as usize);
+        let mut data = vec![0u8; w * h * 4];
+        tex.download(&mut data, w * 4);
+        let at = ((y * h as f64) as usize).min(h - 1) * w * 4 + ((x * w as f64) as usize).min(w - 1) * 4;
+        // the texture comes down as blue, green, red, alpha
+        Some([data[at + 2], data[at + 1], data[at]])
+    }
+
+    /// The paper proof in the real window, with the real profile of `REVELA_TEST_ICC` set by the internal path
+    /// (no file chooser): a photo of saturated stripes over a ramp of greys; the colours beyond the paper come out
+    /// middle grey and a light grey does not, "Simular o papel e a tinta" turns the white to the paper's, the
+    /// Exposição bar moves with the proof on, the bar under the photo names the profile, and the switch turns it
+    /// off. Pictures with the window open over the photo (`-prova`) and with the paper simulated (`-papel`) when
+    /// `REVELA_PROBE_PNG_WINDOW` is set.
+    #[test]
+    #[ignore = "a proof for the script, needs a display of its own, a GPU and a profile in REVELA_TEST_ICC"]
+    fn the_paper_proof_flow() {
+        use crate::proof::Intent;
+        let root = PathBuf::from(std::env::var("REVELA_PROBE_PHOTOS").expect("REVELA_PROBE_PHOTOS"));
+        let icc = PathBuf::from(std::env::var("REVELA_TEST_ICC").expect("REVELA_TEST_ICC"));
+        make_plain(&root, 1);
+        let stripes = [[255u8, 0, 0], [0, 255, 0], [0, 0, 255], [0, 255, 255], [255, 0, 255], [255, 255, 0]];
+        let greys = [30u8, 80, 150, 200, 235, 255];
+        image::RgbImage::from_fn(900, 600, |x, y| {
+            let i = (x / 150) as usize;
+            if y < 300 { image::Rgb(stripes[i]) } else { image::Rgb([greys[i]; 3]) }
+        })
+        .save(root.join("proof-00.png"))
+        .unwrap();
+        gtk::init().unwrap();
+        crate::theme::start();
+        crate::i18n::init();
+        let app = gtk::Application::builder().application_id("org.koema.Revela.Probe").flags(gio::ApplicationFlags::NON_UNIQUE).build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let ui = crate::build(&app);
+        let name = |n: &str| std::ffi::OsString::from(format!("{}-{n}.png", std::env::var("REVELA_PROBE_PNG_WINDOW").unwrap_or_default().trim_end_matches(".png")));
+        let shot = |n: &str| {
+            if std::env::var_os("REVELA_PROBE_PNG_WINDOW").is_some() {
+                let window = ui.window.clone();
+                wait("a window with a size", Duration::from_secs(30), || window.width() > 0 && window.height() > 0);
+                settle(1500);
+                picture(&window, &name(n));
+            }
+        };
+        ui.window.set_default_size(1134, 768);
+        crate::set_mode(&ui, crate::simple::Mode::Pro);
+        crate::open_photo(&ui, root.join("proof-00.png"));
+        wait("the photo", Duration::from_secs(60), || ui.state.borrow().photo.is_some());
+        wait("the picture", Duration::from_secs(60), || ui.stack.visible_child_name().as_deref() == Some("foto"));
+        settle(500);
+        // the stripe's column and the row of the colours (top) and of the greys (bottom)
+        let (red, green, light, white) = ((0.5 / 6.0, 0.25), (1.5 / 6.0, 0.25), (3.5 / 6.0, 0.75), (5.5 / 6.0, 0.75));
+        let at = |p: (f64, f64)| shown_pixel(&ui, p.0, p.1).expect("a picture on show");
+        let before = (at(red), at(green), at(light), at(white));
+        assert!(before.0[0] > 250 && before.3.iter().all(|&v| v > 250), "the photo as it is: {before:?}");
+        assert!(!ui.proof.on() && !ui.proof.note.is_visible());
+
+        // the profile by the internal path: the proof is on and the bar names it
+        crate::proof_window::use_profile(&ui, &icc).expect("the real profile passes");
+        crate::proof_window::set_options(&ui, Intent::Relative, false, true);
+        wait("the picture through the proof", Duration::from_secs(60), || at(green) != before.1);
+        settle(300);
+        let mid = (0.46f32 * 255.0).round() as u8;
+        let grey_mark = |px: [u8; 3]| px.iter().all(|v| v.abs_diff(mid) <= 2);
+        assert!(grey_mark(at(green)), "the green beyond the paper is middle grey: {:?}", at(green));
+        assert!(!grey_mark(at(light)), "a light grey is not: {:?}", at(light));
+        assert!(ui.proof.on() && ui.proof.note.is_visible() && !ui.proof.note.text().is_empty(), "the bar names the profile");
+        let name_in_bar = ui.proof.note.text().to_string();
+        let relative_white = at(white);
+        assert!(relative_white.iter().all(|&v| v > 245), "relative keeps the white white: {relative_white:?}");
+        shot("prova");
+
+        // the window open over the photo
+        crate::proof_window::open_window(&ui);
+        settle(500);
+        // the proof window is a window of its own: a picture of the main one would not show it
+        let dialog = crate::proof_window::dialog(&ui).expect("the proof window");
+        if std::env::var_os("REVELA_PROBE_PNG_WINDOW").is_some() {
+            wait("a window with a size", Duration::from_secs(30), || dialog.width() > 0 && dialog.height() > 0);
+            settle(1500);
+            picture(&dialog, &name("janela"));
+        }
+
+        // the paper simulated: the white takes the paper's tone
+        crate::proof_window::set_options(&ui, Intent::Relative, true, false);
+        wait("the paper white", Duration::from_secs(60), || at(white) != relative_white);
+        settle(300);
+        let paper_white = at(white);
+        assert!(paper_white.iter().any(|&v| v < 250) && paper_white != relative_white, "the white is the paper's now: {paper_white:?}");
+        assert!(!grey_mark(at(green)), "the colours beyond the paper are not marked with the option off: {:?}", at(green));
+        shot("papel");
+
+        // a bar with the proof on keeps answering: the exposure darkens the grey
+        let exposure = ui
+            .sliders
+            .iter()
+            .position(|s| {
+                let mut probe = revela_ajustes::Edits::default();
+                (s.set)(&mut probe, 0.37);
+                (probe.exposure - 0.37).abs() < 1e-6
+            })
+            .expect("the exposure bar");
+        let grey_before = at(light);
+        ui.sliders[exposure].scale.set_value(-1.5);
+        crate::settle(&ui);
+        wait("the darker picture", Duration::from_secs(60), || at(light)[0] < grey_before[0].saturating_sub(10));
+        ui.sliders[exposure].scale.set_value(0.0);
+        crate::settle(&ui);
+
+        // the switch turns it off without opening the window, and on again
+        gio::prelude::ActionGroupExt::activate_action(&ui.window, "proof", None);
+        wait("the proof off", Duration::from_secs(60), || at(green) == before.1);
+        assert!(!ui.proof.on() && !ui.proof.note.is_visible());
+        gio::prelude::ActionGroupExt::activate_action(&ui.window, "proof", None);
+        wait("the proof on again", Duration::from_secs(60), || ui.proof.on() && at(white) == paper_white);
+        assert!(ui.proof.settings().paper && ui.proof.settings().recent == [icc.clone()]);
+        println!("PROOF the proof by '{name_in_bar}': green {:?} to {:?} (middle grey), the light grey {:?} to {:?}, the white {:?} (relative) to {:?} (paper); the bar answered, the switch turns it off and on", before.1, at(green), before.2, at(light), relative_white, paper_white);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The paper proof on a 24 megapixel photo, one global bar dragged: the loop keeps answering (a timer ticks
+    /// every 10 ms) and the longest gap between ticks is printed. The profile is in `REVELA_TEST_ICC`.
+    #[test]
+    #[ignore = "a proof for the script, needs a display of its own, a GPU and a profile in REVELA_TEST_ICC"]
+    fn the_paper_proof_keeps_the_window_answering_on_a_24_mp_photo() {
+        let root = PathBuf::from(std::env::var("REVELA_PROBE_PHOTOS").expect("REVELA_PROBE_PHOTOS"));
+        let icc = PathBuf::from(std::env::var("REVELA_TEST_ICC").expect("REVELA_TEST_ICC"));
+        make_plain(&root, 1);
+        image::RgbImage::from_fn(6000, 4000, |x, y| image::Rgb([(x / 24) as u8, (y / 16) as u8, ((x + y) / 40) as u8])).save(root.join("big-00.png")).unwrap();
+        gtk::init().unwrap();
+        crate::theme::start();
+        crate::i18n::init();
+        let app = gtk::Application::builder().application_id("org.koema.Revela.Probe").flags(gio::ApplicationFlags::NON_UNIQUE).build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let ui = crate::build(&app);
+        ui.window.set_default_size(1134, 768);
+        crate::set_mode(&ui, crate::simple::Mode::Pro);
+        crate::open_photo(&ui, root.join("big-00.png"));
+        wait("the photo", Duration::from_secs(120), || ui.state.borrow().photo.is_some());
+        wait("the picture", Duration::from_secs(120), || ui.stack.visible_child_name().as_deref() == Some("foto"));
+        let started = Instant::now();
+        crate::proof_window::use_profile(&ui, &icc).expect("the real profile passes");
+        crate::proof_window::set_options(&ui, crate::proof::Intent::Relative, true, true);
+        settle(2000);
+        println!("PROOF the proof on a 24 MP photo (the table with the gamut check and the first picture) in about {:?} counting 2 s of waiting", started.elapsed());
+        let (last, longest, ticks) = (Rc::new(Cell::new(Instant::now())), Rc::new(Cell::new(Duration::ZERO)), Rc::new(Cell::new(0u32)));
+        let timer = {
+            let (last, longest, ticks) = (last.clone(), longest.clone(), ticks.clone());
+            glib::timeout_add_local(Duration::from_millis(10), move || {
+                longest.set(longest.get().max(last.get().elapsed()));
+                last.set(Instant::now());
+                ticks.set(ticks.get() + 1);
+                glib::ControlFlow::Continue
+            })
+        };
+        let exposure = ui
+            .sliders
+            .iter()
+            .position(|s| {
+                let mut probe = revela_ajustes::Edits::default();
+                (s.set)(&mut probe, 0.37);
+                (probe.exposure - 0.37).abs() < 1e-6
+            })
+            .expect("the exposure bar");
+        let started = Instant::now();
+        for step in 0..60 {
+            ui.sliders[exposure].scale.set_value(-1.0 + step as f64 / 30.0);
+            settle(30);
+        }
+        timer.remove();
+        println!("PROOF 60 moves of the Exposição bar with the paper proof on a 24 MP photo in {:?}; {} ticks, longest gap between them {:?}", started.elapsed(), ticks.get(), longest.get());
+        assert!(longest.get() < Duration::from_secs(1), "the window answered: longest gap {:?}", longest.get());
         let _ = std::fs::remove_dir_all(&root);
     }
 

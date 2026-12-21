@@ -252,6 +252,13 @@
 .revela .lista-pastas row { min-height: 28px; margin: 0 8px; padding: 0; border-radius: 4px; font-size: 13px; color: alpha(@koema_text, 0.82); }
 .revela .lista-pastas row:hover { background: alpha(@koema_text, 0.06); }
 .revela .lista-pastas row:selected { background: alpha(@koema_accent, 0.18); color: @koema_text; }
+/* The masks' list in the panel: a plain row per mask, an eye, the name and a bin, parted from nothing. */
+.revela .lista-mascaras { background: none; }
+.revela .lista-mascaras row { min-height: 28px; padding: 0 2px; border-radius: 4px; font-size: 12px; color: alpha(@koema_text, 0.82); }
+.revela .lista-mascaras row:hover { background: alpha(@koema_text, 0.06); }
+.revela .lista-mascaras row:selected { background: alpha(@koema_accent, 0.18); color: @koema_text; }
+.revela .lista-mascaras button { min-height: 22px; min-width: 22px; padding: 0; }
+.revela .lista-mascaras button:checked { background: none; }
 .revela .pasta-raiz { font-weight: 600; color: @koema_text; }
 .revela .desconectada { color: @koema_dimmed; font-style: italic; font-weight: 400; }
 .revela .botoes-pastas { padding: 8px; border-top: 1px solid @revela_linha; }

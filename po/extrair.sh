@@ -1,7 +1,7 @@
 #!/bin/sh
 # Rebuilds po/revela.pot from the sources and merges it into every language in po/LINGUAS. The
-# names of the looks and of their families live in data, not in gettext calls: they are written
-# out as calls first, so xgettext sees them too.
+# names of the looks and of their families live in data, not in gettext calls, and a few of the masks' bars
+# are named in tuples: they are written out as calls first, so xgettext sees them too.
 set -eu
 cd "$(dirname "$0")/.."
 names=crates/revela-ajustes/looks-names.rs
@@ -9,6 +9,8 @@ trap 'rm -f "$names"' EXIT
 {
     sed -n 's/^name = \("[^"]*"\)$/gettext(\1);/p' crates/revela-ajustes/looks.toml
     sed -n 's/^    ("[^"]*", \("[^"]*"\)),$/gettext(\1);/p' crates/revela-ajustes/src/looks.rs
+    # the masks' bars are named in tuples the code translates later, so xgettext does not see them
+    sed -n 's/^ *("\(De\|Até\|Ruído\)",.*/gettext("\1");/p' crates/revela/src/masks_tool.rs
 } > "$names"
 xgettext --language=Rust --keyword=gettext --keyword=pgettext:1c,2 --from-code=UTF-8 \
     --add-location=file --package-name=revela \

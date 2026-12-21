@@ -18,6 +18,8 @@ pub struct Request {
     /// Only this part of the cropped picture, developed at the size given (the zoomed-in view);
     /// `None` is the whole picture fitted in the box above.
     pub region: Option<Region>,
+    /// The mask (an index into the edits' masks) the picture shows in red; the scopes do not see it.
+    pub overlay: Option<usize>,
 }
 
 /// A part of the cropped picture and the pixels it is developed into.
@@ -158,10 +160,13 @@ pub struct Exported {
 }
 
 enum Message {
+    Proof(Option<crate::ProofLut>),
     Auto { edits: Edits, reply: Sender<Edits> },
     Fringes { edits: Edits, reply: Sender<Edits> },
     Lines { edits: Edits, mode: revela_ajustes::Perspective, reply: Sender<Edits> },
     Export { edits: Edits, long_edge: Option<u32>, reply: Sender<Result<Exported, Error>> },
+    Pick { point: [f32; 2], reply: Sender<Option<[f32; 3]>> },
+    HealSource { points: Vec<[f32; 2]>, size: f32, reply: Sender<Option<[f32; 2]>> },
     Photo { width: u32, height: u32, orientation: u8, base_exposure: f32, scene: bool, rgb: Vec<f32> },
     Develop(Request),
     Thumbnails { edits: Edits, looks: Vec<Option<String>>, edge: u32, reply: ThumbnailsReply },
@@ -210,6 +215,11 @@ impl Worker {
         let _ = self.tx.as_ref().expect("open until drop").send(Message::Photo { width, height, orientation, base_exposure, scene, rgb });
     }
 
+    /// The paper proof the pictures of `develop` are shown through (`None`: none). Send a new request after it.
+    pub fn set_proof(&self, lut: Option<crate::ProofLut>) {
+        let _ = self.tx.as_ref().expect("open until drop").send(Message::Proof(lut));
+    }
+
     pub fn develop(&self, req: Request) {
         let _ = self.tx.as_ref().expect("open until drop").send(Message::Develop(req));
     }
@@ -219,6 +229,22 @@ impl Worker {
     pub fn auto(&self, edits: Edits) -> Receiver<Edits> {
         let (reply, rx) = mpsc::channel();
         let _ = self.tx.as_ref().expect("open until drop").send(Message::Auto { edits, reply });
+        rx
+    }
+
+    /// The colour of the photo at `point` (parts of the upright picture), linear Rec. 2020, or
+    /// `None` when there is no photo.
+    pub fn pick(&self, point: [f32; 2]) -> Receiver<Option<[f32; 3]>> {
+        let (reply, rx) = mpsc::channel();
+        let _ = self.tx.as_ref().expect("open until drop").send(Message::Pick { point, reply });
+        rx
+    }
+
+    /// Where a correction at `points` of diameter `size` should copy from (see [`crate::Source::heal_source`]), or
+    /// `None` when there is no photo or no place fits.
+    pub fn heal_source(&self, points: Vec<[f32; 2]>, size: f32) -> Receiver<Option<[f32; 2]>> {
+        let (reply, rx) = mpsc::channel();
+        let _ = self.tx.as_ref().expect("open until drop").send(Message::HealSource { points, size, reply });
         rx
     }
 
@@ -272,6 +298,7 @@ fn run(r: Renderer, rx: Receiver<Message>, done: impl Fn(Result<Developed, Error
                     source = Some(src);
                 }
                 Message::Develop(req) => latest = Some(req),
+                Message::Proof(lut) => r.set_proof(lut.as_ref()),
                 Message::Thumbnails { edits, looks, edge, reply } => reply(match source.as_ref() {
                     None => Err(Error::Gpu("no photo".into())),
                     Some(src) => {
@@ -295,6 +322,12 @@ fn run(r: Renderer, rx: Receiver<Message>, done: impl Fn(Result<Developed, Error
                             .collect()
                     }
                 }),
+                Message::Pick { point, reply } => {
+                    let _ = reply.send(source.as_ref().and_then(|src| r.pick(src, point).ok()));
+                }
+                Message::HealSource { points, size, reply } => {
+                    let _ = reply.send(source.as_ref().and_then(|src| src.heal_source(&points, size)));
+                }
                 Message::Auto { edits, reply } => {
                     let _ = reply.send(match source.as_ref() {
                         Some(src) => crate::auto(&src.stats, src.base_exposure, src.scene, &edits),
@@ -343,20 +376,26 @@ fn run(r: Renderer, rx: Receiver<Message>, done: impl Fn(Result<Developed, Error
 fn develop_view(r: &Renderer, src: &crate::Source, req: &Request, w: u32, h: u32) -> Result<(Vec<u8>, Stats), Error> {
     let develop = |edits: &Edits| match req.region {
         Some(g) => r.develop_region(src, edits, g.rect, w, h),
-        None => r.develop(src, edits, w, h),
+        None => r.develop_region(src, edits, [0.0, 0.0, 1.0, 1.0], w, h),
     };
-    let edited = develop(&req.edits)?;
+    // The red mask is only for the eye: the picture shown is the one with it, and the scopes are of a
+    // small one without it (as for a zoomed-in view), so a mask edited does not cost two full developments.
+    let seen = match req.overlay {
+        Some(mask) => r.develop_overlay(src, &req.edits, req.region.map_or([0.0, 0.0, 1.0, 1.0], |g| g.rect), mask, w, h)?,
+        None => develop(&req.edits)?,
+    };
     // The scopes are of the whole picture, not of the part in view.
     let stats = |pixels: &[u8], w: u32, h: u32| Stats { histogram: histogram(pixels), waveform: waveform(pixels, w, h), clipped: clipped(pixels) };
-    let stats = match req.region {
-        None => stats(&edited, w, h),
-        Some(_) => {
+    let stats = match (req.region, req.overlay) {
+        // under the paper proof the picture shown is not the photo's own colours
+        (None, None) if !r.proofing() => stats(&seen, w, h),
+        _ => {
             let (hw, hh) = src.fit_crop(&req.edits.crop, HISTOGRAM_BOX, HISTOGRAM_BOX);
             stats(&r.develop(src, &req.edits, hw, hh)?, hw, hh)
         }
     };
     let shown = match req.view {
-        View::Edited => edited,
+        View::Edited => seen,
         View::Original => develop(&Edits::default())?,
         View::Split => {
             let mut out = develop(&Edits::default())?;
@@ -364,7 +403,7 @@ fn develop_view(r: &Renderer, src: &crate::Source, req: &Request, w: u32, h: u32
             let row = w as usize * 4;
             for y in 0..h as usize {
                 let at = y * row + half * 4;
-                out[at..y * row + row].copy_from_slice(&edited[at..y * row + row]);
+                out[at..y * row + row].copy_from_slice(&seen[at..y * row + row]);
                 // A thin line where the two meet.
                 for x in half.saturating_sub(1)..(half + 1).min(w as usize) {
                     out[y * row + x * 4..y * row + x * 4 + 3].copy_from_slice(&[200, 200, 200]);
@@ -389,7 +428,7 @@ mod tests {
         };
         w.set_photo(512, 512, 1, 0.0, false, vec![0.18; 512 * 512 * 3]);
         for serial in 0..200 {
-            w.develop(Request { edits: Edits { exposure: serial as f32 / 100.0, ..Default::default() }, max_w: 256, max_h: 256, serial, view: View::Edited, region: None });
+            w.develop(Request { edits: Edits { exposure: serial as f32 / 100.0, ..Default::default() }, max_w: 256, max_h: 256, serial, view: View::Edited, region: None, overlay: None });
         }
         let mut got = vec![];
         while let Ok(d) = rx.recv_timeout(std::time::Duration::from_secs(10)) {
@@ -414,13 +453,13 @@ mod tests {
         };
         w.set_photo(8, 2, 1, 0.0, false, vec![0.18; 8 * 2 * 3]);
         let edits = Edits { exposure: 1.0, ..Default::default() };
-        w.develop(Request { edits: edits.clone(), max_w: 8, max_h: 2, serial: 1, view: View::Split, region: None });
+        w.develop(Request { edits: edits.clone(), max_w: 8, max_h: 2, serial: 1, view: View::Split, region: None, overlay: None });
         let d = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
         let (left, right) = (d.pixels[0], d.pixels[7 * 4]);
         assert!(right > left + 20, "left original {left}, right brighter {right}");
         // The histogram is the edited picture's: every pixel at the brighter level.
         assert_eq!(d.histogram[right as usize], 16);
-        w.develop(Request { edits, max_w: 8, max_h: 2, serial: 2, view: View::Original, region: None });
+        w.develop(Request { edits, max_w: 8, max_h: 2, serial: 2, view: View::Original, region: None, overlay: None });
         let d = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
         assert_eq!(d.pixels[7 * 4], left);
     }
@@ -436,7 +475,7 @@ mod tests {
         let rgb: Vec<f32> = (0..16 * 8).flat_map(|i| [if i % 16 < 8 { 0.0 } else { 1.0 }; 3]).collect();
         w.set_photo(16, 8, 1, 0.0, false, rgb);
         let region = Some(Region { rect: [0.0, 0.0, 0.5, 1.0], width: 8, height: 8 });
-        w.develop(Request { edits: Edits::default(), max_w: 16, max_h: 8, serial: 1, view: View::Edited, region });
+        w.develop(Request { edits: Edits::default(), max_w: 16, max_h: 8, serial: 1, view: View::Edited, region, overlay: None });
         let d = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
         assert_eq!((d.width, d.height), (8, 8));
         assert!(d.pixels.iter().step_by(4).all(|&r| r < 5), "only the black half is in view");

@@ -65,6 +65,11 @@ struct Params {
     lens: vec4<f32>,
     // Fringes: how much purple and how much green to take away, -, -.
     fringe: vec4<f32>,
+    // The masks: how many are in `masks`, the upright photo's width and height in pixels, and
+    // the one painted red over the picture (or -1).
+    masks: vec4<f32>,
+    // The paper proof: on (1) or off (0), and the table's size along each side.
+    proof: vec4<f32>,
     // The person's (0) and the look's (1).
     adjust: array<Adjust, 2>,
 }
@@ -77,6 +82,39 @@ struct Params {
 // green, blue) and four for the look.
 @group(0) @binding(4) var<storage, read> curves: array<f32>;
 const CURVE_N: u32 = 256u;
+
+// A mask: its shape, its ranges and its local adjustments (see `Mask` in revela-ajustes).
+struct Mask {
+    // (shape: 0 gradient, 1 ellipse, 2 brush; invert; the brush's layer; -)
+    kind: vec4<f32>,
+    // gradient: start and end; ellipse: centre and half-axes (parts of the upright photo, of
+    // its long side)
+    a: vec4<f32>,
+    // ellipse: turn in radians, feather
+    b: vec4<f32>,
+    // the range of light: (on, from, to, smooth)
+    lum: vec4<f32>,
+    // the range of colour: (on, tolerance); the colour picked
+    colour: vec4<f32>,
+    pick: vec4<f32>,
+    // exposure, contrast, highlights, shadows
+    tone: vec4<f32>,
+    // temperature, tint, saturation
+    tint: vec4<f32>,
+    // sharpening, clarity, texture, dehaze
+    detail: vec4<f32>,
+    // noise reduction
+    noise: vec4<f32>,
+}
+@group(0) @binding(5) var<storage, read> masks: array<Mask>;
+// The brush masks' weights, one layer each, on the upright photo.
+@group(0) @binding(6) var brush: texture_2d_array<f32>;
+// The paper proof as a table: the screen's sRGB colour in, what the screen shows for that colour on
+// the paper out; the alpha says the colour is beyond what the paper can print.
+@group(0) @binding(7) var proof_lut: texture_3d<f32>;
+// The detail controls of this pixel: the photo's plus the masks' (see `main`).
+var<private> det_a: vec4<f32>;
+var<private> det_b: vec4<f32>;
 
 // Where a point of the upright picture (0..1 each way, y down) lies in the stored pixels.
 fn stored(uv: vec2<f32>) -> vec2<f32> {
@@ -99,8 +137,8 @@ const LUMA = vec3<f32>(0.2627, 0.6780, 0.0593);
 // Photographic middle grey: an 18% reflectance card.
 const MIDDLE_GREY: f32 = 0.18;
 
-fn light(c: vec3<f32>) -> vec3<f32> {
-    return c * exp2(p.exposure + select(0.0, p.base_exposure, p.scene == 1u));
+fn light(c: vec3<f32>, extra: f32) -> vec3<f32> {
+    return c * exp2(p.exposure + extra + select(0.0, p.base_exposure, p.scene == 1u));
 }
 
 // White balance as a relative change of the light: Temperature moves red against blue,
@@ -449,10 +487,10 @@ fn around(uv: vec2<f32>, reach: vec2<f32>, lod: f32) -> f32 {
 
 fn denoise(c: vec3<f32>, uv: vec2<f32>, texel: vec2<f32>, lod: f32) -> vec3<f32> {
     var out = c;
-    if (p.noise.x > 0.0) {
+    if (det_b.x > 0.0) {
         let y = max(dot(c, LUMA), 1e-5);
         let ly = log2(y);
-        let sigma = NOISE_STOPS * p.noise.x;
+        let sigma = NOISE_STOPS * det_b.x;
         var sum = 0.0;
         var weight = 0.0;
         for (var dy = -2; dy <= 2; dy++) {
@@ -466,7 +504,7 @@ fn denoise(c: vec3<f32>, uv: vec2<f32>, texel: vec2<f32>, lod: f32) -> vec3<f32>
         }
         out *= exp2(sum / weight) / y;
     }
-    if (p.noise.y > 0.0) {
+    if (det_b.y > 0.0) {
         let wide = lod + COLOUR_NOISE_LEVELS;
         let reach = texel * exp2(wide);
         var avg = vec3<f32>(0.0);
@@ -479,13 +517,13 @@ fn denoise(c: vec3<f32>, uv: vec2<f32>, texel: vec2<f32>, lod: f32) -> vec3<f32>
         avg /= 16.0;
         let yo = max(dot(out, LUMA), 1e-5);
         let ya = max(dot(avg, LUMA), 1e-5);
-        out = mix(out / yo, avg / ya, p.noise.y) * yo;
+        out = mix(out / yo, avg / ya, det_b.y) * yo;
     }
     return out;
 }
 
 fn sharpen(y: f32, uv: vec2<f32>, texel: vec2<f32>, lod: f32) -> f32 {
-    let reach = texel * p.detail.y * exp2(lod);
+    let reach = texel * det_a.y * exp2(lod);
     var sum = 0.0;
     var low = y;
     var high = y;
@@ -499,12 +537,12 @@ fn sharpen(y: f32, uv: vec2<f32>, texel: vec2<f32>, lod: f32) -> f32 {
     }
     let r = clamp(y / (sum / 16.0), 1.0 / DETAIL_LIMIT, DETAIL_LIMIT);
     let edge = smoothstep(SHARP_EDGE_LOW, SHARP_EDGE_HIGH, abs(log2(r)));
-    let sharp = clamp(y * pow(r, SHARP_GAIN * p.detail.x * edge), low / (1.0 + SHARP_HALO), high * (1.0 + SHARP_HALO));
+    let sharp = clamp(y * pow(r, SHARP_GAIN * det_a.x * edge), low / (1.0 + SHARP_HALO), high * (1.0 + SHARP_HALO));
     return sharp / y;
 }
 
 fn dehaze(c: vec3<f32>, uv: vec2<f32>, texel: vec2<f32>, lod_view: f32) -> vec3<f32> {
-    let d = p.noise.w;
+    let d = det_b.w;
     if (d > 0.0) {
         let lod = max(log2(DEHAZE_RADIUS * max(p.canvas_w, p.canvas_h)), lod_view);
         let haze = vec3<f32>(dot(p.haze.rgb, LUMA));
@@ -523,27 +561,27 @@ fn detail(c0: vec3<f32>, uv: vec2<f32>, lod_view: f32) -> vec3<f32> {
     let c = denoise(c0, uv, texel, lod);
     let y = max(dot(c, LUMA), 1e-5);
     var gain = 1.0;
-    if (p.detail.x != 0.0) {
+    if (det_a.x != 0.0) {
         gain *= sharpen(y, uv, texel, lod);
     }
-    if (p.detail.z != 0.0) {
+    if (det_a.z != 0.0) {
         let reach = CLARITY_RADIUS * max(p.canvas_w, p.canvas_h);
         let lod_c = max(log2(reach) - 1.0, lod_view);
         let r = clamp(y / around(uv, texel * exp2(lod_c), lod_c), 1.0 / DETAIL_LIMIT, DETAIL_LIMIT);
-        let e = clamp(pow(dot(light(c), LUMA), 1.0 / 2.2), 0.0, 1.0);
-        let k = select(1.0, CLARITY_SOFT, p.detail.z < 0.0);
-        gain *= pow(r, CLARITY_GAIN * k * p.detail.z * 4.0 * e * (1.0 - e));
+        let e = clamp(pow(dot(light(c, 0.0), LUMA), 1.0 / 2.2), 0.0, 1.0);
+        let k = select(1.0, CLARITY_SOFT, det_a.z < 0.0);
+        gain *= pow(r, CLARITY_GAIN * k * det_a.z * 4.0 * e * (1.0 - e));
     }
-    if (p.noise.z != 0.0) {
+    if (det_b.z != 0.0) {
         let lod_f = max(log2(TEXTURE_FINE), lod_view);
         let lod_m = max(log2(TEXTURE_RADIUS * max(p.canvas_w, p.canvas_h)), lod_f + 1.0);
         let r = clamp(around(uv, texel * exp2(lod_f), lod_f) / around(uv, texel * exp2(lod_m), lod_m), 1.0 / DETAIL_LIMIT, DETAIL_LIMIT);
-        let k = select(1.0, 0.5, p.noise.z < 0.0);
-        gain *= pow(r, TEXTURE_GAIN * k * p.noise.z);
+        let k = select(1.0, 0.5, det_b.z < 0.0);
+        gain *= pow(r, TEXTURE_GAIN * k * det_b.z);
     }
     // The veil comes off last: the ratios above compare the pixel with neighbours read from the
     // photo, so they must see the pixel as it was there too.
-    if (p.noise.w != 0.0) {
+    if (det_b.w != 0.0) {
         return dehaze(c, uv, texel, lod_view) * gain;
     }
     return c * gain;
@@ -627,6 +665,110 @@ fn defringe(c: vec3<f32>, uv: vec2<f32>, lod: f32) -> vec3<f32> {
     return mix(c, vec3<f32>(y), k);
 }
 
+// Masks. A mask's weight (0 to 1) at a point of the upright photo is its shape's, times the
+// range of light's and the range of colour's when it has them; `Mask::weight`, `LumRange::weight`
+// and the constants below are the same sums in revela-ajustes, held together by tests. Lengths
+// are in parts of the photo's long side, so a circle is round whatever the photo's shape.
+// - the gradient is full at its start, none at its end, with a smoothstep between;
+// - the ellipse is full inside the fraction of its radius that the feather leaves, none at the
+//   edge, with a smoothstep between;
+// - the range of light works on the perceptual brightness (the light raised to 1/2.2) of the
+//   photo with its exposure and base curve, and falls off over LUM_FADE at the slider's end;
+// - the range of colour is the distance in OKLab to the colour picked, lightness counting
+//   COLOUR_LIGHTNESS as much as colour; the tolerance sets how far it reaches, between the
+//   two ends of COLOUR_REACH, and the weight falls from half the reach to the reach.
+// All the numbers are our own design.
+const LUM_FADE: f32 = 0.3;
+const COLOUR_REACH_NEAR: f32 = 0.02;
+const COLOUR_REACH_FAR: f32 = 0.3;
+const COLOUR_LIGHTNESS: f32 = 0.5;
+
+// The photo's light for the range of light, before the masks' own exposure.
+fn range_light(c: vec3<f32>) -> f32 {
+    return pow(max(dot(base_curve(light(c, 0.0)), LUMA), 0.0), 1.0 / 2.2);
+}
+
+fn mask_weight(m: Mask, c: vec3<f32>, upright: vec2<f32>, l: f32) -> f32 {
+    let photo = p.masks.yz;
+    let long = max(photo.x, photo.y);
+    let q = upright * photo / long;
+    var w = 0.0;
+    let kind = u32(m.kind.x);
+    if (kind == 0u) {
+        let a = m.a.xy * photo / long;
+        let d = m.a.zw * photo / long - a;
+        let len2 = dot(d, d);
+        var t = 1.0;
+        if (len2 > 1e-10) { t = dot(q - a, d) / len2; }
+        w = 1.0 - smoothstep(0.0, 1.0, t);
+    } else if (kind == 1u) {
+        let r = q - m.a.xy * photo / long;
+        let s = sin(m.b.x);
+        let k = cos(m.b.x);
+        let e = vec2<f32>(r.x * k + r.y * s, -r.x * s + r.y * k) / max(m.a.zw, vec2<f32>(1e-4));
+        w = 1.0 - smoothstep(min(1.0 - m.b.y, 1.0 - 1e-3), 1.0, length(e));
+    } else {
+        w = textureSampleLevel(brush, smp, upright, i32(m.kind.z), 0.0).r;
+    }
+    if (m.kind.y > 0.5 && kind != 2u) { w = 1.0 - w; }
+    if (m.lum.x > 0.5) {
+        let fade = max(m.lum.w * LUM_FADE, 1e-4);
+        w *= smoothstep(m.lum.y - fade, m.lum.y, l) * (1.0 - smoothstep(m.lum.z, m.lum.z + fade, l));
+    }
+    if (m.colour.x > 0.5) {
+        let a = to_oklab(c);
+        let b = to_oklab(m.pick.rgb);
+        let d = length(vec3<f32>(COLOUR_LIGHTNESS * (a.x - b.x), a.y - b.y, a.z - b.z));
+        let reach = mix(COLOUR_REACH_NEAR, COLOUR_REACH_FAR, m.colour.y);
+        w *= 1.0 - smoothstep(reach * 0.5, reach, d);
+    }
+    return w;
+}
+
+// What the masks add to the photo's own controls at this pixel, each mask's by its weight, and
+// the weight of the one shown in red.
+struct MaskLocal {
+    tone: vec4<f32>,
+    tint: vec4<f32>,
+    detail: vec4<f32>,
+    noise: f32,
+    shown: f32,
+}
+
+fn mask_local(c: vec3<f32>, upright: vec2<f32>) -> MaskLocal {
+    var out: MaskLocal;
+    let n = u32(p.masks.x);
+    if (n == 0u) { return out; }
+    let l = range_light(c);
+    for (var i = 0u; i < n; i++) {
+        let m = masks[i];
+        let w = mask_weight(m, c, upright, l);
+        out.tone += w * m.tone;
+        out.tint += w * m.tint;
+        out.detail += w * m.detail;
+        out.noise += w * m.noise.x;
+        if (f32(i) == p.masks.w) { out.shown = w; }
+    }
+    return out;
+}
+
+// The mask shown over the picture: red, half see-through, our own design.
+const SHOWN_COLOUR = vec3<f32>(0.9, 0.1, 0.1);
+const SHOWN_OPACITY: f32 = 0.5;
+
+// What a colour beyond the paper is painted with: the 18% grey card's sRGB encoding (about 0.46), the
+// middle grey the warning is known by.
+const OUT_OF_PAPER = vec3<f32>(0.46);
+
+// The screen's colour for `c` (sRGB, 0 to 1) as the paper would show it. The table's samples sit at
+// the centres of its texels, so the colour is mapped to (c * (n - 1) + 0.5) / n.
+fn proofed(c: vec3<f32>) -> vec3<f32> {
+    let n = p.proof.y;
+    let t = textureSampleLevel(proof_lut, smp, clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)) * ((n - 1.0) / n) + 0.5 / n, 0.0);
+    if (t.a > 0.5) { return OUT_OF_PAPER; }
+    return t.rgb;
+}
+
 @compute @workgroup_size(8, 8)
 fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     let size = textureDimensions(dst);
@@ -647,22 +789,37 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     // view is much smaller than the photo, the full photo when exporting at full size.
     // (the scale bar zooms the picture, so the same output pixel covers more or fewer photo pixels)
     let lod_view = log2(max(p.crop_w * p.view.z * p.canvas_w / f32(size.x) * sqrt(p.persp.x * p.persp.y), 1e-3));
-    let at_photo = stored(unturn(back));
+    let upright = unturn(back);
+    let at_photo = stored(upright);
     var c = textureSampleLevel(src, smp, at_photo, max(lod_view, 0.0)).rgb;
     c = defringe(c, at_photo, max(lod_view, 0.0));
+    // The masks, from the photo's own colour here; their adjustments add to the person's.
+    let lo = mask_local(c, upright);
+    det_a = vec4<f32>(clamp(p.detail.x + lo.detail.x, 0.0, 1.0), p.detail.y, clamp(p.detail.z + lo.detail.y, -1.0, 1.0), 0.0);
+    det_b = vec4<f32>(clamp(p.noise.x + lo.noise, 0.0, 1.0), p.noise.y, clamp(p.noise.z + lo.detail.z, -1.0, 1.0), clamp(p.noise.w + lo.detail.w, -1.0, 1.0));
+    var me = p.adjust[0];
+    // not under -1: the contrast curve's power would turn to zero and then reverse the tones
+    me.tone.x = max(me.tone.x + lo.tone.y, -1.0);
+    me.tone.y += lo.tone.z;
+    me.tone.z += lo.tone.w;
+    me.more.y += lo.tint.x;
+    me.more.z += lo.tint.y;
+    me.colour.x = max(me.colour.x + lo.tint.z, -1.0);
     c = detail(c, at_photo, lod_view);
     c = lens_vignette(c, back);
-    c = base_curve(balance(light(c), p.adjust[0]));
+    c = base_curve(balance(light(c, lo.tone.x), me));
     // The look, after the person's exposure and white balance, under the rest (ADR 0011).
     if (p.look > 0.0) {
         let k = p.adjust[1];
         let styled = grade(mono(hsl(colour(curve(regions(tone(balance(c, k), k), k), k), k), k), k), k);
         c = mix(c, styled, p.look);
     }
-    let me = p.adjust[0];
     c = grade(mono(hsl(colour(curve(regions(tone(c, me), me), me), me), me), me), me);
     // Last, on the framed picture: the vignette, then the grain on the photo's own pixels.
     c = vignette(c, framed);
     c = grain(c, at + canvas * 0.5, p.crop_w * p.view.z * p.canvas_w / f32(size.x));
-    textureStore(dst, vec2<i32>(id.xy), vec4<f32>(encode(into_srgb(c)), 1.0));
+    var shown = encode(into_srgb(c));
+    if (p.proof.x > 0.5) { shown = proofed(shown); }
+    if (lo.shown > 0.0) { shown = mix(shown, SHOWN_COLOUR, SHOWN_OPACITY * lo.shown); }
+    textureStore(dst, vec2<i32>(id.xy), vec4<f32>(shown, 1.0));
 }

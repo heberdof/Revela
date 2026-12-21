@@ -348,4 +348,46 @@ mod tests {
         f.save(&new).unwrap();
         assert_eq!(f.load().unwrap(), Some(new));
     }
+
+    #[test]
+    fn a_file_from_before_the_masks_opens_the_same_and_masks_survive_a_save() {
+        use crate::{ColourRange, Local, LumRange, Mask, Shape, Stroke};
+        let d = tempfile::tempdir().unwrap();
+        let photo = d.path().join("old.jpg");
+        std::fs::write(d.path().join("old.jpg.revela"), "version = 1\n[edits]\nexposure = 1.0\n").unwrap();
+        let f = EditsFile::new(&photo, &d.path().join("data"));
+        assert_eq!(f.load().unwrap().unwrap().masks, vec![]);
+        let masks = vec![
+            Mask { name: "Gradiente 1".into(), shape: Shape::Linear { start: [0.5, 0.2], end: [0.5, 0.6], invert: false }, adjust: Local { exposure: -1.0, ..Default::default() }, ..Default::default() },
+            Mask {
+                name: "Radial 1".into(),
+                visible: false,
+                shape: Shape::Radial { centre: [0.3, 0.4], radius: [0.2, 0.1], angle: 30.0, feather: 0.2, invert: true },
+                luminance: Some(LumRange { from: 0.1, to: 0.7, smooth: 0.2 }),
+                colour: Some(ColourRange { colour: [0.3, 0.2, 0.1], tolerance: 0.6 }),
+                ..Default::default()
+            },
+            Mask { name: "Pincel 1".into(), shape: Shape::Brush { strokes: vec![Stroke { points: vec![[0.1, 0.2], [0.3, 0.4]], erase: true, ..Default::default() }, Stroke::default()] }, ..Default::default() },
+        ];
+        let new = Edits { exposure: 0.5, masks, ..Default::default() };
+        f.save(&new).unwrap();
+        assert_eq!(f.load().unwrap(), Some(new));
+    }
+
+    #[test]
+    fn a_file_from_before_the_healing_opens_the_same_and_corrections_survive_a_save() {
+        use crate::{Correction, HealMode};
+        let d = tempfile::tempdir().unwrap();
+        let photo = d.path().join("old.jpg");
+        std::fs::write(d.path().join("old.jpg.revela"), "version = 1\n[edits]\nexposure = 1.0\n").unwrap();
+        let f = EditsFile::new(&photo, &d.path().join("data"));
+        assert_eq!(f.load().unwrap().unwrap().healing, vec![]);
+        let healing = vec![
+            Correction { points: vec![[0.2, 0.3]], source: [0.4, 0.3], ..Default::default() },
+            Correction { mode: HealMode::Clone, points: vec![[0.1, 0.2], [0.3, 0.4]], source: [0.6, 0.7], size: 0.08, softness: 0.2, opacity: 0.5 },
+        ];
+        let new = Edits { exposure: 0.5, healing, ..Default::default() };
+        f.save(&new).unwrap();
+        assert_eq!(f.load().unwrap(), Some(new));
+    }
 }

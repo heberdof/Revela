@@ -34,6 +34,8 @@ fn name_of(s: Section) -> String {
         Section::Effects => gettext("Efeitos"),
         Section::Look => gettext("Look"),
         Section::Crop => gettext("Recorte e endireitar"),
+        Section::Masks => gettext("Máscaras"),
+        Section::Healing => gettext("Corretivo"),
     }
 }
 

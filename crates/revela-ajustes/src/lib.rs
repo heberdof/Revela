@@ -5,10 +5,12 @@ mod crop;
 mod curve;
 mod file;
 mod geometry;
+mod healing;
 mod history;
 mod lines;
 mod looks;
 mod marks;
+mod mask;
 mod presets;
 mod sections;
 
@@ -18,8 +20,10 @@ pub use geometry::Geometry;
 pub use lines::{Axis, Perspective, Segment, detect_lines, fit_guides, fit_lines};
 pub use curve::{Curve, Curves};
 pub use file::{EditsFile, LoadError, SaveError, FOLDER, VERSION, fnv1a};
+pub use healing::{Correction, dist_to_line, MAX_CORRECTIONS, Mode as HealMode, SIZE_LEAST as HEAL_SIZE_LEAST, SIZE_MOST as HEAL_SIZE_MOST, TILE_SIDE, Tile, find_source, key as healing_key, tile as healing_tile};
 pub use history::History;
 pub use marks::{Flag, Label, Marks};
+pub use mask::{BRUSH_SIDE, COLOUR_LIGHTNESS, COLOUR_REACH, ColourRange, LUM_FADE, Local, LumRange, MAX_MASKS, Mask, Shape, Stroke, paint, raster, raster_key, raster_size, sample, smoothstep};
 pub use presets::{PRESET_VERSION, Preset, load_presets, save_preset};
 pub use sections::{Section, paste};
 pub use looks::{FAMILIES, Look, LookChoice, find as find_look, looks, parse as parse_looks};
@@ -61,6 +65,12 @@ pub struct Edits {
     pub vignette: Vignette,
     pub detail: Detail,
     pub lens: Lens,
+    /// The masks, each with its own local adjustments, at most [`MAX_MASKS`].
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub masks: Vec<Mask>,
+    /// The healing corrections, at most [`MAX_CORRECTIONS`], applied to the photo before anything else.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub healing: Vec<Correction>,
 }
 
 /// The lens: whether the camera's own correction is used, the radial distortion, the lens's
