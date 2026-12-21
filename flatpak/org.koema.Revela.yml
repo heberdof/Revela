@@ -8,6 +8,8 @@ sdk: org.gnome.Sdk
 sdk-extensions:
   - org.freedesktop.Sdk.Extension.rust-stable
 command: revela
+# the translations stay in the app: a .flatpak file carries no separate Locale part
+separate-locales: false
 finish-args:
   - --share=ipc
   - --socket=wayland
