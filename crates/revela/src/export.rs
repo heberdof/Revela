@@ -30,6 +30,78 @@ pub fn suggested_name(photo: &Path, format: Format) -> String {
     format!("{stem}-revela.{}", format.extension())
 }
 
+/// Where one photo of a batch export goes in `dir`: its suggested name, or `-2`, `-3`… before the
+/// extension when a file is there already or another photo of the same batch took the name (`foto.ARW`
+/// and `foto.jpg` both give `foto-revela.jpg`). Nothing is ever overwritten. `taken` holds the names
+/// given so far in this batch.
+pub fn batch_path(dir: &Path, photo: &Path, format: Format, taken: &mut std::collections::HashSet<PathBuf>) -> PathBuf {
+    let name = suggested_name(photo, format);
+    let stem = name.strip_suffix(&format!(".{}", format.extension())).unwrap_or(&name).to_owned();
+    let path = (1..)
+        .map(|n| dir.join(if n == 1 { name.clone() } else { format!("{stem}-{n}.{}", format.extension()) }))
+        .find(|p| !p.exists() && !taken.contains(p))
+        .expect("some name is free");
+    taken.insert(path.clone());
+    path
+}
+
+/// What the export of many photos does, on its own thread.
+pub struct Batch {
+    pub photos: Vec<PathBuf>,
+    pub dir: PathBuf,
+    pub format: Format,
+    pub keep_gps: bool,
+}
+
+/// How a batch ended: the photos written, the ones that failed with the reason, and whether it was
+/// cancelled before the last photo.
+#[derive(Debug, Default)]
+pub struct Report {
+    pub exported: usize,
+    pub failed: Vec<(PathBuf, String)>,
+    pub cancelled: bool,
+}
+
+/// Exports the photos of `batch` one by one, each as `develop` gives it (the picture and the photo's
+/// EXIF). A photo that fails is noted and the others go on; `cancel` is looked at before each photo, so
+/// the files already written stay and none is left half done. `at(i)` is told when photo `i` starts.
+pub fn run_batch(
+    batch: &Batch,
+    cancel: &std::sync::atomic::AtomicBool,
+    mut develop: impl FnMut(&Path) -> Result<(Exported, Option<Vec<u8>>), String>,
+    mut at: impl FnMut(usize),
+) -> Report {
+    let mut report = Report::default();
+    let mut taken = std::collections::HashSet::new();
+    for (i, photo) in batch.photos.iter().enumerate() {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            report.cancelled = true;
+            break;
+        }
+        at(i);
+        // the name is chosen once the photo is developed, so a failed photo takes none
+        let done = develop(photo).and_then(|(picture, exif)| {
+            let target = batch_path(&batch.dir, photo, batch.format, &mut taken);
+            write(&target, &picture, batch.format, exif.as_deref(), batch.keep_gps)
+        });
+        match done {
+            Ok(()) => report.exported += 1,
+            Err(e) => report.failed.push((photo.clone(), e)),
+        }
+    }
+    report
+}
+
+/// Develops one photo of a batch on `worker`, with the edits saved for it (none: as it is).
+pub fn develop(worker: &revela_render::Worker, data: &Path, long_edge: Option<u32>, path: &Path) -> Result<(Exported, Option<Vec<u8>>), String> {
+    let edits = revela_ajustes::EditsFile::new(path, data).load().map_err(|e| e.to_string())?.unwrap_or_default();
+    let photo = revela_abrir::open(path).map_err(|e| e.to_string())?;
+    let scene = photo.kind == revela_abrir::Kind::Raw;
+    worker.set_photo(photo.width, photo.height, photo.orientation, photo.base_exposure, scene, photo.rgb);
+    let picture = worker.export(edits, long_edge).recv().map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
+    Ok((picture, photo.exif))
+}
+
 /// Encodes and writes the file whole (a temporary file, then renamed over), so a failure
 /// leaves no half-written photo.
 /// `exif` is the source photo's EXIF block; it goes out rewritten (see `revela_abrir::exif`),
@@ -94,6 +166,19 @@ pub fn write(path: &Path, picture: &Exported, format: Format, exif: Option<&[u8]
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_batch_never_overwrites_and_never_gives_one_name_twice() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::write(d.path().join("a-revela.jpg"), b"old").unwrap();
+        let mut taken = std::collections::HashSet::new();
+        let names: Vec<_> = ["x/a.ARW", "y/a.jpg", "b.png", "x/a.dng"]
+            .iter()
+            .map(|p| batch_path(d.path(), Path::new(p), Format::Jpeg(92), &mut taken).file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["a-revela-2.jpg", "a-revela-3.jpg", "b-revela.jpg", "a-revela-4.jpg"]);
+        assert_eq!(std::fs::read(d.path().join("a-revela.jpg")).unwrap(), b"old");
+    }
+
     fn picture() -> Exported {
         // 2 × 1: mid grey and a pure red, 16 bits.
         Exported { width: 2, height: 1, pixels: vec![32896, 32896, 32896, 65535, 65535, 0, 0, 65535] }
@@ -139,6 +224,88 @@ mod tests {
         write(&p, &picture(), Format::Jpeg(90), Some(b"nonsense"), true).unwrap();
         let mut dec = image::ImageReader::open(&p).unwrap().with_guessed_format().unwrap().into_decoder().unwrap();
         assert!(dec.exif_metadata().unwrap().is_none());
+    }
+
+    /// A small photo as the batch's stand-in for the GPU: the file read back as the picture.
+    fn read_back(path: &Path) -> Result<(Exported, Option<Vec<u8>>), String> {
+        let img = image::open(path).map_err(|e| e.to_string())?.into_rgba16();
+        Ok((Exported { width: img.width(), height: img.height(), pixels: img.into_raw() }, None))
+    }
+
+    /// 100 photos, `a.jpg` and `a.png` among them from two folders, and a file already in the target.
+    fn hundred(root: &Path) -> Vec<PathBuf> {
+        let mut photos = vec![];
+        for (dir, name) in [("x", "a.jpg"), ("y", "a.png")] {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            photos.push(root.join(dir).join(name));
+        }
+        std::fs::create_dir_all(root.join("z")).unwrap();
+        photos.extend((0..98).map(|i| root.join("z").join(format!("n{i}.jpg"))));
+        for p in &photos {
+            image::RgbImage::from_pixel(8, 6, image::Rgb([200, 90, 30])).save(p).unwrap();
+        }
+        photos
+    }
+
+    fn batch(root: &Path, photos: Vec<PathBuf>) -> Batch {
+        std::fs::create_dir_all(root.join("out")).unwrap();
+        Batch { photos, dir: root.join("out"), format: Format::Jpeg(90), keep_gps: false }
+    }
+
+    fn files_in(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn a_hundred_photos_leave_a_hundred_files_and_keep_what_was_there() {
+        let d = tempfile::tempdir().unwrap();
+        let b = batch(d.path(), hundred(d.path()));
+        std::fs::write(b.dir.join("a-revela.jpg"), b"mine").unwrap();
+        let mut seen = vec![];
+        let r = run_batch(&b, &std::sync::atomic::AtomicBool::new(false), read_back, |i| seen.push(i));
+        assert_eq!((r.exported, r.failed.len(), r.cancelled), (100, 0, false));
+        assert_eq!(seen, (0..100).collect::<Vec<_>>());
+        let names = files_in(&b.dir);
+        assert_eq!(names.len(), 101, "100 photos and the file that was there");
+        assert_eq!(std::fs::read(b.dir.join("a-revela.jpg")).unwrap(), b"mine");
+        assert!(names.contains(&"a-revela-2.jpg".into()) && names.contains(&"a-revela-3.jpg".into()), "{names:?}");
+        assert!(names.iter().all(|n| !n.ends_with(".tmp")));
+    }
+
+    #[test]
+    fn cancelling_in_the_middle_leaves_only_whole_files() {
+        let d = tempfile::tempdir().unwrap();
+        let b = batch(d.path(), hundred(d.path()));
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let mut n = 0;
+        let r = run_batch(&b, &cancel, |p| {
+            n += 1;
+            if n == 10 {
+                cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            read_back(p)
+        }, |_| {});
+        assert_eq!((r.exported, r.cancelled), (10, true));
+        let names = files_in(&b.dir);
+        assert_eq!(names.len(), 10);
+        for n in names {
+            assert_eq!(image::open(b.dir.join(&n)).unwrap().width(), 8, "{n}");
+        }
+    }
+
+    #[test]
+    fn an_unreadable_photo_is_a_failure_in_the_list_and_the_others_go_out() {
+        let d = tempfile::tempdir().unwrap();
+        let mut photos = hundred(d.path());
+        std::fs::write(&photos[50], b"not a picture").unwrap();
+        let b = batch(d.path(), std::mem::take(&mut photos));
+        let r = run_batch(&b, &std::sync::atomic::AtomicBool::new(false), read_back, |_| {});
+        assert_eq!((r.exported, r.failed.len()), (99, 1));
+        assert_eq!(r.failed[0].0, b.photos[50]);
+        assert!(!r.failed[0].1.is_empty());
+        assert_eq!(files_in(&b.dir).len(), 99);
     }
 
     #[test]

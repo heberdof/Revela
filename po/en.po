@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: revela\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-21 03:45-0300\n"
+"POT-Creation-Date: 2026-12-21 05:03-0300\n"
 "PO-Revision-Date: 2026-12-20 21:30-0300\n"
 "Last-Translator: Revela\n"
 "Language-Team: Revela\n"
@@ -12,9 +12,217 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
+#: crates/revela/src/batch_export.rs crates/revela/src/copy.rs
+#: crates/revela/src/main.rs
+msgid "Cancelar"
+msgstr "Cancel"
+
+#: crates/revela/src/batch_export.rs
+msgid "Abrir pasta"
+msgstr "Open folder"
+
+#: crates/revela/src/batch_export.rs
+msgid "Ver as que falharam"
+msgstr "Show the ones that failed"
+
+#: crates/revela/src/batch_export.rs
+msgid "Cancelando…"
+msgstr "Cancelling…"
+
+#: crates/revela/src/batch_export.rs
+msgid "Exportar para a pasta"
+msgstr "Export to the folder"
+
+#: crates/revela/src/batch_export.rs
+msgid "Exportando {i} de {n}"
+msgstr "Exporting {i} of {n}"
+
+#: crates/revela/src/batch_export.rs
+msgid "1 foto exportada"
+msgstr "1 photo exported"
+
+#: crates/revela/src/batch_export.rs
+msgid "{n} fotos exportadas"
+msgstr "{n} photos exported"
+
+#: crates/revela/src/batch_export.rs
+msgid "Exportação cancelada"
+msgstr "Export cancelled"
+
+#: crates/revela/src/batch_export.rs
+msgid "1 não pôde ser exportada."
+msgstr "1 could not be exported."
+
+#: crates/revela/src/batch_export.rs
+msgid "{n} não puderam ser exportadas."
+msgstr "{n} could not be exported."
+
+#: crates/revela/src/batch_export.rs
+msgid "Fotos que não foram exportadas"
+msgstr "Photos that were not exported"
+
+#: crates/revela/src/compare.rs crates/revela/src/cull.rs
+#: crates/revela/src/survey.rs
+msgid "Não foi possível gravar a marca:"
+msgstr "The mark could not be written:"
+
+#: crates/revela/src/compare.rs crates/revela/src/cull.rs
+msgid "Não foi possível ler esta foto."
+msgstr "This photo could not be read."
+
+#: crates/revela/src/compare.rs crates/revela/src/cull.rs
+msgid "Preparando a foto…"
+msgstr "Getting the photo ready…"
+
+#: crates/revela/src/compare.rs
+msgid ""
+"← → trocam a candidata. S troca as duas de lado. Z e a roda ampliam. Clique "
+"num lado para dar o foco a ele; 0 a 5, P, X, U e 6 a 9 marcam a foto com o "
+"foco. Esc ou Shift+C voltam."
+msgstr ""
+"← → change the candidate. S swaps the two sides. Z and the wheel zoom. Click "
+"a side to give it the focus; 0 to 5, P, X, U and 6 to 9 mark the photo with "
+"the focus. Esc or Shift+C go back."
+
+#: crates/revela/src/copy.rs crates/revela/src/main.rs
+msgid "Luz"
+msgstr "Light"
+
+#: crates/revela/src/copy.rs crates/revela/src/main.rs
+msgid "Cor"
+msgstr "Color"
+
+#: crates/revela/src/copy.rs crates/revela/src/curve_editor.rs
+#: crates/revela/src/main.rs
+msgid "Curva"
+msgstr "Curve"
+
+#: crates/revela/src/copy.rs crates/revela/src/main.rs
+msgid "HSL"
+msgstr "HSL"
+
+#: crates/revela/src/copy.rs crates/revela/src/main.rs
+msgid "Color grading"
+msgstr "Color grading"
+
+#: crates/revela/src/copy.rs crates/revela/src/main.rs
+msgid "Detalhe"
+msgstr "Detail"
+
+#: crates/revela/src/copy.rs crates/revela/src/main.rs
+msgid "Efeitos"
+msgstr "Effects"
+
+#: crates/revela/src/copy.rs
+msgid "Look"
+msgstr "Look"
+
+#: crates/revela/src/copy.rs
+msgid "Recorte e endireitar"
+msgstr "Crop and straighten"
+
+#: crates/revela/src/copy.rs
+msgid "Selecione uma só foto na grade: são os ajustes dela que valem."
+msgstr "Select a single photo in the grid: its edits are the ones that count."
+
+#: crates/revela/src/copy.rs
+msgid "Os ajustes guardados desta foto não puderam ser lidos."
+msgstr "The edits saved for this photo could not be read."
+
+#: crates/revela/src/copy.rs crates/revela/src/library_view.rs
+msgid "Nome"
+msgstr "Name"
+
+#: crates/revela/src/copy.rs
+msgid "Seções"
+msgstr "Sections"
+
+#: crates/revela/src/copy.rs
+msgid "Copiar ajustes"
+msgstr "Copy edits"
+
+#: crates/revela/src/copy.rs
+msgid "Copiar"
+msgstr "Copy"
+
+#: crates/revela/src/copy.rs
+msgid "Nada foi copiado ainda: Ctrl+Shift+C copia os ajustes de uma foto."
+msgstr "Nothing has been copied yet: Ctrl+Shift+C copies a photo's edits."
+
+#: crates/revela/src/copy.rs
+msgid "Selecione as fotos que vão receber os ajustes."
+msgstr "Select the photos that will receive the edits."
+
+#: crates/revela/src/copy.rs
+msgid "Ajustes colados em 1 foto"
+msgstr "Edits pasted onto 1 photo"
+
+#: crates/revela/src/copy.rs
+msgid "Ajustes colados em {n} fotos"
+msgstr "Edits pasted onto {n} photos"
+
+#: crates/revela/src/copy.rs
+msgid "{n} não puderam ser gravadas."
+msgstr "{n} could not be written."
+
+#: crates/revela/src/copy.rs
+msgid "{n} fotos não puderam voltar como estavam."
+msgstr "{n} photos could not be put back as they were."
+
+#: crates/revela/src/copy.rs
+msgid "Guardar como predefinição"
+msgstr "Save as preset"
+
+#: crates/revela/src/copy.rs
+msgid "Guardar"
+msgstr "Save"
+
+#: crates/revela/src/copy.rs
+msgid "A predefinição não pôde ser guardada."
+msgstr "The preset could not be saved."
+
+#: crates/revela/src/copy.rs
+msgid "Renomear predefinição"
+msgstr "Rename preset"
+
+#: crates/revela/src/copy.rs
+msgid "Renomear"
+msgstr "Rename"
+
+#: crates/revela/src/copy.rs
+msgid "A predefinição não pôde ser renomeada."
+msgstr "The preset could not be renamed."
+
+#: crates/revela/src/copy.rs
+msgid ""
+"Apagar a predefinição {nome}? O arquivo dela é apagado, e isso não pode ser "
+"desfeito."
+msgstr ""
+"Delete the preset {nome}? Its file is deleted, and this cannot be undone."
+
+#: crates/revela/src/copy.rs
+msgid "Apagar predefinição"
+msgstr "Delete preset"
+
+#: crates/revela/src/copy.rs
+msgid "Apagar"
+msgstr "Delete"
+
+#: crates/revela/src/copy.rs
+msgid "A predefinição não pôde ser apagada."
+msgstr "The preset could not be deleted."
+
 #: crates/revela/src/cull.rs
 msgid "{n} de {total}"
 msgstr "{n} of {total}"
+
+#: crates/revela/src/cull.rs
+msgid ""
+"← → andam sem marcar. 0 a 5, P, X, U e 6 a 9 marcam e passam para a próxima. "
+"Esc ou C voltam."
+msgstr ""
+"← → move without marking. 0 to 5, P, X, U and 6 to 9 mark and go on to the "
+"next. Esc or C go back."
 
 #: crates/revela/src/cull.rs
 msgid "Escolhida"
@@ -23,24 +231,6 @@ msgstr "Picked"
 #: crates/revela/src/cull.rs
 msgid "Rejeitada"
 msgstr "Rejected"
-
-#: crates/revela/src/cull.rs
-msgid "Não foi possível gravar a marca:"
-msgstr "The mark could not be written:"
-
-#: crates/revela/src/cull.rs
-msgid "Não foi possível ler esta foto."
-msgstr "This photo could not be read."
-
-#: crates/revela/src/cull.rs
-msgid "Preparando a foto…"
-msgstr "Getting the photo ready…"
-
-#: crates/revela/src/cull.rs
-msgid ""
-"← → andam sem marcar. 0 a 5, P, X, U e 6 a 9 marcam e passam para a próxima. "
-"Esc ou C voltam."
-msgstr "← → move without marking. 0 to 5, P, X, U and 6 to 9 mark and go on to the next. Esc or C go back."
 
 #: crates/revela/src/curve_editor.rs
 msgid "RGB"
@@ -65,10 +255,6 @@ msgstr "Blue"
 msgid "Canal da curva"
 msgstr "Curve channel"
 
-#: crates/revela/src/curve_editor.rs crates/revela/src/main.rs
-msgid "Curva"
-msgstr "Curve"
-
 #: crates/revela/src/library_view.rs
 msgid "Acrescentar pasta…"
 msgstr "Add folder…"
@@ -89,10 +275,6 @@ msgstr ""
 #: crates/revela/src/library_view.rs
 msgid "Data da captura"
 msgstr "Capture date"
-
-#: crates/revela/src/library_view.rs
-msgid "Nome"
-msgstr "Name"
 
 #: crates/revela/src/library_view.rs
 msgid "Ordem"
@@ -366,6 +548,18 @@ msgstr "warmed"
 msgid "Nenhum"
 msgstr "None"
 
+#: crates/revela/src/looks_strip.rs
+msgid "Renomear…"
+msgstr "Rename…"
+
+#: crates/revela/src/looks_strip.rs
+msgid "Apagar…"
+msgstr "Delete…"
+
+#: crates/revela/src/looks_strip.rs
+msgid "Minhas predefinições"
+msgstr "My presets"
+
 #: crates/revela/src/main.rs
 msgid ""
 "O Revela precisa de uma placa de vídeo com Vulkan e não encontrou nenhuma."
@@ -400,11 +594,11 @@ msgstr "Before and after"
 msgid "Espaço"
 msgstr "Space"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/simple.rs
 msgid "Auto"
 msgstr "Auto"
 
-#: crates/revela/src/main.rs
+#: crates/revela/src/main.rs crates/revela/src/simple.rs
 msgid "Ajusta a luz e a cor pela foto (A)"
 msgstr "Sets light and colour from the photo (A)"
 
@@ -433,8 +627,36 @@ msgid "Revelar: a foto aberta, para ajustar"
 msgstr "Develop: the open photo, to adjust"
 
 #: crates/revela/src/main.rs
+msgid "Simples"
+msgstr "Simple"
+
+#: crates/revela/src/main.rs
+msgid "Simples: a foto grande, com os looks e quatro barras"
+msgstr "Simple: the big photo, with the looks and four bars"
+
+#: crates/revela/src/main.rs
+msgid "Pro"
+msgstr "Pro"
+
+#: crates/revela/src/main.rs
+msgid "Pro: todos os controles"
+msgstr "Pro: every control"
+
+#: crates/revela/src/main.rs
 msgid "Exportar"
 msgstr "Export"
+
+#: crates/revela/src/main.rs
+msgid "Copiar ajustes…"
+msgstr "Copy edits…"
+
+#: crates/revela/src/main.rs
+msgid "Colar ajustes"
+msgstr "Paste edits"
+
+#: crates/revela/src/main.rs
+msgid "Guardar como predefinição…"
+msgstr "Save as preset…"
 
 #: crates/revela/src/main.rs
 msgid "Sobre o Revela"
@@ -465,10 +687,6 @@ msgid "Intensidade"
 msgstr "Intensity"
 
 #: crates/revela/src/main.rs
-msgid "Luz"
-msgstr "Light"
-
-#: crates/revela/src/main.rs
 msgid "Exposição"
 msgstr "Exposure"
 
@@ -491,10 +709,6 @@ msgstr "Whites"
 #: crates/revela/src/main.rs
 msgid "Pretos"
 msgstr "Blacks"
-
-#: crates/revela/src/main.rs
-msgid "Cor"
-msgstr "Color"
 
 #: crates/revela/src/main.rs
 msgid "Temperatura"
@@ -522,10 +736,6 @@ msgstr ""
 "point to remove it."
 
 #: crates/revela/src/main.rs
-msgid "HSL"
-msgstr "HSL"
-
-#: crates/revela/src/main.rs
 msgid "Matiz"
 msgstr "Hue"
 
@@ -550,10 +760,6 @@ msgid "Magenta"
 msgstr "Magenta"
 
 #: crates/revela/src/main.rs
-msgid "Color grading"
-msgstr "Color grading"
-
-#: crates/revela/src/main.rs
 msgid "Meios-tons"
 msgstr "Midtones"
 
@@ -568,10 +774,6 @@ msgstr "Balance"
 #: crates/revela/src/main.rs
 msgid "Mistura"
 msgstr "Blending"
-
-#: crates/revela/src/main.rs
-msgid "Detalhe"
-msgstr "Detail"
 
 #: crates/revela/src/main.rs
 msgid "Nitidez"
@@ -600,10 +802,6 @@ msgstr "Noise reduction"
 #: crates/revela/src/main.rs
 msgid "Ruído de cor"
 msgstr "Color noise"
-
-#: crates/revela/src/main.rs
-msgid "Efeitos"
-msgstr "Effects"
 
 #: crates/revela/src/main.rs
 msgid "Grão"
@@ -636,8 +834,36 @@ msgstr ""
 "much."
 
 #: crates/revela/src/main.rs
+msgid "Fechar"
+msgstr "Close"
+
+#: crates/revela/src/main.rs
+msgid "Para comparar, a grade precisa de ao menos duas fotos."
+msgstr "To compare, the grid needs at least two photos."
+
+#: crates/revela/src/main.rs
+msgid ""
+"O Survey junta as fotos selecionadas na grade da Biblioteca: volte a ela (G) "
+"e selecione duas ou mais."
+msgstr ""
+"The Survey puts together the photos selected in the Library grid: go back to "
+"it (G) and select two or more."
+
+#: crates/revela/src/main.rs
+msgid "Para comparar, a faixa precisa de ao menos duas fotos."
+msgstr "To compare, the strip needs at least two photos."
+
+#: crates/revela/src/main.rs
 msgid "As marcas não puderam ser guardadas."
 msgstr "The marks could not be saved."
+
+#: crates/revela/src/main.rs
+msgid "Para ver as fotos juntas, selecione duas ou mais na grade."
+msgstr "To see the photos together, select two or more in the grid."
+
+#: crates/revela/src/main.rs
+msgid "O modo escolhido não pôde ser guardado."
+msgstr "The chosen mode could not be saved."
 
 #: crates/revela/src/main.rs
 msgid "Restaurar esta seção"
@@ -663,6 +889,18 @@ msgstr "This RAW cannot be developed. Showing only the preview embedded in it."
 #: crates/revela/src/main.rs
 msgid "Não foi possível abrir a foto"
 msgstr "The photo could not be opened"
+
+#: crates/revela/src/main.rs
+msgid "Selecione duas ou mais fotos para exportar de uma vez."
+msgstr "Select two or more photos to export them at once."
+
+#: crates/revela/src/main.rs
+msgid "Uma exportação já está em andamento."
+msgstr "An export is already under way."
+
+#: crates/revela/src/main.rs
+msgid "Exportar {n} fotos"
+msgstr "Export {n} photos"
 
 #: crates/revela/src/main.rs
 msgid "JPEG"
@@ -717,8 +955,8 @@ msgid "Manter localização (GPS)"
 msgstr "Keep location (GPS)"
 
 #: crates/revela/src/main.rs
-msgid "Cancelar"
-msgstr "Cancel"
+msgid "Escolher a pasta…"
+msgstr "Choose the folder…"
 
 #: crates/revela/src/main.rs
 msgid "Escolher onde salvar…"
@@ -805,6 +1043,16 @@ msgstr "Apply"
 #: crates/revela/src/strip.rs
 msgid "Miniaturas das fotos da sequência (T mostra ou esconde)"
 msgstr "Thumbnails of the photos in the sequence (T shows or hides)"
+
+#: crates/revela/src/survey.rs
+msgid ""
+"← → ↑ ↓ andam o foco; clique numa foto também. 0 a 5, P, X, U e 6 a 9 marcam "
+"a foto com o foco. Delete ou Backspace tiram a foto do mosaico, sem apagar "
+"nada do disco. Esc ou N voltam."
+msgstr ""
+"← → ↑ ↓ move the focus; so does a click on a photo. 0 to 5, P, X, U and 6 to "
+"9 mark the photo with the focus. Delete or Backspace take the photo out of "
+"the mosaic, deleting nothing from the disk. Esc or N go back."
 
 #: crates/revela-ajustes/looks-names.rs
 msgid "Natural"

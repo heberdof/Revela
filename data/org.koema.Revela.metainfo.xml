@@ -32,6 +32,13 @@
     <display_length compare="ge">768</display_length>
   </requires>
   <releases>
+    <release version="0.3.0" date="2026-12-21" type="development">
+      <description>
+        <p>O Compare põe duas fotos lado a lado, com o zoom e o arraste juntos, e o Survey mostra as selecionadas num mosaico. Os ajustes de uma foto podem ser copiados e colados em outras, por seção, e guardados como predefinições. Várias fotos podem ser exportadas de uma vez, com progresso e Cancelar. O modo Simples mostra a foto grande, as famílias de looks e quatro barras.</p>
+        <p xml:lang="en">The Compare puts two photos side by side, zooming and panning together, and the Survey shows the selected ones in a mosaic. The edits of a photo can be copied and pasted onto others, section by section, and kept as presets. Many photos can be exported at once, with progress and Cancel. The Simple mode shows the photo large, the families of looks and four sliders.</p>
+        <p xml:lang="es">El Compare pone dos fotos lado a lado, con el zoom y el arrastre juntos, y el Survey muestra las seleccionadas en un mosaico. Los ajustes de una foto se pueden copiar y pegar en otras, por sección, y guardar como ajustes predefinidos. Varias fotos se pueden exportar a la vez, con progreso y Cancelar. El modo Simple muestra la foto grande, las familias de looks y cuatro barras.</p>
+      </description>
+    </release>
     <release version="0.2.0" date="2026-12-21" type="development">
       <description>
         <p>A Biblioteca: as fotos das pastas em grade, com estrelas, Escolhida ou Rejeitada e etiquetas de cor, filtros e ordem pela data da captura. Em Revelar, uma faixa com as fotos da pasta embaixo da foto. O Cull mostra uma foto por vez, grande, e cada marca passa para a próxima. Os arquivos de ajustes vão para uma pasta oculta .revela dentro da pasta das fotos.</p>

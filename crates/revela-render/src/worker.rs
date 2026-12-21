@@ -94,6 +94,7 @@ enum Message {
     Photo { width: u32, height: u32, orientation: u8, base_exposure: f32, scene: bool, rgb: Vec<f32> },
     Develop(Request),
     Thumbnails { edits: Edits, looks: Vec<Option<String>>, edge: u32, reply: ThumbnailsReply },
+    Variants { crop: revela_ajustes::Crop, variants: Vec<Edits>, edge: u32, reply: ThumbnailsReply },
 }
 
 pub struct Worker {
@@ -158,6 +159,11 @@ impl Worker {
         let _ = self.tx.as_ref().expect("open until drop").send(Message::Thumbnails { edits, looks, edge, reply });
     }
 
+    /// Each of `variants` (the photo with a preset applied, say) no larger than `edge`, all in the shape of `crop`.
+    pub fn variants(&self, crop: revela_ajustes::Crop, variants: Vec<Edits>, edge: u32, reply: ThumbnailsReply) {
+        let _ = self.tx.as_ref().expect("open until drop").send(Message::Variants { crop, variants, edge, reply });
+    }
+
     pub fn export(&self, edits: Edits, long_edge: Option<u32>) -> Receiver<Result<Exported, Error>> {
         let (reply, rx) = mpsc::channel();
         let _ = self.tx.as_ref().expect("open until drop").send(Message::Export { edits, long_edge, reply });
@@ -190,6 +196,16 @@ fn run(r: Renderer, rx: Receiver<Message>, done: impl Fn(Result<Developed, Error
                                 let e = Edits { look: id.map(|id| revela_ajustes::LookChoice::new(&id)), ..edits.clone() };
                                 r.develop(src, &e, w, h).map(|pixels| Thumbnail { width: w, height: h, pixels })
                             })
+                            .collect()
+                    }
+                }),
+                Message::Variants { crop, variants, edge, reply } => reply(match source.as_ref() {
+                    None => Err(Error::Gpu("no photo".into())),
+                    Some(src) => {
+                        let (w, h) = src.fit_crop(&crop, edge, edge);
+                        variants
+                            .into_iter()
+                            .map(|v| r.develop(src, &Edits { crop, ..v }, w, h).map(|pixels| Thumbnail { width: w, height: h, pixels }))
                             .collect()
                     }
                 }),
@@ -349,5 +365,21 @@ mod tests {
         if grey_look.is_some() {
             assert_ne!(t[0].pixels, t[1].pixels, "a look changes the picture");
         }
+    }
+
+    #[test]
+    fn variants_come_one_per_edit_in_the_shape_of_the_crop() {
+        let w = match Worker::start(|_| {}) {
+            Ok(w) => w,
+            Err(e) => return eprintln!("skipped: {e}"),
+        };
+        w.set_photo(300, 200, 1, 0.0, false, [0.3f32, 0.1, 0.1].repeat(300 * 200));
+        let (tx, rx) = mpsc::channel();
+        let brighter = Edits { exposure: 1.0, ..Default::default() };
+        w.variants(Default::default(), vec![Edits::default(), brighter], 96, Box::new(move |t| tx.send(t).unwrap()));
+        let t = rx.recv().unwrap().unwrap();
+        assert_eq!(t.len(), 2);
+        assert_eq!((t[1].width, t[1].height), (96, 64));
+        assert_ne!(t[0].pixels, t[1].pixels, "an edit changes the picture");
     }
 }

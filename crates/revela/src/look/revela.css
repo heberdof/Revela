@@ -131,6 +131,27 @@
   margin: 14px 0 2px;
 }
 
+/* The Simple mode's bar, under the photo: the surface of the columns, a hairline to the photo. It lies
+ * inside the grey surround, so it takes back the text and the buttons that the surround gives. The
+ * families are words, the open one marked by a line of accent under it, as the tabs of the panel are. */
+.revela .fundo .simples { background: @koema_background; color: @koema_text; border-top: 1px solid @revela_linha; padding: 6px 16px 10px; }
+.revela .fundo .simples .familia-simples {
+  min-height: 30px;
+  padding: 0 4px;
+  margin: 0 10px -1px;
+  border-radius: 0;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: @koema_dimmed;
+  font-weight: 600;
+}
+.revela .fundo .simples .familia-simples:hover { color: @koema_text; background: none; }
+.revela .fundo .simples .familia-simples:checked { color: @koema_text; border-bottom-color: @koema_accent; background: none; }
+.revela .fundo .simples .auto-simples { min-height: 26px; padding: 0 14px; background: alpha(@koema_text, 0.07); border: 1px solid @koema_border; color: @koema_text; }
+.revela .fundo .simples .auto-simples:hover { background: alpha(@koema_text, 0.12); }
+.revela .fundo .simples .bandeja-looks { padding: 4px 0 2px; border-bottom: 1px solid @revela_linha; margin-bottom: 4px; }
+
 /* The surround of the photo: the same neutral grey in every theme, with no colour behind or over the
  * photo, because a coloured frame changes how the eye sees the colour of a photo. ISO 3664 (viewing
  * conditions for graphic technology and photography) asks for a neutral grey surround to judge
@@ -200,6 +221,12 @@
 /* The way through the keyboard is always seen. */
 .revela *:focus-visible { outline: 2px solid @koema_accent; outline-offset: 2px; }
 
+/* The Export window: the ring of the keyboard goes round the control that has the focus, not round the boxes
+ * and the rows that hold it. A drop-down's ring is on its button, a spin button's on the whole field. */
+.revela.exportar *:focus-visible { outline: none; }
+.revela.exportar button:focus-visible, .revela.exportar checkbutton:focus-visible { outline: 2px solid @koema_accent; outline-offset: 2px; }
+.revela.exportar spinbutton:focus-within { outline: 2px solid @koema_accent; outline-offset: 2px; }
+
 /* The About window: the mark and the notices, centred, on the window's surface. */
 .revela .sobre-pagina { padding: 8px 32px 24px; }
 .revela .sobre-pagina .sobre { font-size: 12px; color: @koema_dimmed; }
@@ -221,6 +248,9 @@
 .revela .barra-filtros { padding: 8px 12px; border-bottom: 1px solid @revela_linha; }
 .revela .rodape-grade { padding: 6px 12px; border-top: 1px solid @revela_linha; }
 .revela .rodape-grade .dica { margin: 0; }
+/* The progress of an export in that foot: a thin line like a slider's, flat. */
+.revela progressbar trough { min-height: 2px; background-color: alpha(@koema_text, 0.18); border: none; border-radius: 1px; }
+.revela progressbar progress { min-height: 2px; background: @koema_accent; border: none; border-radius: 1px; }
 .revela .vazio-grade { color: @koema_dimmed; font-size: 14px; padding: 24px; }
 .revela gridview.grade-fotos { background: none; padding: 8px; }
 .revela gridview.grade-fotos > child { padding: 6px; margin: 2px; border-radius: 4px; }
@@ -261,3 +291,8 @@
 .revela .cull-marca { font-size: 13px; }
 .revela .cull-barra .etiqueta-cor { margin: 0; min-width: 14px; min-height: 14px; }
 .revela .cull-dica { font-size: 11px; color: #a8a8a8; }
+/* The Compare and the Survey: the side or the photo that has the focus gets a thin line in the accent; the
+ * others keep the same width of line, invisible, so nothing moves when the focus does. */
+.revela .compare-lado, .revela .survey-celula { border: 1px solid transparent; }
+.revela .compare-lado.foco, .revela .survey-celula.foco { border-color: @koema_accent; }
+.revela .survey-marca { font-size: 11px; padding: 1px 5px; color: #f0f0f0; background: rgba(0, 0, 0, 0.55); }

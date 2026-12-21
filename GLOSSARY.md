@@ -65,6 +65,14 @@ _Avoid_: favorita, descartada, pick, reject (em português)
 Uma cor (vermelho, amarelo, verde, azul ou roxo) que a pessoa põe numa foto para agrupar como quiser.
 _Avoid_: tag, rótulo
 
+**Modo Simples**:
+A outra roupa de Revelar: a foto ocupa quase a janela e embaixo ficam as famílias, os 4 looks da família aberta com a Intensidade, o Auto e quatro barras (Luz, Contraste, Cor e Saturação). Os Ajustes, o histórico e a foto são os mesmos do modo Pro; trocar de modo não perde nada. O Revela lembra o último; a primeira vez abre no Pro. Em inglês, Simple mode; em espanhol, Modo Simple.
+_Avoid_: modo básico, modo fácil
+
+**Modo Pro**:
+Revelar com todos os controles: a coluna dos looks, o painel com as seções, a curva e o recorte. Em inglês, Pro mode; em espanhol, Modo Pro.
+_Avoid_: modo avançado, modo completo
+
 **Cull**:
 O modo de escolha: uma foto grande por vez, e cada marca avança para a próxima.
 _Avoid_: triagem, seleção
@@ -136,6 +144,8 @@ _Avoid_: mosaico (como nome do modo), visão geral
 | Biblioteca | Library | Biblioteca |
 | Miniatura | Thumbnail | Miniatura |
 | Faixa | Strip | Tira |
+| Modo Simples | Simple mode | Modo Simple |
+| Modo Pro | Pro mode | Modo Pro |
 | Estrelas | Stars | Estrellas |
 | Escolhida / Rejeitada | Picked / Rejected | Elegida / Rechazada |
 | Escolher / Rejeitar | Pick / Reject | Elegir / Rechazar |

@@ -14,8 +14,10 @@ Editor de fotos para arquivos RAW de câmera e para os formatos comuns de imagem
 - **Revela** com Luz, Cor, Curva, HSL, Color grading, Detalhe e Efeitos (vinheta e grão), na placa de vídeo.
 - **28 looks** em sete famílias (Clássico, Quente, Frio, Desbotado, Cinema, Noite e Preto e branco), cada um com a sua Intensidade.
 - **Auto**, que ajusta a luz e a cor pela própria foto.
+- **Dois modos**: o Pro, com todos os controles, e o Simples, com a foto grande, os looks por família e quatro barras (Luz, Contraste, Cor e Saturação). Trocar de modo não perde nada, e o Revela lembra o último.
 - **Recorte e endireitar**, antes e depois, vista dividida, histograma, desfazer e refazer.
 - **Exporta** em JPEG, PNG ou TIFF (8 ou 16 bits). JPEG e PNG levam os dados da câmera; a localização (GPS) sai da foto, a menos que você peça para manter.
+- **Exporta várias fotos de uma vez**: selecione-as na Biblioteca e aperte Ctrl E; elas saem numa pasta, em segundo plano, com barra de progresso e Cancelar, e nenhuma foto é sobrescrita.
 - **Segue o tema** claro ou escuro do sistema: no KoemaOS, o tema e as opções de acessibilidade do Koema; nas outras distribuições, a preferência clara ou escura da área de trabalho. Em volta da foto fica sempre um cinza neutro, para a moldura não enganar o olho na cor.
 - **Fala** português, inglês e espanhol.
 
@@ -28,6 +30,8 @@ Os termos estão em [`GLOSSARY.md`](GLOSSARY.md) e as decisões de projeto em [`
 | Ctrl O | Abrir uma foto |
 | Ctrl E | Exportar |
 | Ctrl Z / Ctrl Shift Z | Desfazer / refazer |
+| Ctrl Shift C | Copiar os ajustes da foto aberta (a lista das seções pergunta o que levar) |
+| Ctrl Shift V | Colar os ajustes copiados na foto aberta (Ctrl Z desfaz) |
 | A | Auto |
 | R | Recortar e endireitar (Enter aplica, Esc cancela) |
 | Espaço | Antes e depois (segurar mostra o original só enquanto segura) |
@@ -40,6 +44,7 @@ Os termos estão em [`GLOSSARY.md`](GLOSSARY.md) e as decisões de projeto em [`
 | 1 a 5, 0, P, X, U, 6 a 9 | Marcar a foto aberta, como na Biblioteca, sem passar para a próxima |
 | T | Mostrar ou esconder a faixa de miniaturas (o Revela lembra) |
 | C | O Cull sobre as fotos da faixa |
+| Shift C | O Compare sobre as fotos da faixa, a aberta à esquerda |
 
 Na Biblioteca (os atalhos da Revelar não valem ali):
 
@@ -50,9 +55,19 @@ Na Biblioteca (os atalhos da Revelar não valem ali):
 | P, X, U | Escolher, rejeitar, tirar a marca |
 | 6, 7, 8, 9 | Etiqueta vermelha, amarela, verde, azul (a roxa fica no menu da foto, botão direito) |
 | Ctrl A | Selecionar todas |
+| Ctrl Shift C | Copiar os ajustes da foto selecionada (uma só) |
+| Ctrl Shift V | Colar nas fotos selecionadas; um aviso diz quantas e traz o botão Desfazer |
 | C | O Cull: as fotos selecionadas, uma por vez, grandes (com uma só ou nenhuma selecionada, todas as da grade, a partir dela) |
+| Shift C | O Compare: duas fotos lado a lado, a escolhida e a candidata (com uma só ou nenhuma selecionada, as da grade, a partir dela) |
+| N | O Survey: as fotos selecionadas (duas ou mais) juntas num mosaico |
+
+Predefinições: o menu ☰ tem "Guardar como predefinição…", que pede um nome e as seções a levar. Elas aparecem em "Minhas predefinições", no fim da coluna dos looks; um clique aplica só as seções guardadas (Ctrl Z desfaz), e o botão direito na miniatura renomeia ou apaga. Cada predefinição é um arquivo em `~/.local/share/revela/predefinicoes/`, que se pode copiar a outro computador.
 
 No Cull, cada tecla de marcar grava e passa para a próxima foto (na última, grava e fica); ← → andam sem marcar; Esc ou C voltam. A foto rejeitada continua na sequência.
+
+No Compare, a escolhida fica à esquerda e a candidata à direita; ← → trocam a candidata (pulando a escolhida), S troca as duas de lado; Z (ajustar, 100%) e a roda ampliam, e o arraste move as duas fotos juntas, no mesmo ponto e com o mesmo campo de visão. Clique num lado para dar o foco a ele: P, X, U, 0 a 5 e 6 a 9 marcam a foto com o foco, sem passar adiante. Esc ou Shift C voltam, com a escolhida selecionada.
+
+No Survey, o clique ou ← → ↑ ↓ andam o foco, e as teclas de marcar valem para a foto com o foco. Delete ou Backspace tiram a foto do mosaico sem apagar nada do disco. Esc ou N voltam, com as fotos que ficaram selecionadas.
 
 As teclas valem para todas as fotos selecionadas (Ctrl ou Shift com o clique). O Revela guarda as marcas no arquivo de ajustes de cada foto, na pasta oculta `.revela`, e nunca apaga uma foto.
 
@@ -107,8 +122,10 @@ A photo editor for camera RAW files and the common image formats. It is the defa
 - **Develops** with Light, Colour, Curve, HSL, Colour grading, Detail and Effects (vignette and grain), on the graphics card.
 - **28 looks** in seven families (Classic, Warm, Cool, Faded, Cinema, Night and Black and white), each with its own Intensity.
 - **Auto**, which sets the light and colour from the photo itself.
+- **Two modes**: Pro, with every control, and Simple, with the big photo, the looks by family and four bars (Light, Contrast, Colour and Saturation). Switching modes loses nothing, and Revela remembers the last one.
 - **Crop and straighten**, before and after, split view, histogram, undo and redo.
 - **Exports** to JPEG, PNG or TIFF (8 or 16 bits). JPEG and PNG carry the camera data; the location (GPS) is left out unless you ask to keep it.
+- **Exports many photos at once**: select them in the Library and press Ctrl E; they go to a folder in the background, with a progress bar and Cancel, and no photo is overwritten.
 - **Follows** the light or dark theme of the system: on KoemaOS, Koema's theme and accessibility options; on other distributions, the desktop's light or dark preference. Around the photo there is always a neutral grey, so the frame does not fool the eye about colour.
 - **Speaks** Portuguese, English and Spanish.
 
@@ -121,6 +138,8 @@ The terms are in [`GLOSSARY.md`](GLOSSARY.md) and the design decisions in [`docs
 | Ctrl O | Open a photo |
 | Ctrl E | Export |
 | Ctrl Z / Ctrl Shift Z | Undo / redo |
+| Ctrl Shift C | Copy the open photo's edits (the list of sections asks what to take) |
+| Ctrl Shift V | Paste the copied edits onto the open photo (Ctrl Z undoes) |
 | A | Auto |
 | R | Crop and straighten (Enter applies, Esc cancels) |
 | Space | Before and after (holding it shows the original only while held) |
@@ -133,6 +152,7 @@ The terms are in [`GLOSSARY.md`](GLOSSARY.md) and the design decisions in [`docs
 | 1 to 5, 0, P, X, U, 6 to 9 | Mark the open photo, as in the Library, without moving on |
 | T | Show or hide the thumbnail strip (Revela remembers) |
 | C | The Cull over the strip's photos |
+| Shift C | The Compare over the strip's photos, the open one on the left |
 
 In the Library (the Develop shortcuts do not apply there):
 
@@ -143,9 +163,19 @@ In the Library (the Develop shortcuts do not apply there):
 | P, X, U | Pick, reject, clear the mark |
 | 6, 7, 8, 9 | Red, yellow, green, blue label (purple is in the photo's menu, right button) |
 | Ctrl A | Select all |
+| Ctrl Shift C | Copy the edits of the selected photo (one only) |
+| Ctrl Shift V | Paste onto the selected photos; a notice says how many and has an Undo button |
 | C | The Cull: the selected photos, one at a time, large (with one or none selected, all the grid's, starting from it) |
+| Shift C | The Compare: two photos side by side, the chosen and the candidate (with one or none selected, the grid's, starting from it) |
+| N | The Survey: the selected photos (two or more) together in a mosaic |
+
+Presets: the ☰ menu has "Guardar como predefinição…" (Save as preset…), which asks for a name and the sections to carry. They show under "Minhas predefinições" (My presets) at the end of the looks column; a click applies only the saved sections (Ctrl Z undoes), and a right click on the thumbnail renames or deletes. Each preset is one file in `~/.local/share/revela/predefinicoes/`, which can be copied to another computer.
 
 In the Cull each marking key writes the mark and moves on to the next photo (on the last one it writes and stays); ← → walk without marking; Esc or C go back. A rejected photo stays in the sequence.
+
+In the Compare the chosen photo is on the left and the candidate on the right; ← → change the candidate (skipping the chosen one), S swaps the two sides; Z (fit, 100%) and the wheel zoom, and a drag moves both photos together, at the same point and the same field of view. Click a side to give it the focus: P, X, U, 0 to 5 and 6 to 9 mark the photo with the focus, without moving on. Esc or Shift C go back, with the chosen photo selected.
+
+In the Survey a click or ← → ↑ ↓ move the focus, and the marking keys apply to the photo with the focus. Delete or Backspace take the photo out of the mosaic without deleting anything from the disk. Esc or N go back, with the photos that stayed selected.
 
 The keys apply to every selected photo (Ctrl or Shift with the click). Revela keeps the marks in each photo's edits file, in the hidden `.revela` folder, and never deletes a photo.
 

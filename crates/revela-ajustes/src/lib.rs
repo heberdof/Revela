@@ -1,17 +1,23 @@
 //! The edits of a photo: the model, the edits file and the looks. No GPU here.
 
+mod batch;
 mod crop;
 mod curve;
 mod file;
 mod history;
 mod looks;
 mod marks;
+mod presets;
+mod sections;
 
+pub use batch::{Batch, load_choice, paste_into, restore, save_choice};
 pub use crop::Crop;
 pub use curve::{Curve, Curves};
 pub use file::{EditsFile, LoadError, SaveError, FOLDER, VERSION, fnv1a};
 pub use history::History;
 pub use marks::{Flag, Label, Marks};
+pub use presets::{PRESET_VERSION, Preset, load_presets, save_preset};
+pub use sections::{Section, paste};
 pub use looks::{FAMILIES, Look, LookChoice, find as find_look, looks, parse as parse_looks};
 
 /// The develop controls. Every field at its default leaves the photo unchanged.

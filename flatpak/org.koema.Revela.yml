@@ -16,7 +16,7 @@ finish-args:
   - --socket=fallback-x11
   # the graphics card: Revela develops the photo on it (Vulkan)
   - --device=dri
-  # the edits are kept in a file beside each photo, so the folders of the photos must be writable
+  # the Library reads the photos' folders, and the edits go into a hidden .revela folder inside each one, so they must be writable
   - --filesystem=home
   - --filesystem=/media
   - --filesystem=/run/media

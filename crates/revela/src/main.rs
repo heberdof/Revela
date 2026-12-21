@@ -1,11 +1,14 @@
 //! Revela: the window. One photo at a time, the develop panel, undo, and the edits saved on
 //! their own.
 
+mod compare;
+mod copy;
 mod cores;
 mod crop_tool;
 mod cull;
 mod curve_editor;
 mod double_click;
+mod batch_export;
 mod export;
 mod i18n;
 mod library;
@@ -13,7 +16,9 @@ mod library_view;
 mod look;
 mod looks_strip;
 mod sequence;
+mod simple;
 mod strip;
+mod survey;
 mod theme;
 mod view;
 
@@ -107,6 +112,13 @@ struct Ui {
     title: gtk::Label,
     sliders: Vec<Slider>,
     looks: looks_strip::LooksStrip,
+    /// The Simple mode's bar under the photo, and the columns it replaces.
+    simple: simple::SimpleBar,
+    left: gtk::Box,
+    right: gtk::Box,
+    mode: Cell<simple::Mode>,
+    /// Simples and Pro, in the bar of the window.
+    mode_buttons: [gtk::ToggleButton; 2],
     auto_button: gtk::Button,
     swatches: Vec<gtk::DrawingArea>,
     crop: CropTools,
@@ -116,13 +128,30 @@ struct Ui {
     /// The thumbnails under the photo in Revelar, and the Cull over the window.
     strip: Rc<strip::Strip>,
     cull: Rc<cull::CullView>,
+    /// The Compare and the Survey, over the window as the Cull is.
+    compare: Rc<compare::CompareView>,
+    survey: Rc<survey::SurveyView>,
     /// True when the Cull was started from the Library (and goes back to it).
     cull_from_library: Cell<bool>,
+    /// The same for the Compare.
+    compare_from_library: Cell<bool>,
     /// Counts the photos asked to open: a photo that arrives after a newer one was asked for is dropped.
     opening: Cell<u64>,
     view_buttons: [gtk::ToggleButton; 2],
     /// The tools of the bar that are about the open photo: the Library has no use for them.
     develop_only: Vec<gtk::Widget>,
+    /// The edits copied and the sections to paste; what each photo of the last batch had before it.
+    copied: RefCell<Option<(Edits, Vec<revela_ajustes::Section>)>>,
+    undo_batch: RefCell<Vec<(PathBuf, Edits)>>,
+    /// The notice of a batch, under the views, with its "Desfazer".
+    bar: gtk::Box,
+    bar_text: gtk::Label,
+    bar_undo: gtk::Button,
+    /// The export of many photos: its progress, "Cancelar" and the notice at the end, in the same bar.
+    export_bar: batch_export::Bar,
+    export_button: gtk::Button,
+    /// The person's presets, each with its file.
+    presets: RefCell<Vec<(PathBuf, revela_ajustes::Preset)>>,
     state: RefCell<State>,
 }
 
@@ -164,6 +193,8 @@ fn main() -> glib::ExitCode {
     app.set_accels_for_action("win.undo", &["<Control>z"]);
     app.set_accels_for_action("win.redo", &["<Control><Shift>z", "<Control>y"]);
     app.set_accels_for_action("win.export", &["<Control>e"]);
+    app.set_accels_for_action("win.copy-edits", &["<Control><Shift>c"]);
+    app.set_accels_for_action("win.paste-edits", &["<Control><Shift>v"]);
     app.set_accels_for_action("win.zoom-in", &["<Control>plus", "<Control>equal", "<Control>KP_Add"]);
     app.set_accels_for_action("win.zoom-out", &["<Control>minus", "<Control>KP_Subtract"]);
     app.set_accels_for_action("win.zoom-fit", &["<Control>0", "<Control>KP_0"]);
@@ -259,7 +290,17 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     switch.add_css_class("grupo-barra");
     switch.append(&library_button);
     switch.append(&develop_button);
-    for w in [mark.upcast_ref::<gtk::Widget>(), open_button.upcast_ref(), switch.upcast_ref(), tools_group.upcast_ref(), views_group.upcast_ref()] {
+    // Simples and Pro: the two dresses of Revelar, in the same style as the two views
+    let simple_button = gtk::ToggleButton::with_label(&gettext("Simples"));
+    simple_button.set_tooltip_text(Some(&gettext("Simples: a foto grande, com os looks e quatro barras")));
+    let pro_button = gtk::ToggleButton::with_label(&gettext("Pro"));
+    pro_button.set_tooltip_text(Some(&gettext("Pro: todos os controles")));
+    pro_button.set_group(Some(&simple_button));
+    let mode_switch = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    mode_switch.add_css_class("grupo-barra");
+    mode_switch.append(&simple_button);
+    mode_switch.append(&pro_button);
+    for w in [mark.upcast_ref::<gtk::Widget>(), open_button.upcast_ref(), switch.upcast_ref(), mode_switch.upcast_ref(), tools_group.upcast_ref(), views_group.upcast_ref()] {
         header.pack_start(w);
     }
     let export_button = gtk::Button::with_label(&gettext("Exportar"));
@@ -268,6 +309,11 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     export_button.add_css_class("suggested-action");
     // the menu, after Export: what is not about the photo (the About window)
     let menu = gio::Menu::new();
+    let edits_menu = gio::Menu::new();
+    edits_menu.append(Some(&gettext("Copiar ajustes…")), Some("win.copy-edits"));
+    edits_menu.append(Some(&gettext("Colar ajustes")), Some("win.paste-edits"));
+    edits_menu.append(Some(&gettext("Guardar como predefinição…")), Some("win.save-preset"));
+    menu.append_section(None, &edits_menu);
     menu.append(Some(&gettext("Sobre o Revela")), Some("win.about"));
     let menu_button = gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).tooltip_text(gettext("Menu")).build();
     menu_button.add_css_class("flat");
@@ -412,22 +458,31 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     curve_body.append(&curve.root);
     curve_body.append(&hint(&gettext("Arraste um ponto para movê-lo, ou um lugar vazio para criar outro. Duplo clique tira o ponto.")));
     let l = late.clone();
-    let looks = looks_strip::LooksStrip::new(move |id, browsing| {
-        let Some(ui) = l.borrow().upgrade() else { return };
-        let mut e = ui.state.borrow().history.current().clone();
-        e.look = id.map(|id| revela_ajustes::LookChoice::new(&id));
-        changed(&ui, e);
-        if browsing {
-            // The looks passed through with the arrows make one step, ended when the focus
-            // leaves the strip, however long the person stops at each.
-            if let Some(t) = ui.state.borrow_mut().settle_timer.take() {
-                t.remove();
-            }
-        } else {
-            settle(&ui);
+    let presets = {
+        let with = |f: fn(&Rc<Ui>, usize) -> Option<gtk::Window>| {
+            let l = late.clone();
+            Box::new(move |at: usize| {
+                if let Some(w) = l.borrow().upgrade().and_then(|ui| f(&ui, at)) {
+                    w.present();
+                }
+            }) as Box<dyn Fn(usize)>
+        };
+        let l = late.clone();
+        looks_strip::PresetActions {
+            apply: Box::new(move |at| {
+                if let Some(ui) = l.borrow().upgrade() {
+                    copy::apply_preset(&ui, at);
+                }
+            }),
+            rename: with(copy::rename_dialog),
+            delete: with(copy::delete_dialog),
         }
-        set_sliders(&ui);
-    });
+    };
+    let looks = looks_strip::LooksStrip::new(move |id, browsing| {
+        if let Some(ui) = l.borrow().upgrade() {
+            pick_look(&ui, id, browsing);
+        }
+    }, presets);
     let l = late.clone();
     looks.on_leave(move || {
         if let Some(ui) = l.borrow().upgrade() {
@@ -551,6 +606,44 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         sliders.push(Slider { scale, value, get: Box::new(get), set: Box::new(set), default, shown });
     }
 
+    // The Simple mode's bars: the same edits as the panel's, each on a scale of its own, after the
+    // panel's so their places in the list stay.
+    let l = late.clone();
+    let simple = simple::SimpleBar::new(move |id| {
+        if let Some(ui) = l.borrow().upgrade() {
+            pick_look(&ui, id, false);
+        }
+    });
+    let (scale, value) = slider_row(&simple.intensity, &gettext("Intensidade"), 0.0, 1.0);
+    sliders.push(Slider {
+        scale,
+        value,
+        get: Box::new(|e| e.look.as_ref().map_or(1.0, |l| l.intensity)),
+        set: Box::new(|e, v| {
+            if let Some(l) = e.look.as_mut() {
+                l.intensity = v;
+            }
+        }),
+        default: 1.0,
+        shown: percent,
+    });
+    let bars: [(String, f64, f64, Get, Set); 4] = [
+        (gettext("Luz"), -5.0, 5.0, |e| e.exposure, |e, v| e.exposure = v),
+        (gettext("Contraste"), -1.0, 1.0, |e| e.contrast, |e, v| e.contrast = v),
+        (gettext("Cor"), -1.0, 1.0, |e| e.temperature, |e, v| e.temperature = v),
+        (gettext("Saturação"), -1.0, 1.0, |e| e.saturation, |e, v| e.saturation = v),
+    ];
+    for (n, (name, lo, hi, get, set)) in bars.into_iter().enumerate() {
+        let (scale, value) = slider_row(&simple.bars, &name, lo, hi);
+        if n == 2 {
+            scale.add_css_class("cor-temperatura");
+        }
+        sliders.push(Slider { scale, value, get: Box::new(get), set: Box::new(set), default: 0.0, shown: signed });
+    }
+
+    // the bar goes right under the photo, over the thumbnails' strip
+    surround.insert_child_after(&simple.root, Some(&overlay));
+
     // Revelar scrolls; Recortar holds the crop tool, the same mode as before.
     let tabs = gtk::Stack::new();
     let develop_scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&panel).build();
@@ -591,10 +684,34 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     views.add_named(&library.root, Some("biblioteca"));
     let cull = cull::CullView::new(library_view::data_dir());
     views.add_named(&cull.root, Some("cull"));
-    let develop_only: Vec<gtk::Widget> = [&tools_group, &views_group].map(|g| g.clone().upcast()).into_iter().chain([auto_button.clone().upcast(), undo.clone().upcast(), redo.clone().upcast(), export_button.clone().upcast()]).collect();
+    let compare = compare::CompareView::new(library_view::data_dir());
+    views.add_named(&compare.root, Some("compare"));
+    let survey = survey::SurveyView::new(library_view::data_dir());
+    views.add_named(&survey.root, Some("survey"));
+    let develop_only: Vec<gtk::Widget> = [&mode_switch, &tools_group, &views_group].map(|g| g.clone().upcast()).into_iter().chain([auto_button.clone().upcast(), undo.clone().upcast(), redo.clone().upcast(), export_button.clone().upcast()]).collect();
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.append(&header);
     content.append(&views);
+    // the notice of a batch paste: what was done, and the way back
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    bar.add_css_class("rodape-grade");
+    bar.set_visible(false);
+    let bar_text = gtk::Label::new(None);
+    bar_text.set_hexpand(true);
+    bar_text.set_xalign(0.0);
+    let bar_undo = gtk::Button::with_label(&gettext("Desfazer"));
+    let bar_close = gtk::Button::from_icon_name("window-close-symbolic");
+    bar_close.set_tooltip_text(Some(&gettext("Fechar")));
+    bar_close.update_property(&[gtk::accessible::Property::Label(&gettext("Fechar"))]);
+    let export_bar = batch_export::Bar::new();
+    bar.append(&bar_text);
+    for w in export_bar.widgets() {
+        bar.append(&w);
+    }
+    for w in [bar_undo.upcast_ref::<gtk::Widget>(), bar_close.upcast_ref()] {
+        bar.append(w);
+    }
+    content.append(&bar);
     window.set_child(Some(&content));
 
     let ui = Rc::new(Ui {
@@ -608,6 +725,11 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         title: info,
         sliders,
         looks,
+        simple,
+        left,
+        right,
+        mode: Cell::new(simple::load_mode(&mode_file())),
+        mode_buttons: [simple_button, pro_button],
         auto_button,
         swatches,
         crop,
@@ -615,14 +737,34 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         library,
         strip,
         cull,
+        compare,
+        survey,
         cull_from_library: Cell::new(false),
+        compare_from_library: Cell::new(false),
         opening: Cell::new(0),
         view_buttons: [library_button, develop_button],
         develop_only,
+        copied: RefCell::new(None),
+        undo_batch: RefCell::new(Vec::new()),
+        bar: bar.clone(),
+        bar_text,
+        bar_undo: bar_undo.clone(),
+        export_bar,
+        export_button: export_button.clone(),
+        presets: RefCell::new(Vec::new()),
         state: RefCell::new(State { worker, photo: None, exif: None, file: None, history: History::default(), settling_from: None, settle_timer: None, serial: 0, quiet: false, view: View::Edited, space_down: None, size: (1, 1), cropping: None, zoom: None, pointer: None, pan: None, panned: false }),
     });
 
     *late.borrow_mut() = Rc::downgrade(&ui);
+    let weak = Rc::downgrade(&ui);
+    bar_undo.connect_clicked(move |_| {
+        if let Some(ui) = weak.upgrade() {
+            copy::undo_batch(&ui);
+        }
+    });
+    bar_close.connect_clicked(move |_| bar.set_visible(false));
+    batch_export::wire(&ui);
+    copy::reload_presets(&ui);
     for (i, b) in ui.view_buttons.iter().enumerate() {
         let weak = Rc::downgrade(&ui);
         b.connect_toggled(move |b| {
@@ -645,12 +787,22 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
             open_photo(&ui, path);
         }
     });
-    let weak = Rc::downgrade(&ui);
-    ui.auto_button.connect_clicked(move |_| {
-        if let Some(ui) = weak.upgrade() {
-            auto_apply(&ui);
-        }
-    });
+    for auto in [&ui.auto_button, &ui.simple.auto] {
+        let weak = Rc::downgrade(&ui);
+        auto.connect_clicked(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                auto_apply(&ui);
+            }
+        });
+    }
+    for (b, mode) in ui.mode_buttons.iter().zip([simple::Mode::Simple, simple::Mode::Pro]) {
+        let weak = Rc::downgrade(&ui);
+        b.connect_toggled(move |b| {
+            if let (true, Some(ui)) = (b.is_active(), weak.upgrade()) {
+                set_mode(&ui, mode);
+            }
+        });
+    }
     for (i, s) in ui.sliders.iter().enumerate() {
         let weak = Rc::downgrade(&ui);
         s.scale.connect_value_changed(move |scale| {
@@ -681,7 +833,9 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         ("open", Box::new(|ui: &Rc<Ui>| choose(ui)) as Box<dyn Fn(&Rc<Ui>)>),
         ("undo", Box::new(|ui: &Rc<Ui>| step(ui, true))),
         ("redo", Box::new(|ui: &Rc<Ui>| step(ui, false))),
-        ("export", Box::new(|ui: &Rc<Ui>| export_dialog(ui))),
+        ("export", Box::new(|ui: &Rc<Ui>| {
+            export_dialog(ui);
+        })),
         ("zoom-in", Box::new(|ui: &Rc<Ui>| zoom_by(ui, view::STEP))),
         ("zoom-out", Box::new(|ui: &Rc<Ui>| zoom_by(ui, 1.0 / view::STEP))),
         ("zoom-fit", Box::new(|ui: &Rc<Ui>| zoom_fit(ui))),
@@ -691,6 +845,17 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         ("split", Box::new(|ui: &Rc<Ui>| toggle_view(ui, View::Split))),
         ("compare", Box::new(|ui: &Rc<Ui>| toggle_view(ui, View::Original))),
         ("about", Box::new(|ui: &Rc<Ui>| about(ui))),
+        ("copy-edits", Box::new(|ui: &Rc<Ui>| {
+            if let Some(w) = copy::copy_dialog(ui) {
+                w.present();
+            }
+        })),
+        ("paste-edits", Box::new(|ui: &Rc<Ui>| copy::paste(ui))),
+        ("save-preset", Box::new(|ui: &Rc<Ui>| {
+            if let Some(w) = copy::save_preset_dialog(ui) {
+                w.present();
+            }
+        })),
     ];
     for (name, f) in actions {
         let a = gio::SimpleAction::new(name, None);
@@ -770,6 +935,7 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     window.connect_destroy(move |_| {
         let _ = &keep;
     });
+    apply_mode(&ui);
     set_sliders(&ui);
     refresh_actions(&ui);
     window.present();
@@ -783,6 +949,44 @@ fn on_key(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagat
     use glib::Propagation::{Proceed, Stop};
     let plain = mods.difference(gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::LOCK_MASK).is_empty();
     let lower = key.to_lower();
+    // Shift+C is the Compare (C alone is the Cull); Caps Lock does not count as Shift
+    let shift = mods.contains(gdk::ModifierType::SHIFT_MASK) && lower == gdk::Key::c;
+    if in_compare(ui) {
+        if !plain {
+            return Proceed;
+        }
+        match (key, lower) {
+            (gdk::Key::Escape, _) => end_compare(ui),
+            _ if shift => end_compare(ui),
+            (gdk::Key::Left, _) => ui.compare.step(-1),
+            (gdk::Key::Right, _) => ui.compare.step(1),
+            (_, gdk::Key::s) => ui.compare.swap(),
+            (_, gdk::Key::z) => ui.compare.zoom_toggle(),
+            _ => match library_view::key_change(key) {
+                Some(change) => ui.compare.mark(&change),
+                None => return Proceed,
+            },
+        }
+        return Stop;
+    }
+    if in_survey(ui) {
+        if !plain {
+            return Proceed;
+        }
+        match (key, lower) {
+            (gdk::Key::Escape, _) | (_, gdk::Key::n) => end_survey(ui),
+            (gdk::Key::Left, _) => ui.survey.go(survey::Dir::Left),
+            (gdk::Key::Right, _) => ui.survey.go(survey::Dir::Right),
+            (gdk::Key::Up, _) => ui.survey.go(survey::Dir::Up),
+            (gdk::Key::Down, _) => ui.survey.go(survey::Dir::Down),
+            (gdk::Key::Delete | gdk::Key::BackSpace, _) => ui.survey.take_out(),
+            _ => match library_view::key_change(key) {
+                Some(change) => ui.survey.mark(&change),
+                None => return Proceed,
+            },
+        }
+        return Stop;
+    }
     if in_cull(ui) {
         if !plain {
             return Proceed;
@@ -800,6 +1004,18 @@ fn on_key(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagat
     }
     // in the Library the keys are the Library's, and the ones of Revelar do not count
     if in_library(ui) {
+        if plain && shift {
+            let (items, start) = ui.library.cull_items();
+            match start {
+                Some(start) if items.len() > 1 => start_compare(ui, items, &start, true),
+                _ => ui.library.say(&gettext("Para comparar, a grade precisa de ao menos duas fotos.")),
+            }
+            return Stop;
+        }
+        if plain && lower == gdk::Key::n {
+            start_survey(ui, ui.library.selected_items());
+            return Stop;
+        }
         if plain && lower == gdk::Key::c {
             if let (items, Some(start)) = ui.library.cull_items() {
                 start_cull(ui, items, &start, true);
@@ -810,6 +1026,10 @@ fn on_key(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagat
     }
     if !plain {
         return Proceed;
+    }
+    if lower == gdk::Key::n && ui.state.borrow().cropping.is_none() {
+        show_notice(ui, &gettext("O Survey junta as fotos selecionadas na grade da Biblioteca: volte a ela (G) e selecione duas ou mais."));
+        return Stop;
     }
     if lower == gdk::Key::g {
         show_view(ui, true);
@@ -831,10 +1051,18 @@ fn on_key(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagat
         gdk::Key::y => toggle_view(ui, View::Split),
         gdk::Key::z => zoom_toggle(ui),
         gdk::Key::a => auto_apply(ui),
+        gdk::Key::l if ui.mode.get() == simple::Mode::Simple => ui.simple.focus(),
         gdk::Key::l => ui.looks.focus(),
         gdk::Key::h => ui.histogram.set_visible(!ui.histogram.is_visible()),
         gdk::Key::r => toggle_crop(ui),
         gdk::Key::t => ui.strip.toggle(),
+        gdk::Key::c if shift && !cropping => {
+            let (items, open) = (ui.strip.items(), ui.state.borrow().photo.clone());
+            match open {
+                Some(open) if items.len() > 1 => start_compare(ui, items, &open, false),
+                _ => show_notice(ui, &gettext("Para comparar, a faixa precisa de ao menos duas fotos.")),
+            }
+        }
         gdk::Key::c if !cropping => {
             let (items, open) = (ui.strip.items(), ui.state.borrow().photo.clone());
             if let Some(open) = open {
@@ -897,15 +1125,25 @@ fn in_cull(ui: &Rc<Ui>) -> bool {
     ui.views.visible_child_name().as_deref() == Some("cull")
 }
 
+/// The longer side of the window in device pixels: what the Cull and the Compare make their pictures at.
+fn window_side(ui: &Rc<Ui>) -> u32 {
+    ui.window.width().max(ui.window.height()).max(0) as u32 * ui.window.scale_factor().max(1) as u32
+}
+
 /// Starts the Cull over `items` at `start`: over the window's work area, with the actions of Revelar off.
 fn start_cull(ui: &Rc<Ui>, items: Vec<library::Item>, start: &Path, from_library: bool) {
     settle(ui);
-    let side = ui.window.width().max(ui.window.height()).max(0) as u32 * ui.window.scale_factor().max(1) as u32;
-    if !ui.cull.start(items, start, side) {
+    if !ui.cull.start(items, start, window_side(ui)) {
         return;
     }
     ui.cull_from_library.set(from_library);
-    ui.views.set_visible_child_name("cull");
+    enter_mode(ui, "cull");
+}
+
+/// Shows the page `page` (the Cull, the Compare or the Survey) over the window's work area, with the
+/// tools and actions of Revelar off.
+fn enter_mode(ui: &Rc<Ui>, page: &str) {
+    ui.views.set_visible_child_name(page);
     for w in &ui.develop_only {
         w.set_visible(false);
     }
@@ -915,6 +1153,74 @@ fn start_cull(ui: &Rc<Ui>, items: Vec<library::Item>, start: &Path, from_library
         }
     }
     ui.window.set_title(Some("Revela"));
+}
+
+fn in_compare(ui: &Rc<Ui>) -> bool {
+    ui.views.visible_child_name().as_deref() == Some("compare")
+}
+
+fn in_survey(ui: &Rc<Ui>) -> bool {
+    ui.views.visible_child_name().as_deref() == Some("survey")
+}
+
+/// Shift+C: the Compare over `items`, the chosen photo `start`.
+fn start_compare(ui: &Rc<Ui>, items: Vec<library::Item>, start: &Path, from_library: bool) {
+    settle(ui);
+    if !ui.compare.start(items, start, window_side(ui)) {
+        return;
+    }
+    ui.compare_from_library.set(from_library);
+    enter_mode(ui, "compare");
+}
+
+/// Ends the Compare without going anywhere: the marks given reach the strip. The chosen photo, if it was on.
+fn stop_compare(ui: &Rc<Ui>) -> Option<PathBuf> {
+    let (items, chosen) = ui.compare.stop()?;
+    ui.strip.sync(&items);
+    Some(chosen)
+}
+
+/// Esc or Shift+C: back to where the person was, the chosen photo selected in the Library or open in Revelar.
+fn end_compare(ui: &Rc<Ui>) {
+    let Some(chosen) = stop_compare(ui) else { return };
+    if ui.compare_from_library.get() {
+        ui.library.focus_on(chosen);
+        show_view(ui, true);
+    } else {
+        show_view(ui, false);
+        if ui.state.borrow().photo.as_deref() != Some(chosen.as_path()) {
+            open_photo(ui, chosen);
+        }
+    }
+}
+
+/// N: the Survey over `items` (the photos selected in the Library); with fewer than two, a short notice.
+fn start_survey(ui: &Rc<Ui>, items: Vec<library::Item>) {
+    if items.len() < 2 {
+        ui.library.say(&gettext("Para ver as fotos juntas, selecione duas ou mais na grade."));
+        return;
+    }
+    settle(ui);
+    // The window less about 120 px for the bar of tools and the survey's own bar, near enough until the
+    // mosaic has a size of its own (our own design); never under 100 px.
+    let area = (ui.window.width() as f32, (ui.window.height() - 120).max(100) as f32);
+    if ui.survey.start(items, area) {
+        enter_mode(ui, "survey");
+    }
+}
+
+/// Ends the Survey without going anywhere: the photos that stayed in the mosaic.
+fn stop_survey(ui: &Rc<Ui>) -> Option<Vec<library::Item>> {
+    let items = ui.survey.stop()?;
+    ui.strip.sync(&items);
+    Some(items)
+}
+
+/// Esc or N: back to the Library with the photos that stayed in the mosaic selected.
+fn end_survey(ui: &Rc<Ui>) {
+    let Some(items) = stop_survey(ui) else { return };
+    ui.library.select_on(items.into_iter().map(|i| i.path).collect());
+    show_view(ui, true);
 }
 
 /// Ends the Cull without going anywhere: the marks given reach the strip. The last photo seen, if it was on.
@@ -954,6 +1260,8 @@ fn show_view(ui: &Rc<Ui>, library: bool) {
         return;
     }
     stop_cull(ui);
+    stop_compare(ui);
+    stop_survey(ui);
     if library {
         settle(ui);
     }
@@ -965,15 +1273,76 @@ fn show_view(ui: &Rc<Ui>, library: bool) {
     // the shortcuts of Revelar (Ctrl+Z, Ctrl+E, the zooms) must not work on the photo behind the grid
     for name in DEVELOP_ACTIONS {
         if let Some(a) = ui.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
-            a.set_enabled(!library);
+            // Ctrl+E in the Library exports the photos selected
+            a.set_enabled(!library || name == "export");
         }
     }
     if library {
+        ui.export_button.set_visible(true);
         ui.window.set_title(Some("Revela"));
         ui.library.show();
     } else {
         set_title(ui, false);
     }
+    // the bar showed Auto again: the Simple mode has its own
+    apply_mode(ui);
+}
+
+/// Where the last mode is remembered.
+fn mode_file() -> PathBuf {
+    glib::user_config_dir().join("revela").join("modo.toml")
+}
+
+/// Simples or Pro, remembered. The edits, the history and the photo are the same in both; only what is
+/// shown around the photo changes. The crop tool lives in the Pro's panel, so a crop goes with it.
+fn set_mode(ui: &Rc<Ui>, mode: simple::Mode) {
+    if ui.mode.get() == mode {
+        return;
+    }
+    if mode == simple::Mode::Simple {
+        end_crop(ui, true);
+    }
+    ui.mode.set(mode);
+    if let Err(e) = simple::save_mode(&mode_file(), mode) {
+        show_notice(ui, &format!("{}\n{e}", gettext("O modo escolhido não pôde ser guardado.")));
+    }
+    apply_mode(ui);
+}
+
+/// Shows what the mode in `ui.mode` asks for: the two columns of the Pro, or the Simple's bar.
+fn apply_mode(ui: &Rc<Ui>) {
+    let simple = ui.mode.get() == simple::Mode::Simple;
+    ui.left.set_visible(!simple);
+    ui.right.set_visible(!simple);
+    ui.simple.root.set_visible(simple);
+    ui.auto_button.set_visible(!simple && !in_library(ui));
+    ui.mode_buttons[usize::from(!simple)].set_active(true);
+    // the Simple's bars and the Pro's twin controls edit the same values: the mode shown takes them as they are now
+    set_sliders(ui);
+    // the photo's area changed: develop for the size it takes once laid out
+    // shortcut: a fixed wait for the layout; hook the picture's size when more of the window moves.
+    let weak = Rc::downgrade(ui);
+    glib::timeout_add_local_once(Duration::from_millis(100), move || {
+        if let Some(ui) = weak.upgrade() {
+            request(&ui);
+        }
+    });
+}
+
+/// A look chosen, or none. From the arrows (`browsing`) the looks passed through make one step, ended
+/// when the focus leaves the strip, however long the person stops at each.
+fn pick_look(ui: &Rc<Ui>, id: Option<String>, browsing: bool) {
+    let mut e = ui.state.borrow().history.current().clone();
+    e.look = id.map(|id| revela_ajustes::LookChoice::new(&id));
+    changed(ui, e);
+    if browsing {
+        if let Some(t) = ui.state.borrow_mut().settle_timer.take() {
+            t.remove();
+        }
+    } else {
+        settle(ui);
+    }
+    set_sliders(ui);
 }
 
 /// The view `to` (split, or the original), or back to the edited one when it is the view shown.
@@ -1137,15 +1506,36 @@ fn open_photo(ui: &Rc<Ui>, path: PathBuf) {
     });
 }
 
-/// The export choices, then the file name, then the work on the render thread.
-fn export_dialog(ui: &Rc<Ui>) {
-    if ui.state.borrow().photo.is_none() {
-        return;
-    }
+/// The export choices, then the file name (or, for the photos selected in the Library, the folder),
+/// then the work on the render thread.
+fn export_dialog(ui: &Rc<Ui>) -> Option<gtk::Window> {
+    let batch = if in_library(ui) {
+        let photos: Vec<PathBuf> = ui.library.selected_items().into_iter().map(|i| i.path).collect();
+        if photos.len() < 2 {
+            ui.library.say(&gettext("Selecione duas ou mais fotos para exportar de uma vez."));
+            return None;
+        }
+        if ui.export_bar.running() {
+            ui.library.say(&gettext("Uma exportação já está em andamento."));
+            return None;
+        }
+        Some(photos)
+    } else if ui.state.borrow().photo.is_none() {
+        return None;
+    } else {
+        None
+    };
     settle(ui);
-    let dialog = gtk::Window::builder().transient_for(&ui.window).modal(true).title(gettext("Exportar")).resizable(false).build();
+    let title = match &batch {
+        Some(p) => gettext("Exportar {n} fotos").replace("{n}", &p.len().to_string()),
+        None => gettext("Exportar"),
+    };
+    let dialog = gtk::Window::builder().transient_for(&ui.window).modal(true).title(title).resizable(false).build();
     dress_dialog(&dialog, true);
+    // the ring of the keyboard is for the controls: see `.exportar` in the style sheet
+    dialog.add_css_class("exportar");
     let grid = gtk::Grid::builder().row_spacing(10).column_spacing(14).margin_top(18).margin_bottom(18).margin_start(18).margin_end(18).build();
+    grid.set_focusable(false);
     let formats = [gettext("JPEG"), gettext("PNG, 16 bits"), gettext("TIFF, 16 bits"), gettext("PNG, 8 bits"), gettext("TIFF, 8 bits")];
     let format = gtk::DropDown::from_strings(&formats.iter().map(String::as_str).collect::<Vec<_>>());
     let quality = gtk::SpinButton::with_range(1.0, 100.0, 1.0);
@@ -1169,8 +1559,9 @@ fn export_dialog(ui: &Rc<Ui>) {
     format.connect_selected_notify(move |f| q.set_sensitive(f.selected() == 0));
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     buttons.set_halign(gtk::Align::End);
+    buttons.set_focusable(false);
     let cancel = gtk::Button::with_label(&gettext("Cancelar"));
-    let go = gtk::Button::with_label(&gettext("Escolher onde salvar…"));
+    let go = gtk::Button::with_label(&if batch.is_some() { gettext("Escolher a pasta…") } else { gettext("Escolher onde salvar…") });
     go.add_css_class("suggested-action");
     buttons.append(&cancel);
     buttons.append(&go);
@@ -1188,9 +1579,13 @@ fn export_dialog(ui: &Rc<Ui>) {
         };
         let long_edge = [None, Some(3840), Some(2048), Some(1080)][size.selected().min(3) as usize];
         dialog.close();
-        choose_target(&ui2, f, long_edge, gps.is_active());
+        match &batch {
+            Some(photos) => batch_export::choose_folder(&ui2, photos.clone(), f, long_edge, gps.is_active()),
+            None => choose_target(&ui2, f, long_edge, gps.is_active()),
+        }
     }));
     dialog.present();
+    Some(dialog)
 }
 
 fn choose_target(ui: &Rc<Ui>, format: export::Format, long_edge: Option<u32>, keep_gps: bool) {
@@ -1285,7 +1680,24 @@ fn thumbnails(ui: &Rc<Ui>) {
     let weak = Rc::downgrade(ui);
     glib::MainContext::default().spawn_local(async move {
         let (Ok(Ok(pictures)), Some(ui)) = (rx.recv().await, weak.upgrade()) else { return };
+        ui.simple.set_pictures(&ui.looks.ids(), &pictures);
         ui.looks.set_pictures(pictures);
+    });
+    // the person's presets, on this photo
+    let presets = ui.presets.borrow();
+    if presets.is_empty() {
+        return;
+    }
+    let base = st.history.current();
+    let variants = presets.iter().map(|(_, p)| p.apply(base)).collect();
+    let (tx, rx) = async_channel::bounded(1);
+    st.worker.variants(base.crop, variants, edge, Box::new(move |t| {
+        let _ = tx.send_blocking(t);
+    }));
+    let weak = Rc::downgrade(ui);
+    glib::MainContext::default().spawn_local(async move {
+        let (Ok(Ok(pictures)), Some(ui)) = (rx.recv().await, weak.upgrade()) else { return };
+        ui.looks.set_preset_pictures(pictures);
     });
 }
 
@@ -1553,6 +1965,7 @@ fn set_sliders(ui: &Rc<Ui>) {
     ui.state.borrow_mut().quiet = false;
     ui.curve.set(&e.curves);
     ui.looks.select(e.look.as_ref().map(|l| l.id.as_str()));
+    ui.simple.select(e.look.as_ref().map(|l| l.id.as_str()));
     set_values(ui);
 }
 
@@ -1588,6 +2001,7 @@ fn refresh_actions(ui: &Rc<Ui>) {
     }
     ui.curve.set_sensitive(has_photo);
     ui.looks.root.set_sensitive(has_photo);
+    ui.simple.root.set_sensitive(has_photo);
     ui.auto_button.set_sensitive(has_photo);
     ui.crop.start.set_sensitive(has_photo);
 }
@@ -1883,6 +2297,8 @@ fn begin_crop(ui: &Rc<Ui>) {
     if ui.state.borrow().photo.is_none() || ui.state.borrow().cropping.is_some() {
         return;
     }
+    // the crop tool is in the Pro's panel
+    set_mode(ui, simple::Mode::Pro);
     let crop = ui.state.borrow().history.current().crop;
     // The crop tool works on the fitted picture.
     ui.state.borrow_mut().zoom = None;

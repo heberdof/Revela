@@ -226,7 +226,7 @@ pub struct Library {
     quiet: Cell<bool>,
     on_open: RefCell<Option<Opener>>,
     /// The photo to select when the folder is next laid out (see [`Library::focus_on`]).
-    want: RefCell<Option<PathBuf>>,
+    want: RefCell<Vec<PathBuf>>,
 }
 
 fn dropdown(options: &[String], tip: &str) -> gtk::DropDown {
@@ -916,6 +916,12 @@ impl Library {
         self.shown.borrow().iter().map(|&i| items[i].clone()).collect()
     }
 
+    /// The photos selected, in the order the grid shows them.
+    pub fn selected_items(&self) -> Vec<Item> {
+        let chosen = self.selected_paths();
+        self.sequence().into_iter().filter(|i| chosen.contains(&i.path)).collect()
+    }
+
     /// What the Cull walks from here: the photos selected, else every photo the grid shows.
     pub fn cull_items(&self) -> (Vec<Item>, Option<PathBuf>) {
         crate::sequence::cull_choice(self.sequence(), &self.selected_paths())
@@ -925,17 +931,30 @@ impl Library {
     /// shortcut: a photo the filters hide (a rejected one) cannot be selected, so the selection stays
     /// as it was; point at the nearest shown one if that proves to matter.
     pub fn focus_on(&self, path: PathBuf) {
-        *self.want.borrow_mut() = Some(path);
+        self.select_on(vec![path]);
+    }
+
+    /// Leaves the grid with `paths` selected, as `focus_on` does for one (the first in view).
+    pub fn select_on(&self, paths: Vec<PathBuf>) {
+        *self.want.borrow_mut() = paths;
+    }
+
+    /// Says `text` on the status line, in place of what it showed, until the grid says something else.
+    pub fn say(&self, text: &str) {
+        self.status.set_text(text);
     }
 
     fn apply_focus(&self) {
-        let Some(path) = self.want.borrow_mut().take() else { return };
+        let paths = std::mem::take(&mut *self.want.borrow_mut());
         let shown = self.shown.borrow();
         let items = self.items.borrow();
-        let Some(at) = shown.iter().position(|&i| items[i].path == path) else { return };
+        let at: Vec<u32> = shown.iter().enumerate().filter(|&(_, &i)| paths.contains(&items[i].path)).map(|(at, _)| at as u32).collect();
+        let Some(&first) = at.first() else { return };
         self.selection.unselect_all();
-        self.selection.select_item(at as u32, true);
-        self.grid.scroll_to(at as u32, gtk::ListScrollFlags::NONE, None);
+        for &a in &at {
+            self.selection.select_item(a, false);
+        }
+        self.grid.scroll_to(first, gtk::ListScrollFlags::NONE, None);
     }
 
 /// The actions of the menu of a photo (the right button).
@@ -1128,9 +1147,17 @@ mod probe {
     /// The window drawn to a PNG (a menu or a popover is its own surface and is not in it).
     fn picture(window: &impl IsA<gtk::Widget>, path: &std::ffi::OsStr) {
         let paintable = gtk::WidgetPaintable::new(Some(window));
-        let snapshot = gtk::Snapshot::new();
-        paintable.snapshot(&snapshot, window.width() as f64, window.height() as f64);
-        let node = snapshot.to_node().expect("a picture of the window");
+        // a window just shown may not have drawn yet: try again for a few seconds
+        let node = (0..50)
+            .find_map(|_| {
+                let snapshot = gtk::Snapshot::new();
+                paintable.snapshot(&snapshot, window.width() as f64, window.height() as f64);
+                snapshot.to_node().or_else(|| {
+                    settle(200);
+                    None
+                })
+            })
+            .expect("a picture of the window");
         window.native().unwrap().renderer().unwrap().render_texture(&node, None).save_to_png(path).unwrap();
     }
 
@@ -1342,6 +1369,457 @@ mod probe {
             });
             img.save(root.join(format!("cull-{i:02}.jpg"))).unwrap();
         }
+    }
+
+    /// `n` JPEGs in one folder, named in the order they are shown: the even ones 4800 x 3200 and the odd
+    /// ones 2400 x 1600 (the same picture at half the pixels), so a zoom can be told on two sizes.
+    fn make_sized(root: &Path, n: usize) {
+        let _ = std::fs::remove_dir_all(root);
+        std::fs::create_dir_all(root).unwrap();
+        for i in 0..n {
+            let (w, h) = if i % 2 == 0 { (4800, 3200) } else { (2400, 1600) };
+            let hue = (i as f32 * 41.0) % 360.0;
+            let img = image::RgbImage::from_fn(w, h, |x, y| {
+                let t = (x as f32 / w as f32 + y as f32 / h as f32) / 2.0;
+                let (r, g, b) = hsv(hue + 50.0 * t, 0.5, 0.4 + 0.5 * t);
+                image::Rgb([r, g, b])
+            });
+            img.save(root.join(format!("cmp-{i:02}.jpg"))).unwrap();
+        }
+    }
+
+    /// The Compare and the Survey in the real window, with 8 synthetic photos and the keys only: the
+    /// candidate stepping and swapping, the zoom of two sizes, a mark, Esc back to the grid; the Survey
+    /// with a photo rejected and two taken out, and the selection it leaves.
+    #[test]
+    #[ignore = "a proof for the script, needs a display of its own and a GPU"]
+    fn the_compare_and_survey_flow() {
+        let root = PathBuf::from(std::env::var("REVELA_PROBE_PHOTOS").expect("REVELA_PROBE_PHOTOS"));
+        make_sized(&root, 8);
+        gtk::init().unwrap();
+        crate::theme::start();
+        crate::i18n::init();
+        let app = gtk::Application::builder().application_id("org.koema.Revela.Probe").flags(gio::ApplicationFlags::NON_UNIQUE).build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let ui = crate::build(&app);
+        let photo = |i: usize| root.join(format!("cmp-{i:02}.jpg"));
+        let marks_of = |i: usize| EditsFile::new(&photo(i), &data_dir()).load_marks().unwrap();
+        let key = |k: gdk::Key| crate::on_key(&ui, k, gdk::ModifierType::empty());
+        let select = |which: &[u32]| {
+            ui.library.selection.unselect_all();
+            for &i in which {
+                ui.library.selection.select_item(i, false);
+            }
+        };
+        crate::show_view(&ui, true);
+        wait("the grid", Duration::from_secs(60), || ui.library.store.n_items() == 8);
+        let lanes = || (ui.compare.on_lane(0).unwrap().path, ui.compare.on_lane(1).unwrap().path);
+
+        // Shift+C on photos 1, 2, 3 and 5: the first two side by side
+        select(&[1, 2, 3, 5]);
+        assert_eq!(crate::on_key(&ui, gdk::Key::C, gdk::ModifierType::SHIFT_MASK), glib::Propagation::Stop);
+        assert!(crate::in_compare(&ui) && !crate::in_cull(&ui));
+        assert_eq!(lanes(), (photo(1), photo(2)));
+        wait("the two pictures", Duration::from_secs(60), || ui.compare.fitted_ready());
+        key(gdk::Key::Right);
+        key(gdk::Key::Right);
+        key(gdk::Key::Right);
+        assert_eq!(lanes(), (photo(1), photo(5)), "the candidate stops at the last");
+        key(gdk::Key::s);
+        assert_eq!(lanes(), (photo(5), photo(1)));
+        key(gdk::Key::Right);
+        assert_eq!(lanes(), (photo(5), photo(2)), "the candidate steps over the chosen");
+        // Z: 100% on the focused photo (2400 wide), and the other (4800 wide) at half that scale
+        key(gdk::Key::z);
+        wait("the whole pictures", Duration::from_secs(60), || ui.compare.whole_ready());
+        wait("the zoom", Duration::from_secs(10), || ui.compare.zoom_of(0).is_some());
+        let (a, b) = (ui.compare.zoom_of(0).unwrap(), ui.compare.zoom_of(1).unwrap());
+        println!("PROOF zoom on both: {:?} and {:?}", a, b);
+        assert!((a.scale - 2.0 * b.scale).abs() < 1e-4, "the same field of view on two sizes");
+        assert!((a.centre.0 / 2400.0 - b.centre.0 / 4800.0).abs() < 1e-4, "the same point");
+        key(gdk::Key::z);
+        assert!(ui.compare.zoom_of(0).is_none() && ui.compare.zoom_of(1).is_none(), "Z again fits both");
+        // a mark goes to the focused photo and nothing moves
+        key(gdk::Key::p);
+        assert_eq!(marks_of(5).flag, Flag::Picked);
+        assert_eq!(lanes(), (photo(5), photo(2)));
+        if let Some(png) = std::env::var_os("REVELA_PROBE_PNG_WINDOW") {
+            settle(1500);
+            picture(&ui.window, &std::ffi::OsString::from(format!("{}-compare.png", png.to_string_lossy().trim_end_matches(".png"))));
+        }
+        assert_eq!(key(gdk::Key::c), glib::Propagation::Proceed, "plain C is not the Compare's");
+        assert_eq!(crate::on_key(&ui, gdk::Key::C, gdk::ModifierType::SHIFT_MASK), glib::Propagation::Stop);
+        assert!(crate::in_library(&ui));
+        wait("the chosen photo selected", Duration::from_secs(60), || ui.library.selected_paths() == [photo(5)]);
+
+        // the Survey of 1 to 5
+        select(&[1, 2, 3, 4, 5]);
+        key(gdk::Key::n);
+        assert!(crate::in_survey(&ui));
+        assert_eq!(ui.survey.place(), Some((0, 5)));
+        wait("the pictures", Duration::from_secs(60), || ui.survey.pictures_ready());
+        println!("PROOF the mosaic of 5 is {:?} columns and rows", ui.survey.grid_size());
+        key(gdk::Key::Right);
+        key(gdk::Key::x);
+        assert_eq!(marks_of(2).flag, Flag::Rejected);
+        assert_eq!(ui.survey.place(), Some((1, 5)), "marking does not move the focus, and the rejected stays");
+        if let Some(png) = std::env::var_os("REVELA_PROBE_PNG_WINDOW") {
+            settle(1500);
+            picture(&ui.window, &std::ffi::OsString::from(format!("{}-survey.png", png.to_string_lossy().trim_end_matches(".png"))));
+        }
+        key(gdk::Key::Right);
+        key(gdk::Key::Delete);
+        assert_eq!(ui.survey.place(), Some((2, 4)));
+        key(gdk::Key::BackSpace);
+        assert_eq!(ui.survey.place(), Some((2, 3)));
+        key(gdk::Key::_4);
+        assert_eq!(marks_of(5).stars, 4);
+        assert!(photo(3).exists() && photo(4).exists(), "taking out deletes nothing");
+        key(gdk::Key::n);
+        assert!(crate::in_library(&ui));
+        // the rejected 2 is hidden again by the grid's filter, so the selection is 1 and 5
+        wait("the selection", Duration::from_secs(60), || ui.library.selected_paths() == [photo(1), photo(5)]);
+        // one selected: the Survey does not open and the grid says why
+        select(&[1]);
+        key(gdk::Key::n);
+        assert!(crate::in_library(&ui) && !crate::in_survey(&ui));
+        let said = ui.library.status.text();
+        assert!(said.contains("duas ou mais") || said.contains("two or more"), "{said}");
+        println!("PROOF the Compare and the Survey hold: candidate, swap, zoom of two sizes, marks, taking out, selection back");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Copying, pasting and the presets in the real window, with 6 synthetic photos: copy with a section
+    /// left out, paste into 3 photos, the notice and its "Desfazer", a preset saved, applied (and undone
+    /// with Ctrl+Z), renamed and deleted. Pictures of the list of sections, of the notice and of the
+    /// column with "Minhas predefinições" when `REVELA_PROBE_PNG_WINDOW` is set.
+    #[test]
+    #[ignore = "a proof for the script, needs a display of its own and a GPU"]
+    fn the_copy_and_paste_flow() {
+        use revela_ajustes::Section;
+        let root = PathBuf::from(std::env::var("REVELA_PROBE_PHOTOS").expect("REVELA_PROBE_PHOTOS"));
+        make_plain(&root, 6);
+        gtk::init().unwrap();
+        crate::theme::start();
+        crate::i18n::init();
+        let app = gtk::Application::builder().application_id("org.koema.Revela.Probe").flags(gio::ApplicationFlags::NON_UNIQUE).build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let ui = crate::build(&app);
+        let photo = |i: usize| root.join(format!("cull-{i:02}.jpg"));
+        let edits_of = |i: usize| EditsFile::new(&photo(i), &data_dir()).load().unwrap().unwrap_or_default();
+        let both = gdk::ModifierType::CONTROL_MASK | gdk::ModifierType::SHIFT_MASK;
+        let shot = |window: &gtk::Window, name: &str| {
+            if let Some(png) = std::env::var_os("REVELA_PROBE_PNG_WINDOW") {
+                wait("a window with a size", Duration::from_secs(30), || window.width() > 0 && window.height() > 0);
+                settle(1500);
+                picture(window, &std::ffi::OsString::from(format!("{}-{name}.png", png.to_string_lossy().trim_end_matches(".png"))));
+            }
+        };
+        let select = |which: &[u32]| {
+            ui.library.selection.unselect_all();
+            for &i in which {
+                ui.library.selection.select_item(i, false);
+            }
+        };
+        let act = |name: &str| gio::prelude::ActionGroupExt::activate_action(&ui.window, name, None);
+        crate::show_view(&ui, true);
+        wait("the grid", Duration::from_secs(60), || ui.library.store.n_items() == 6);
+        EditsFile::new(&photo(0), &data_dir())
+            .save(&revela_ajustes::Edits { exposure: 0.5, temperature: 0.3, saturation: 0.2, ..Default::default() })
+            .unwrap();
+
+        // the shortcuts collide with no key of the window: they go on to the accelerators
+        assert_eq!(crate::on_key(&ui, gdk::Key::C, both), glib::Propagation::Proceed);
+        assert_eq!(crate::on_key(&ui, gdk::Key::V, both), glib::Propagation::Proceed);
+        // nothing copied yet: a short notice
+        select(&[1]);
+        act("paste-edits");
+        assert!(ui.library.status.text().contains("Ctrl+Shift+C"), "{}", ui.library.status.text());
+        // Ctrl+Shift+C with two photos selected asks for one
+        select(&[0, 1]);
+        act("copy-edits");
+        assert!(ui.library.status.text().contains("uma só"), "{}", ui.library.status.text());
+        // the list of sections, with the colour left out
+        select(&[0]);
+        let edits = crate::copy::source(&ui).unwrap();
+        let list = crate::copy::copy_dialog(&ui).unwrap();
+        list.present();
+        shot(&list, "copiar");
+        list.close();
+        let sections: Vec<Section> = Section::ALL.into_iter().filter(|s| s.ticked_at_first() && *s != Section::Colour).collect();
+        crate::copy::copy(&ui, edits, sections);
+
+        // paste into three photos; the notice says so, and "Desfazer" gives them back
+        select(&[1, 2, 3]);
+        act("paste-edits");
+        assert!(ui.bar.is_visible() && ui.bar_text.text().contains('3'), "{}", ui.bar_text.text());
+        for i in 1..=3 {
+            let e = edits_of(i);
+            assert_eq!((e.exposure, e.temperature), (0.5, 0.0), "photo {i}: the light came, the colour was left out");
+        }
+        assert_eq!(edits_of(4), revela_ajustes::Edits::default());
+        shot(&ui.window.clone().upcast(), "aviso");
+        crate::copy::undo_batch(&ui);
+        assert!(!ui.bar.is_visible());
+        for i in 1..=4 {
+            assert_eq!(edits_of(i), revela_ajustes::Edits::default(), "photo {i} is back as it was");
+        }
+
+        // a preset from photo 0, with the colour this time
+        select(&[0]);
+        let before = ui.presets.borrow().len();
+        let edits = crate::copy::source(&ui).unwrap();
+        let ask = crate::copy::save_preset_dialog(&ui).unwrap();
+        ask.present();
+        shot(&ask, "predefinicao");
+        ask.close();
+        crate::copy::save_preset(&ui, "Quente de teste", &edits, &[Section::Light, Section::Colour]);
+        assert_eq!(ui.presets.borrow().len(), before + 1);
+        assert_eq!(ui.looks.preset_count(), before + 1);
+        // applied to photo 4 in Revelar, one step that Ctrl+Z undoes
+        crate::open_photo(&ui, photo(4));
+        wait("the photo", Duration::from_secs(60), || ui.state.borrow().photo.is_some());
+        wait("the picture", Duration::from_secs(60), || ui.stack.visible_child_name().as_deref() == Some("foto"));
+        let at = ui.presets.borrow().iter().position(|(_, p)| p.name == "Quente de teste").unwrap();
+        crate::copy::apply_preset(&ui, at);
+        let now = ui.state.borrow().history.current().clone();
+        assert_eq!((now.exposure, now.temperature, now.saturation), (0.5, 0.3, 0.2), "the preset's sections, exact (saturation is in Colour)");
+        crate::step(&ui, true);
+        assert_eq!(*ui.state.borrow().history.current(), revela_ajustes::Edits::default());
+        crate::copy::apply_preset(&ui, at);
+        // the closed dialogs left the keyboard focus on a bar button, and "Minhas predefinições" is at the end of the column
+        gtk::prelude::GtkWindowExt::set_focus(&ui.window, None::<&gtk::Widget>);
+        let column = ui.looks.root.vadjustment();
+        wait("the column laid out", Duration::from_secs(30), || column.upper() > column.page_size());
+        column.set_value(column.upper() - column.page_size());
+        shot(&ui.window.clone().upcast(), "minhas-predefinicoes");
+        // pasted on the open photo, Ctrl+Z undoes it
+        crate::step(&ui, true);
+        crate::copy::paste(&ui);
+        assert_eq!(ui.state.borrow().history.current().exposure, 0.5);
+        crate::step(&ui, true);
+        assert_eq!(ui.state.borrow().history.current().exposure, 0.0);
+
+        // renamed in its own file, then deleted alone
+        let (file, preset) = ui.presets.borrow()[at].clone();
+        crate::copy::rename(&ui, &file, &preset, "Outro nome");
+        assert!(ui.presets.borrow().iter().any(|(f, p)| *f == file && p.name == "Outro nome"));
+        assert_eq!(ui.presets.borrow().len(), before + 1);
+        crate::copy::delete(&ui, &file);
+        assert!(!file.exists());
+        assert_eq!(ui.presets.borrow().len(), before);
+        println!("PROOF copy, paste, undo of a batch, and the presets hold");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Exporting 20 photos at once in the real window: the "Exportar 20 fotos" window, the progress in the
+    /// bar with the main loop still running, the notice at the end, each photo with its own edits, and a
+    /// second export cancelled in the middle. Pictures of the window, of the progress and of the notice
+    /// when `REVELA_PROBE_PNG_WINDOW` is set.
+    #[test]
+    #[ignore = "a proof for the script, needs a display of its own and a GPU"]
+    fn the_batch_export_flow() {
+        let root = PathBuf::from(std::env::var("REVELA_PROBE_PHOTOS").expect("REVELA_PROBE_PHOTOS"));
+        make_plain(&root, 20);
+        gtk::init().unwrap();
+        crate::theme::start();
+        crate::i18n::init();
+        let app = gtk::Application::builder().application_id("org.koema.Revela.Probe").flags(gio::ApplicationFlags::NON_UNIQUE).build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let ui = crate::build(&app);
+        let photo = |i: usize| root.join(format!("cull-{i:02}.jpg"));
+        let name = |n: &str| std::ffi::OsString::from(format!("{}-{n}.png", std::env::var("REVELA_PROBE_PNG_WINDOW").unwrap_or_default().trim_end_matches(".png")));
+        let shot = |window: &gtk::Window, n: &str| {
+            if std::env::var_os("REVELA_PROBE_PNG_WINDOW").is_some() {
+                wait("a window with a size", Duration::from_secs(30), || window.width() > 0 && window.height() > 0);
+                settle(1500);
+                picture(window, &name(n));
+            }
+        };
+        let act = |n: &str| gio::prelude::ActionGroupExt::activate_action(&ui.window, n, None);
+        crate::show_view(&ui, true);
+        wait("the grid", Duration::from_secs(60), || ui.library.store.n_items() == 20);
+        // one photo is brighter by its own edits
+        EditsFile::new(&photo(0), &data_dir()).save(&revela_ajustes::Edits { exposure: 1.0, ..Default::default() }).unwrap();
+        let mean = |p: &Path| {
+            let img = image::open(p).unwrap().into_rgb8();
+            img.pixels().map(|p| p[0] as u64 + p[1] as u64 + p[2] as u64).sum::<u64>() as f64 / (img.width() * img.height() * 3) as f64
+        };
+
+        // one photo or none: a line, no window; twenty: the window
+        ui.library.selection.unselect_all();
+        ui.library.selection.select_item(0, false);
+        act("export");
+        assert!(ui.library.status.text().contains("duas ou mais"), "{}", ui.library.status.text());
+        ui.library.selection.select_all();
+        let dialog = crate::export_dialog(&ui).expect("the window for 20 photos");
+        assert!(dialog.title().is_some_and(|t| t.contains("20")), "{:?}", dialog.title());
+        shot(&dialog, "janela");
+        dialog.close();
+
+        // the main loop keeps running: a timer ticks every 10 ms, and no gap between ticks is long
+        let ticks = Rc::new(Cell::new(0u32));
+        let last = Rc::new(Cell::new(Instant::now()));
+        let longest = Rc::new(Cell::new(Duration::ZERO));
+        let timer = {
+            let (ticks, last, longest) = (ticks.clone(), last.clone(), longest.clone());
+            glib::timeout_add_local(Duration::from_millis(10), move || {
+                longest.set(longest.get().max(last.get().elapsed()));
+                last.set(Instant::now());
+                ticks.set(ticks.get() + 1);
+                glib::ControlFlow::Continue
+            })
+        };
+        let photos: Vec<PathBuf> = ui.library.selected_items().into_iter().map(|i| i.path).collect();
+        assert_eq!(photos.len(), 20);
+        let out = root.join("saida");
+        std::fs::create_dir_all(&out).unwrap();
+        let started = Instant::now();
+        crate::batch_export::start(&ui, crate::export::Batch { photos: photos.clone(), dir: out.clone(), format: crate::export::Format::Jpeg(90), keep_gps: false }, None);
+        assert!(ui.export_bar.running() && ui.bar.is_visible());
+        let mut seen = vec![];
+        let mut shown = false;
+        wait("the export", Duration::from_secs(120), || {
+            let text = ui.bar_text.text().to_string();
+            if text.contains("Exportando") && !seen.contains(&text) {
+                seen.push(text);
+            }
+            if !shown && seen.len() >= 2 && std::env::var_os("REVELA_PROBE_PNG_WINDOW").is_some() {
+                shown = true;
+                picture(&ui.window, &name("progresso"));
+            }
+            !ui.export_bar.running()
+        });
+        println!("PROOF 20 photos exported in {:?}; the bar said {} things ({:?} ...); {} ticks, longest gap {:?}", started.elapsed(), seen.len(), seen.first(), ticks.get(), longest.get());
+        assert!(ticks.get() > 3 && longest.get() < Duration::from_secs(1), "the window answered: {} ticks, longest gap {:?}", ticks.get(), longest.get());
+        assert!(ui.bar_text.text().contains("20"), "{}", ui.bar_text.text());
+        assert!(ui.export_bar.widgets()[2].is_visible(), "Abrir pasta");
+        shot(&ui.window.clone().upcast(), "aviso");
+        let names: Vec<String> = std::fs::read_dir(&out).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
+        assert_eq!(names.len(), 20, "{names:?}");
+        assert!(names.iter().all(|n| n.ends_with("-revela.jpg")));
+        assert!(mean(&out.join("cull-00-revela.jpg")) > mean(&photo(0)) + 10.0, "the edits of photo 0 came with it");
+        println!("PROOF 20 files named -revela, photo 0 with its own edits");
+
+        // again to the same folder: nothing is overwritten, the names go on
+        crate::batch_export::start(&ui, crate::export::Batch { photos: photos.clone(), dir: out.clone(), format: crate::export::Format::Jpeg(90), keep_gps: false }, Some(1080));
+        wait("the second export", Duration::from_secs(120), || !ui.export_bar.running());
+        assert_eq!(std::fs::read_dir(&out).unwrap().count(), 40);
+        assert!(out.join("cull-05-revela-2.jpg").exists());
+
+        // cancelled in the middle: whole files only
+        let half = root.join("cancelada");
+        std::fs::create_dir_all(&half).unwrap();
+        crate::batch_export::start(&ui, crate::export::Batch { photos, dir: half.clone(), format: crate::export::Format::Png { sixteen: true }, keep_gps: false }, None);
+        wait("the second photo", Duration::from_secs(60), || ui.bar_text.text().contains("2 de 20") || !ui.export_bar.running());
+        ui.export_bar.widgets()[1].downcast_ref::<gtk::Button>().unwrap().emit_clicked();
+        wait("the end of the cancelled export", Duration::from_secs(60), || !ui.export_bar.running());
+        let files: Vec<PathBuf> = std::fs::read_dir(&half).unwrap().map(|e| e.unwrap().path()).collect();
+        assert!(!files.is_empty() && files.len() < 20, "{} files", files.len());
+        for f in &files {
+            assert!(f.extension().is_some_and(|e| e == "png"), "{f:?}");
+            image::open(f).unwrap();
+        }
+        assert!(ui.bar_text.text().contains("cancelada"), "{}", ui.bar_text.text());
+        timer.remove();
+        println!("PROOF cancelled in the middle: {} whole files left", files.len());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The Simple mode in the real window, with synthetic photos: a family and a look, the Intensity and the
+    /// four bars, then back to the Pro with every edit as it was (the curve and the crop too), Ctrl+Z across
+    /// the two modes, and the crop tool taking the window back to the Pro. Pictures of the Simple mode with a
+    /// family open and of the Pro just after, at the smallest window, when `REVELA_PROBE_PNG_WINDOW` is set.
+    #[test]
+    #[ignore = "a proof for the script, needs a display of its own and a GPU"]
+    fn the_simple_mode_flow() {
+        use crate::simple::Mode;
+        let root = PathBuf::from(std::env::var("REVELA_PROBE_PHOTOS").expect("REVELA_PROBE_PHOTOS"));
+        make_plain(&root, 3);
+        gtk::init().unwrap();
+        crate::theme::start();
+        crate::i18n::init();
+        let app = gtk::Application::builder().application_id("org.koema.Revela.Probe").flags(gio::ApplicationFlags::NON_UNIQUE).build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let ui = crate::build(&app);
+        let name = |n: &str| std::ffi::OsString::from(format!("{}-{n}.png", std::env::var("REVELA_PROBE_PNG_WINDOW").unwrap_or_default().trim_end_matches(".png")));
+        let shot = |n: &str| {
+            if std::env::var_os("REVELA_PROBE_PNG_WINDOW").is_some() {
+                let window = ui.window.clone();
+                wait("a window with a size", Duration::from_secs(30), || window.width() > 0 && window.height() > 0);
+                settle(1500);
+                picture(&window, &name(n));
+            }
+        };
+        let now = || ui.state.borrow().history.current().clone();
+        let near = |a: f32, b: f32| (a - b).abs() < 0.011;
+        // the five bars of the Simple mode are the last of the list: Intensity, Light, Contrast, Colour, Saturation
+        let bar = |n: usize| ui.sliders[ui.sliders.len() - 5 + n].scale.clone();
+        ui.window.set_default_size(1134, 768);
+
+        crate::set_mode(&ui, Mode::Pro);
+        crate::open_photo(&ui, root.join("cull-00.jpg"));
+        wait("the photo", Duration::from_secs(60), || ui.state.borrow().photo.is_some());
+        wait("the picture", Duration::from_secs(60), || ui.stack.visible_child_name().as_deref() == Some("foto"));
+        assert!(ui.left.is_visible() && ui.right.is_visible() && !ui.simple.root.is_visible());
+        // what only the Pro shows: a curve and a crop
+        let mut e = now();
+        e.curves.all = revela_ajustes::Curve(vec![[0.0, 0.0], [0.5, 0.6], [1.0, 1.0]]);
+        e.crop = revela_ajustes::Crop { rect: [0.1, 0.1, 0.8, 0.8], ..e.crop };
+        crate::changed(&ui, e);
+        crate::settle(&ui);
+
+        // Simple: no columns, a family, a look, and the bars
+        crate::set_mode(&ui, Mode::Simple);
+        assert!(!ui.left.is_visible() && !ui.right.is_visible() && ui.simple.root.is_visible());
+        assert_eq!(crate::simple::load_mode(&crate::mode_file()), Mode::Simple, "the mode is remembered");
+        assert!(!ui.simple.looks_shown());
+        let look = revela_ajustes::looks().iter().find(|l| l.family == "quente").unwrap().id.clone();
+        ui.simple.open_family("quente");
+        assert!(ui.simple.looks_shown());
+        ui.simple.click_look(&look);
+        assert_eq!(now().look.as_ref().map(|l| l.id.clone()), Some(look.clone()));
+        for (n, v) in [(0, 0.6), (1, 0.4), (2, 0.2), (3, 0.3), (4, 0.1)] {
+            bar(n).set_value(v);
+        }
+        crate::settle(&ui);
+        let e = now();
+        assert!(near(e.look.as_ref().unwrap().intensity, 0.6) && near(e.exposure, 0.4) && near(e.contrast, 0.2) && near(e.temperature, 0.3) && near(e.saturation, 0.1));
+        shot("simples-familia");
+
+        // back to the Pro: every edit as it was, and the Pro's bars show them
+        let before = now();
+        crate::set_mode(&ui, Mode::Pro);
+        assert_eq!(now(), before);
+        assert!(!before.curves.is_identity() && !before.crop.is_identity());
+        assert!(ui.left.is_visible() && ui.right.is_visible() && !ui.simple.root.is_visible());
+        assert!(near(ui.sliders[1].scale.value() as f32, 0.4), "the Pro's Exposure shows the Simple's Light");
+        shot("pro-depois");
+        crate::set_mode(&ui, Mode::Simple);
+        assert_eq!(now(), before, "and again, nothing lost");
+        assert!(near(bar(1).value() as f32, 0.4));
+
+        // a bar moved in the Simple, undone in the Pro with the same history
+        bar(1).set_value(0.9);
+        crate::settle(&ui);
+        assert!(near(now().exposure, 0.9));
+        crate::set_mode(&ui, Mode::Pro);
+        crate::step(&ui, true);
+        assert_eq!(now(), before);
+        crate::step(&ui, false);
+        assert!(near(now().exposure, 0.9));
+        crate::set_mode(&ui, Mode::Simple);
+        crate::step(&ui, true);
+        assert_eq!(now(), before, "Ctrl+Z in the Simple too");
+
+        // the crop tool is in the Pro's panel: R takes the window there
+        let no = gdk::ModifierType::empty();
+        assert_eq!(crate::on_key(&ui, gdk::Key::r, no), glib::Propagation::Stop);
+        assert!(ui.mode.get() == Mode::Pro && ui.state.borrow().cropping.is_some() && ui.right.is_visible());
+        crate::end_crop(&ui, false);
+        assert_eq!(now(), before);
+        println!("PROOF the Simple mode holds: columns off, family and look, four bars, nothing lost between the modes, the history shared, the crop back at the Pro");
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     /// The strip of Revelar and the Cull in the real window, with 50 synthetic photos and the keys only:

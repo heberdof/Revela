@@ -71,6 +71,17 @@ impl Sequence {
         }
     }
 
+    /// Takes the current photo out of the sequence (the file is untouched); the one that took its place
+    /// is current, or the new last one. False when it is the only photo left: a sequence is never empty.
+    pub fn remove_current(&mut self) -> bool {
+        if self.items.len() < 2 {
+            return false;
+        }
+        self.items.remove(self.at);
+        self.at = self.at.min(self.items.len() - 1);
+        true
+    }
+
     /// Puts `marks` on the photo at `path`, in memory only (the file is somebody else's to write).
     pub fn set_marks(&mut self, path: &Path, marks: Marks) {
         if let Some(i) = self.items.iter_mut().find(|i| i.path == path) {
@@ -165,6 +176,16 @@ mod tests {
         assert_eq!(read(0), Marks { flag: Flag::Rejected, ..Marks::default() });
         assert_eq!(read(1), Marks { stars: 4, ..Marks::default() });
         assert_eq!(read(2), Marks { stars: 2, label: Some(Label::Blue), flag: Flag::None });
+    }
+
+    #[test]
+    fn a_photo_taken_out_leaves_the_next_current_and_the_last_stays() {
+        let mut s = walk(3, 1);
+        assert!(s.remove_current());
+        assert_eq!((s.items().len(), s.current().path.to_str()), (2, Some("2.jpg")));
+        assert!(s.remove_current());
+        assert_eq!((s.items().len(), s.current().path.to_str()), (1, Some("0.jpg")));
+        assert!(!s.remove_current() && s.items().len() == 1);
     }
 
     #[test]

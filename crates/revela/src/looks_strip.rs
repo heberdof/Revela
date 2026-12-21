@@ -6,16 +6,42 @@ use gtk::gdk;
 use gtk::glib;
 use gtk::prelude::*;
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use crate::i18n::gettext;
 
-/// The thumbnails' long side, in logical pixels: our own design, two side by side in the column.
-pub const EDGE: u32 = 84;
+/// The thumbnails' long side, in logical pixels: our own design, the larger of the two places they are
+/// shown (the Simple mode's strip, 112 wide); the column of the Pro mode shows them at [`COLUMN_EDGE`].
+pub const EDGE: u32 = 112;
+
+/// The long side of a picture in the column, in logical pixels: our own design, two side by side.
+const COLUMN_EDGE: i32 = 84;
+
+/// A thumbnail as a texture.
+pub fn texture(t: &revela_render::Thumbnail) -> gdk::MemoryTexture {
+    let bytes = glib::Bytes::from(&t.pixels[..]);
+    gdk::MemoryTexture::new(t.width as i32, t.height as i32, gdk::MemoryFormat::R8g8b8a8, &bytes, t.width as usize * 4)
+}
+
+/// What the person's own presets, at the end of the column, ask of the window: each gets the index of the
+/// preset in the list given to [`LooksStrip::set_presets`].
+pub struct PresetActions {
+    pub apply: Box<dyn Fn(usize)>,
+    pub rename: Box<dyn Fn(usize)>,
+    pub delete: Box<dyn Fn(usize)>,
+}
 
 pub struct LooksStrip {
     pub root: gtk::ScrolledWindow,
+    /// "Minhas predefinições": the title and the grid of presets, hidden while there are none.
+    mine: gtk::Box,
+    mine_grid: gtk::Grid,
+    mine_pictures: RefCell<Vec<gtk::Picture>>,
+    mine_actions: Rc<PresetActions>,
+    /// The menu of a preset (right button), and the preset it is open for.
+    mine_menu: gtk::Popover,
+    mine_target: Rc<Cell<usize>>,
     /// In the order shown: `None` first, then every look.
     items: Vec<(Option<String>, gtk::ToggleButton, gtk::Picture)>,
     /// True while the code sets the look shown, so it does not count as the person's choice.
@@ -92,14 +118,14 @@ fn about(id: Option<&str>) -> String {
 impl LooksStrip {
     /// `chose` gets the look picked by the person (`None`: no look), and whether it came from
     /// browsing with the arrows (ended by [`LooksStrip::on_leave`]) rather than a click.
-    pub fn new(chose: impl Fn(Option<String>, bool) + 'static) -> LooksStrip {
+    pub fn new(chose: impl Fn(Option<String>, bool) + 'static, presets: PresetActions) -> LooksStrip {
         let grid = gtk::Grid::builder().row_spacing(4).column_spacing(8).column_homogeneous(true).build();
         grid.add_css_class("looks");
         let mut items = Vec::new();
         let mut rows: Vec<Vec<usize>> = Vec::new();
         let mut add = |grid: &gtk::Grid, id: Option<String>, name: &str, about: &str, column: i32, row: i32| {
             let picture = gtk::Picture::new();
-            picture.set_size_request(EDGE as i32, EDGE as i32 * 3 / 4);
+            picture.set_size_request(COLUMN_EDGE, COLUMN_EDGE * 3 / 4);
             picture.set_content_fit(gtk::ContentFit::Cover);
             let label = gtk::Label::new(Some(name));
             label.set_ellipsize(gtk::pango::EllipsizeMode::End);
@@ -163,14 +189,117 @@ impl LooksStrip {
                 }
             });
         }
+        let mine_grid = gtk::Grid::builder().row_spacing(4).column_spacing(8).column_homogeneous(true).build();
+        mine_grid.add_css_class("looks");
+        let mine = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        mine.append(&mine_grid);
+        mine.set_visible(false);
+        let column = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        column.append(&grid);
+        column.append(&mine);
+        // the menu of a preset: pointed at the button the right click came from
+        let mine_actions = Rc::new(presets);
+        let mine_target = Rc::new(Cell::new(0));
+        let mine_menu = gtk::Popover::new();
+        mine_menu.set_parent(&mine);
+        mine_menu.set_has_arrow(false);
+        let entries = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        for (text, run) in [(gettext("Renomear…"), 0), (gettext("Apagar…"), 1)] {
+            let b = gtk::Button::with_label(&text);
+            b.add_css_class("flat");
+            let (menu, target, actions) = (mine_menu.clone(), mine_target.clone(), mine_actions.clone());
+            b.connect_clicked(move |_| {
+                menu.popdown();
+                if run == 0 { (actions.rename)(target.get()) } else { (actions.delete)(target.get()) }
+            });
+            entries.append(&b);
+        }
+        mine_menu.set_child(Some(&entries));
         let root = gtk::ScrolledWindow::new();
         root.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
-        root.set_child(Some(&grid));
+        root.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+        root.set_child(Some(&column));
         root.set_vexpand(true);
         root.add_css_class("faixa");
-        let strip = LooksStrip { root, items, quiet, browsing, rows: Rc::new(rows) };
+        let strip = LooksStrip { root, mine, mine_grid, mine_pictures: RefCell::new(Vec::new()), mine_actions, mine_menu, mine_target, items, quiet, browsing, rows: Rc::new(rows) };
         strip.arrows();
         strip
+    }
+
+    /// The person's presets by name, after the looks; the column shows none of it when there are none.
+    /// shortcut: the arrows of the column walk the looks only; the presets are reached with Tab (Enter
+    /// applies, F2 renames, Delete deletes), and the menu key is not wired.
+    pub fn set_presets(&self, names: &[String]) {
+        while let Some(child) = self.mine_grid.first_child() {
+            self.mine_grid.remove(&child);
+        }
+        // the title inside the grid, two columns wide, as the families of looks have it: the grid then has
+        // its two columns even with one preset, and the title takes the families' style
+        let title = gtk::Label::new(Some(&gettext("Minhas predefinições")));
+        title.add_css_class("familia");
+        title.set_xalign(0.0);
+        self.mine_grid.attach(&title, 0, 0, 2, 1);
+        let mut pictures = Vec::new();
+        for (n, name) in names.iter().enumerate() {
+            let picture = gtk::Picture::new();
+            picture.set_size_request(COLUMN_EDGE, COLUMN_EDGE * 3 / 4);
+            picture.set_content_fit(gtk::ContentFit::Cover);
+            let label = gtk::Label::new(Some(name));
+            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+            label.set_max_width_chars(12);
+            label.set_xalign(0.0);
+            let inner = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            inner.append(&picture);
+            inner.append(&label);
+            let button = gtk::Button::new();
+            button.set_child(Some(&inner));
+            button.add_css_class("look");
+            button.update_property(&[gtk::accessible::Property::Label(name)]);
+            let actions = self.mine_actions.clone();
+            button.connect_clicked(move |_| (actions.apply)(n));
+            let click = gtk::GestureClick::new();
+            click.set_button(gdk::BUTTON_SECONDARY);
+            let (menu, target, button_w, parent) = (self.mine_menu.clone(), self.mine_target.clone(), button.clone(), self.mine.clone());
+            click.connect_pressed(move |_, _, x, y| {
+                target.set(n);
+                // the point clicked, in the box the menu hangs from
+                let at = button_w.compute_point(&parent, &gtk::graphene::Point::new(x as f32, y as f32)).map_or((0, 0), |p| (p.x() as i32, p.y() as i32));
+                menu.set_pointing_to(Some(&gdk::Rectangle::new(at.0, at.1, 1, 1)));
+                menu.popup();
+            });
+            button.add_controller(click);
+            let keys = gtk::EventControllerKey::new();
+            let actions = self.mine_actions.clone();
+            keys.connect_key_pressed(move |_, key, _, _| match key {
+                gdk::Key::F2 => {
+                    (actions.rename)(n);
+                    glib::Propagation::Stop
+                }
+                gdk::Key::Delete => {
+                    (actions.delete)(n);
+                    glib::Propagation::Stop
+                }
+                _ => glib::Propagation::Proceed,
+            });
+            button.add_controller(keys);
+            self.mine_grid.attach(&button, n as i32 % 2, 1 + n as i32 / 2, 1, 1);
+            pictures.push(picture);
+        }
+        *self.mine_pictures.borrow_mut() = pictures;
+        self.mine.set_visible(!names.is_empty());
+    }
+
+    /// The pictures of the presets, in the order of `set_presets`.
+    pub fn set_preset_pictures(&self, pictures: Vec<revela_render::Thumbnail>) {
+        for (picture, t) in self.mine_pictures.borrow().iter().zip(pictures) {
+            picture.set_paintable(Some(&texture(&t)));
+        }
+    }
+
+    /// How many presets the column shows.
+    #[cfg(test)]
+    pub fn preset_count(&self) -> usize {
+        self.mine_pictures.borrow().len()
     }
 
     /// The arrows move through the looks while the column has the focus.
@@ -223,9 +352,7 @@ impl LooksStrip {
 
     pub fn set_pictures(&self, pictures: Vec<revela_render::Thumbnail>) {
         for ((_, _, picture), t) in self.items.iter().zip(pictures) {
-            let bytes = glib::Bytes::from_owned(t.pixels);
-            let tex = gdk::MemoryTexture::new(t.width as i32, t.height as i32, gdk::MemoryFormat::R8g8b8a8, &bytes, t.width as usize * 4);
-            picture.set_paintable(Some(&tex));
+            picture.set_paintable(Some(&texture(&t)));
         }
     }
 

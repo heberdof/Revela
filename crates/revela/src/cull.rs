@@ -28,16 +28,35 @@ const MAX_EDGE: u32 = 3200;
 const MIN_EDGE: u32 = 1280;
 
 /// A picture made on another thread: its size and its RGBA pixels.
-type Made = (PathBuf, Option<(u32, u32, Vec<u8>)>);
+pub(crate) type Made = (PathBuf, Option<(u32, u32, Vec<u8>)>);
+
+/// Makes the picture of `path` on another thread (at most `edge` pixels on the longer side, or at its
+/// own size for `None`) and sends it to `done`. Shared by the Cull, the Compare and the Survey.
+pub(crate) fn spawn_load(path: PathBuf, edge: Option<u32>, done: async_channel::Sender<Made>) {
+    std::thread::spawn(move || {
+        let img = match edge {
+            Some(edge) => revela_abrir::thumbnail(&path, edge),
+            None => revela_abrir::full_size(&path),
+        };
+        let made = img.map(|img| {
+            let (w, h) = img.dimensions();
+            (w, h, image::DynamicImage::ImageRgb8(img).into_rgba8().into_raw())
+        });
+        let _ = done.send_blocking((path, made));
+    });
+}
+
+/// The texture of a picture made by [`spawn_load`].
+pub(crate) fn texture(w: u32, h: u32, rgba: Vec<u8>) -> gdk::Texture {
+    let bytes = glib::Bytes::from_owned(rgba);
+    gdk::MemoryTexture::new(w as i32, h as i32, gdk::MemoryFormat::R8g8b8a8, &bytes, w as usize * 4).upcast()
+}
 
 pub struct CullView {
     pub root: gtk::Box,
     picture: gtk::Picture,
     position: gtk::Label,
-    name: gtk::Label,
-    stars: gtk::Label,
-    flag: gtk::Label,
-    colour: gtk::Box,
+    marks: MarksRow,
     message: gtk::Label,
     data: PathBuf,
     seq: RefCell<Option<Sequence>>,
@@ -63,19 +82,10 @@ impl CullView {
             l
         };
         let position = label("cull-posicao");
-        let name = label("cull-nome");
-        name.set_hexpand(true);
-        name.set_xalign(0.0);
-        name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
-        let stars = label("cull-estrelas");
-        let flag = label("cull-marca");
-        let colour = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        colour.add_css_class("etiqueta-cor");
-        colour.set_valign(gtk::Align::Center);
+        let marks = MarksRow::new();
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
-        for w in [position.upcast_ref::<gtk::Widget>(), name.upcast_ref(), stars.upcast_ref(), flag.upcast_ref(), colour.upcast_ref()] {
-            row.append(w);
-        }
+        row.append(&position);
+        row.append(&marks.row);
         let message = label("cull-dica");
         message.set_xalign(0.0);
         let bar = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -95,10 +105,7 @@ impl CullView {
             root,
             picture,
             position,
-            name,
-            stars,
-            flag,
-            colour,
+            marks,
             message,
             data,
             seq: RefCell::default(),
@@ -116,11 +123,9 @@ impl CullView {
                 view.loading.borrow_mut().remove(&path);
                 match made {
                     Some((w, h, rgba)) => {
-                        let bytes = glib::Bytes::from_owned(rgba);
-                        let tex = gdk::MemoryTexture::new(w as i32, h as i32, gdk::MemoryFormat::R8g8b8a8, &bytes, w as usize * 4);
                         // a picture that came after the person moved on is dropped
                         if view.wanted().contains(&path) {
-                            view.ready.borrow_mut().insert(path, tex.upcast());
+                            view.ready.borrow_mut().insert(path, texture(w, h, rgba));
                         }
                     }
                     None => {
@@ -202,22 +207,8 @@ impl CullView {
         let Some(item) = self.current() else { return };
         let Some((n, total)) = self.place() else { return };
         self.position.set_text(&gettext("{n} de {total}").replace("{n}", &n.to_string()).replace("{total}", &total.to_string()));
-        self.name.set_text(&item.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        self.marks.set(&item);
         let m: Marks = item.marks;
-        self.stars.set_text(&format!("{}{}", "★".repeat(m.stars as usize), "☆".repeat(5 - m.stars.min(5) as usize)));
-        self.flag.set_text(&match m.flag {
-            Flag::Picked => format!("✓ {}", gettext("Escolhida")),
-            Flag::Rejected => format!("✕ {}", gettext("Rejeitada")),
-            Flag::None => String::new(),
-        });
-        self.flag.set_visible(m.flag != Flag::None);
-        for (_, name) in LABELS {
-            self.colour.remove_css_class(&format!("etq-{name}"));
-        }
-        self.colour.set_visible(m.label.is_some());
-        if let Some((_, name)) = LABELS.iter().find(|(l, _)| Some(*l) == m.label) {
-            self.colour.add_css_class(&format!("etq-{name}"));
-        }
         // a rejected photo stays in the sequence, faded as in the grid
         self.picture.set_opacity(if m.flag == Flag::Rejected { 0.5 } else { 1.0 });
         let wanted = self.wanted();
@@ -250,13 +241,63 @@ impl CullView {
         if self.ready.borrow().contains_key(&path) || self.failed.borrow().contains(&path) || !self.loading.borrow_mut().insert(path.clone()) {
             return;
         }
-        let (edge, done) = (self.edge.get(), self.done.clone());
-        std::thread::spawn(move || {
-            let made = revela_abrir::thumbnail(&path, edge).map(|img| {
-                let (w, h) = img.dimensions();
-                (w, h, image::DynamicImage::ImageRgb8(img).into_rgba8().into_raw())
-            });
-            let _ = done.send_blocking((path, made));
-        });
+        spawn_load(path, Some(self.edge.get()), self.done.clone());
     }
+}
+
+/// A photo's name and marks in one row: what the bar of the Cull, of each side of the Compare and of the
+/// Survey show of the photo they point at.
+pub(crate) struct MarksRow {
+    pub row: gtk::Box,
+    name: gtk::Label,
+    stars: gtk::Label,
+    flag: gtk::Label,
+    colour: gtk::Box,
+}
+
+impl MarksRow {
+    pub fn new() -> MarksRow {
+        let label = |class: &str| {
+            let l = gtk::Label::new(None);
+            l.add_css_class(class);
+            l
+        };
+        let name = label("cull-nome");
+        name.set_hexpand(true);
+        name.set_xalign(0.0);
+        name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        let (stars, flag) = (label("cull-estrelas"), label("cull-marca"));
+        let colour = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        colour.add_css_class("etiqueta-cor");
+        colour.set_valign(gtk::Align::Center);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
+        row.set_hexpand(true);
+        for w in [name.upcast_ref::<gtk::Widget>(), stars.upcast_ref(), flag.upcast_ref(), colour.upcast_ref()] {
+            row.append(w);
+        }
+        MarksRow { row, name, stars, flag, colour }
+    }
+
+    pub fn set(&self, item: &Item) {
+        self.name.set_text(&item.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        let m: Marks = item.marks;
+        self.stars.set_text(&stars_text(m.stars));
+        self.flag.set_text(&match m.flag {
+            Flag::Picked => format!("✓ {}", gettext("Escolhida")),
+            Flag::Rejected => format!("✕ {}", gettext("Rejeitada")),
+            Flag::None => String::new(),
+        });
+        self.flag.set_visible(m.flag != Flag::None);
+        for (_, name) in LABELS {
+            self.colour.remove_css_class(&format!("etq-{name}"));
+        }
+        self.colour.set_visible(m.label.is_some());
+        if let Some((_, name)) = LABELS.iter().find(|(l, _)| Some(*l) == m.label) {
+            self.colour.add_css_class(&format!("etq-{name}"));
+        }
+    }
+}
+
+pub(crate) fn stars_text(n: u8) -> String {
+    format!("{}{}", "★".repeat(n as usize), "☆".repeat(5 - n.min(5) as usize))
 }

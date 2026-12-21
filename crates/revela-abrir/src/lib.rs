@@ -171,6 +171,13 @@ pub fn capture_time(path: &Path) -> Option<i64> {
     }
 }
 
+/// True when an embedded preview has the size of the camera's frame: its longer side is at least 90% of
+/// the frame's, which counts the masked margins (a few percent; our own design). Not the case for the
+/// small previews many cameras embed, which would show at 100% a fraction of the photo's detail.
+fn preview_is_whole(preview: (u32, u32), frame: (u32, u32)) -> bool {
+    preview.0.max(preview.1) as u64 * 10 >= frame.0.max(frame.1) as u64 * 9
+}
+
 fn is_heif(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("heic") || e.eq_ignore_ascii_case("heif"))
 }
@@ -179,6 +186,17 @@ fn is_heif(path: &Path) -> bool {
 /// the embedded preview of a RAW file (developed, when it has none), the decoded file for the
 /// rest. Not colour-managed: the thumbnail is a pointer to the photo, not a proof of it.
 pub fn thumbnail(path: &Path, edge: u32) -> Option<image::RgbImage> {
+    upright(path, Some(edge))
+}
+
+/// The picture of [`thumbnail`] at its own size, never reduced or enlarged: for zooming to 100%. For a
+/// RAW file it is the embedded preview when that has the size of the camera's frame, and the developed
+/// frame when the preview is smaller (a 100% of a small preview would not be the photo's 100%).
+pub fn full_size(path: &Path) -> Option<image::RgbImage> {
+    upright(path, None)
+}
+
+fn upright(path: &Path, edge: Option<u32>) -> Option<image::RgbImage> {
     use image::ImageDecoder;
     let (small, orientation) = match kind_of(path)? {
         Kind::Raw => {
@@ -192,8 +210,8 @@ pub fn thumbnail(path: &Path, edge: u32) -> Option<image::RgbImage> {
                 // The preview's own tag when it has one, else the RAW's. shortcut: a preview
                 // already turned upright with no tag, in a RAW that says it is on its side,
                 // would turn twice; compare the sizes if a camera does that.
-                Some((img, tag)) => (img, if tag > 1 { tag } else { raw.metadata().orientation as u8 }),
-                None => {
+                Some((img, tag)) if edge.is_some() || preview_is_whole((img.width(), img.height()), (raw.frame_info().width, raw.frame_info().height)) => (img, if tag > 1 { tag } else { raw.metadata().orientation as u8 }),
+                _ => {
                     let frame = raw.decode(flashraw::DecodeOptions::new(flashraw::OutputFormat::Rgba8)).ok()?;
                     let img = image::RgbaImage::from_raw(frame.width(), frame.height(), frame.as_u8()?.to_vec())?;
                     (image::DynamicImage::ImageRgba8(img), 1)
@@ -207,13 +225,16 @@ pub fn thumbnail(path: &Path, edge: u32) -> Option<image::RgbImage> {
             (image::DynamicImage::from_decoder(d).ok()?, tag)
         }
     };
-    let mut small = small.thumbnail(edge, edge);
+    let mut small = match edge {
+        Some(edge) => small.thumbnail(edge, edge),
+        None => small,
+    };
     small.apply_orientation(image::metadata::Orientation::from_exif(orientation).unwrap_or(image::metadata::Orientation::NoTransforms));
     Some(small.into_rgb8())
 }
 
 /// libheif turns the picture upright while decoding.
-fn heif_thumbnail(path: &Path, edge: u32) -> Option<image::RgbImage> {
+fn heif_thumbnail(path: &Path, edge: Option<u32>) -> Option<image::RgbImage> {
     use libheif_rs::{ColorSpace, HeifContext, LibHeif, RgbChroma};
     let ctx = HeifContext::read_from_file(path.to_str()?).ok()?;
     let handle = ctx.primary_image_handle().ok()?;
@@ -225,7 +246,10 @@ fn heif_thumbnail(path: &Path, edge: u32) -> Option<image::RgbImage> {
         rgb.extend_from_slice(&row[..w * 3]);
     }
     let full = image::RgbImage::from_raw(w as u32, h as u32, rgb)?;
-    Some(image::DynamicImage::ImageRgb8(full).thumbnail(edge, edge).into_rgb8())
+    Some(match edge {
+        Some(edge) => image::DynamicImage::ImageRgb8(full).thumbnail(edge, edge).into_rgb8(),
+        None => full,
+    })
 }
 
 /// Display-encoded RGB in its own profile (sRGB without one) to linear light in Rec. 2020
@@ -257,6 +281,14 @@ fn srgb_to_linear(v: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_preview_is_whole_when_it_has_the_size_of_the_frame() {
+        // a frame of 6288 x 4056 with its masked margins: the full-size preview and a 1620 x 1080 one
+        assert!(preview_is_whole((6000, 4000), (6288, 4056)));
+        assert!(!preview_is_whole((1620, 1080), (6288, 4056)));
+        assert!(preview_is_whole((4000, 6000), (4056, 6288)), "turned or not");
+    }
 
     fn temp(name: &str) -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("revela-abrir-{}", std::process::id()));
