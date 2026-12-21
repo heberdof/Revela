@@ -17,7 +17,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       libgraphene-1.0-dev libxkbcommon-dev libdrm-dev libegl-dev libgl-dev libgles-dev \
       libx11-dev libxext-dev libxi-dev libxrandr-dev libxcursor-dev libxdamage-dev libxfixes-dev \
       libxinerama-dev libxrender-dev libxcb1-dev libxcb-render0-dev libxcb-shm0-dev \
-      libheif-dev libheif-plugin-libde265 liblcms2-dev \
+      libheif-dev libheif-plugin-libde265 \
       adwaita-icon-theme hicolor-icon-theme \
     && rm -rf /var/lib/apt/lists/*
 

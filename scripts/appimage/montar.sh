@@ -15,7 +15,8 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' /src/Cargo.toml | head -1)
 work=$(mktemp -d)
 cp -a /src/. "$work/src"
 cd "$work/src"
-CARGO_TARGET_DIR="$work/target" cargo build --release --locked -p revela
+# Little CMS from the copy inside lcms2-sys, built in: the AppImage then carries no liblcms2 of its own
+LCMS2_STATIC=1 CARGO_TARGET_DIR="$work/target" cargo build --release --locked -p revela
 
 app="$work/Revela.AppDir"
 heif=/usr/lib/x86_64-linux-gnu/libheif/plugins
@@ -73,7 +74,8 @@ for name, version in sorted(built):
     folder = folders[0]
     with open(os.path.join(folder, "Cargo.toml"), "rb") as f:
         expression = tomllib.load(f).get("package", {}).get("license", "")
-    texts = [f for pattern in ("LICENSE*", "LICENCE*", "COPYING*", "NOTICE*", "UNLICENSE*", "license*")
+    # vendor/: the licence of C code a crate builds in, as lcms2-sys does with Little CMS
+    texts = [f for pattern in ("LICENSE*", "LICENCE*", "COPYING*", "NOTICE*", "UNLICENSE*", "license*", "vendor/LICENSE*")
              for f in glob.glob(os.path.join(folder, pattern)) if os.path.isfile(f)]
     target = os.path.join(out, name + "-" + version[1:])
     os.makedirs(target, exist_ok=True)
