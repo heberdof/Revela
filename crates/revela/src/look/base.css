@@ -1,0 +1,210 @@
+/* Revela carries its own copy (copied from Onda's `look/base.css`) of the look of KoemaOS windows: the base of the Koema settings
+ * panel's sheet (title bar, window controls, side bar, buttons, sliders, tooltips). Written to stand
+ * alone; the palette names are defined above it from the scheme in force. */
+
+.revela {
+  background: @koema_background;
+  color: @koema_text;
+  font-family: Inter, sans-serif;
+  font-size: 14px;
+}
+
+/* the window's one title bar, in the palette, as tall as the title bar the KoemaOS compositor draws on other windows */
+.revela headerbar {
+  min-height: 32px;
+  /* none: the close button ends at the window's edge, as in the compositor's own bar, and GTK's own space
+   * at the left puts the title where the compositor puts its */
+  padding: 0;
+  background: @koema_background;
+  color: @koema_text;
+  border-bottom: 1px solid @koema_border;
+  box-shadow: none;
+}
+
+.revela headerbar .title {
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* the window controls as the KoemaOS compositor draws them: buttons of 46 x 32, square and flat,
+ * that light up when the pointer is on them, with icons of lines 1 px thick in a square of 10; the
+ * close one red, its cross white. The colours are the compositor's (@koema_button_*, @koema_close_*,
+ * from its Frame). GTK's own icon goes and the icon is drawn here. */
+.revela headerbar windowcontrols {
+  margin: 0;
+  border-spacing: 0;
+}
+
+.revela headerbar windowcontrols > button {
+  min-width: 46px;
+  min-height: 32px;
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: none;
+  color: @koema_text;
+}
+
+/* GTK's theme pads the last one at the right, which would take it off the window's edge */
+.revela headerbar windowcontrols.end > button:last-child {
+  padding: 0;
+}
+
+.revela headerbar:backdrop windowcontrols > button {
+  color: @koema_dimmed;
+}
+
+.revela headerbar windowcontrols > button:hover {
+  background-color: @koema_button_hover;
+}
+
+.revela headerbar windowcontrols > button:active {
+  background-color: @koema_button_pressed;
+}
+
+.revela headerbar windowcontrols > button.close:hover {
+  background-color: @koema_close_hover;
+  color: @koema_close_icon;
+}
+
+.revela headerbar windowcontrols > button.close:active {
+  background-color: @koema_close_pressed;
+  color: @koema_close_icon;
+}
+
+.revela headerbar windowcontrols > button > image {
+  /* GTK's own icon is kept out of sight, the icons are drawn on the button */
+  opacity: 0;
+  -gtk-icon-size: 1px;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+}
+
+/* The icons: lines of 1 px in a square of 10 at 18, 11 of the button, as the compositor draws them.
+ * One layer for each line, a stripe of the colour of the button; background-position is
+ * the line's place and background-size its length. Each rule also names the hovered and the
+ * pressed button: the rule for every button clears the image in those states. */
+.revela headerbar windowcontrols > button.minimize,
+.revela headerbar windowcontrols > button.minimize:hover,
+.revela headerbar windowcontrols > button.minimize:active,
+.revela headerbar windowcontrols > button.maximize,
+.revela headerbar windowcontrols > button.maximize:hover,
+.revela headerbar windowcontrols > button.maximize:active,
+.revela headerbar windowcontrols > button.close,
+.revela headerbar windowcontrols > button.close:hover,
+.revela headerbar windowcontrols > button.close:active {
+  background-repeat: no-repeat;
+}
+
+/* minimise: a line of 10 */
+.revela headerbar windowcontrols > button.minimize,
+.revela headerbar windowcontrols > button.minimize:hover,
+.revela headerbar windowcontrols > button.minimize:active {
+  background-image: linear-gradient(currentColor, currentColor);
+  background-size: 10px 1px;
+  background-position: 18px 15px;
+}
+
+/* maximise: a square of 10 */
+.revela headerbar windowcontrols > button.maximize,
+.revela headerbar windowcontrols > button.maximize:hover,
+.revela headerbar windowcontrols > button.maximize:active {
+  background-image:
+    linear-gradient(currentColor, currentColor), linear-gradient(currentColor, currentColor),
+    linear-gradient(currentColor, currentColor), linear-gradient(currentColor, currentColor);
+  background-size: 10px 1px, 10px 1px, 1px 10px, 1px 10px;
+  background-position: 18px 11px, 18px 20px, 18px 11px, 27px 11px;
+}
+
+/* restore, when the window is maximised: a square of 8 and the corner of another behind it */
+.revela.maximized headerbar windowcontrols > button.maximize,
+.revela.maximized headerbar windowcontrols > button.maximize:hover,
+.revela.maximized headerbar windowcontrols > button.maximize:active {
+  background-image:
+    linear-gradient(currentColor, currentColor), linear-gradient(currentColor, currentColor),
+    linear-gradient(currentColor, currentColor), linear-gradient(currentColor, currentColor),
+    linear-gradient(currentColor, currentColor), linear-gradient(currentColor, currentColor),
+    linear-gradient(currentColor, currentColor), linear-gradient(currentColor, currentColor);
+  background-size: 8px 1px, 8px 1px, 1px 8px, 1px 8px, 1px 3px, 8px 1px, 1px 8px, 3px 1px;
+  background-position: 18px 13px, 18px 20px, 18px 13px, 25px 13px, 20px 11px, 20px 11px, 27px 11px,
+    25px 18px;
+}
+
+/* close: two diagonals across the square, as gradients that are a line of 1 px along its corners */
+.revela headerbar windowcontrols > button.close,
+.revela headerbar windowcontrols > button.close:hover,
+.revela headerbar windowcontrols > button.close:active {
+  background-image:
+    linear-gradient(to bottom right, transparent 6.07px, currentColor 7.07px, transparent 8.07px),
+    linear-gradient(to bottom left, transparent 6.07px, currentColor 7.07px, transparent 8.07px);
+  background-size: 10px 10px, 10px 10px;
+  background-position: 18px 11px, 18px 11px;
+}
+
+/* a card: the identity's corner and its card shadow */
+.revela .card {
+  padding: 16px;
+  border-radius: 8px;
+  border: 1px solid @koema_border;
+  background: @koema_card;
+  /* the identity's card shadow: 0 2px 4px at 10% of the night blue */
+  box-shadow: 0 2px 4px rgba(11, 30, 54, 0.10);
+}
+
+/* the controls, one look for each kind on every page */
+.revela button {
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid @koema_border;
+  background: alpha(@koema_text, 0.04);
+  background-image: none;
+  box-shadow: none;
+  color: @koema_text;
+}
+
+.revela button:hover {
+  background: alpha(@koema_text, 0.09);
+}
+
+.revela button.flat {
+  background: none;
+  border-color: transparent;
+}
+
+.revela button.flat:hover {
+  background: alpha(@koema_text, 0.09);
+}
+
+.revela button,
+.revela dropdown > button,
+.revela colorbutton > button {
+  border-radius: 4px;
+}
+
+.revela dropdown {
+  min-width: 168px;
+}
+
+/* the tooltips, as the KoemaOS shell's, in this palette: the
+ * background opaque, a line of 1 px, corners of 8, the card's shadow, text of 12 px. A tooltip is
+ * a surface of its own, outside the window's class, so this rule does not start at it; the margin
+ * is the shadow's room, which would be cut off in a rectangle without it */
+tooltip {
+  margin: 6px;
+  border: 1px solid @koema_border;
+  border-radius: 8px;
+  background: @koema_background;
+  color: @koema_text;
+  box-shadow: 0 2px 4px rgba(11, 30, 54, 0.10);
+  font-family: Inter, sans-serif;
+  font-size: 12px;
+}
+
+tooltip label {
+  color: inherit;
+}
+

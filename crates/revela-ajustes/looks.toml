@@ -1,0 +1,579 @@
+# The looks Revela brings, by family. Each look's `edits` table has the same keys as an edits file;
+# what it leaves out stays at the default. A look may set tone and colour only (see looks.rs).
+# Its name is Portuguese and translated through the catalogue. The values are our own design.
+
+# Clássico: everyday colour, the photo as it was but a little better made. Ideas from colour
+# negative films for daily use, which their makers describe as natural colour with moderate
+# contrast; the values are ours.
+
+[[look]]
+id = "classico-natural"
+name = "Natural"
+family = "classico"
+[look.edits]
+contrast = 0.12
+vibrance = 0.18
+[look.edits.curves]
+all = [[0.0, 0.0], [0.25, 0.23], [0.75, 0.77], [1.0, 1.0]]
+
+[[look]]
+id = "classico-retrato"
+name = "Retrato"
+family = "classico"
+[look.edits]
+contrast = -0.06
+highlights = -0.15
+shadows = 0.1
+temperature = 0.06
+vibrance = 0.1
+[look.edits.hsl]
+saturation = [0.0, -0.12, -0.05, 0.0, 0.0, 0.0, 0.0, 0.0]
+luminance = [0.0, 0.12, 0.05, 0.0, 0.0, 0.0, 0.0, 0.0]
+[look.edits.curves]
+all = [[0.0, 0.02], [0.5, 0.51], [1.0, 0.98]]
+
+[[look]]
+id = "classico-vivo"
+name = "Vivo"
+family = "classico"
+[look.edits]
+contrast = 0.18
+vibrance = 0.35
+saturation = 0.08
+blacks = -0.1
+[look.edits.hsl]
+saturation = [0.05, 0.0, 0.05, 0.1, 0.1, 0.15, 0.05, 0.0]
+luminance = [0.0, 0.0, 0.0, 0.0, 0.0, -0.1, 0.0, 0.0]
+
+[[look]]
+id = "classico-papel"
+name = "Papel"
+family = "classico"
+[look.edits]
+contrast = 0.05
+saturation = -0.12
+[look.edits.curves]
+all = [[0.0, 0.03], [0.2, 0.18], [0.8, 0.82], [1.0, 0.97]]
+[look.edits.grading.shadows]
+hue = 230.0
+strength = 0.25
+[look.edits.grading.highlights]
+hue = 70.0
+strength = 0.22
+
+# Quente: warm light and warm prints, from soft honey to late sun, clay and strong market colour.
+# The values were found by measuring, on our test photos, the change each look should make, and
+# fitting our controls to it; the numbers are ours.
+
+[[look]]
+id = "quente-mel"
+name = "Mel"
+family = "quente"
+[look.edits]
+temperature = 0.175
+tint = -0.067
+saturation = 0.038
+vibrance = -0.049
+[look.edits.curves]
+all = [[0.0, 0.024], [0.25, 0.276], [0.5, 0.53], [0.75, 0.761], [1.0, 0.985]]
+[look.edits.hsl]
+saturation = [0.0, -0.04, -0.124, -0.104, -0.013, -0.146, -0.081, -0.085]
+luminance = [-0.012, -0.151, 0.01, -0.152, 0.057, -0.063, 0.044, 0.0]
+[look.edits.grading.shadows]
+hue = 336.0
+strength = 0.137
+[look.edits.grading.highlights]
+hue = 179.0
+strength = 0.067
+
+[[look]]
+id = "quente-verao"
+name = "Verão"
+family = "quente"
+[look.edits]
+temperature = 0.216
+tint = -0.049
+saturation = 0.017
+vibrance = 0.019
+[look.edits.curves]
+all = [[0.0, 0.019], [0.25, 0.263], [0.5, 0.537], [0.75, 0.772], [1.0, 0.993]]
+[look.edits.hsl]
+saturation = [0.142, 0.0, -0.016, -0.015, 0.0, -0.015, 0.0, 0.0]
+luminance = [-0.023, -0.127, 0.016, -0.12, 0.006, -0.087, 0.036, 0.069]
+[look.edits.grading.shadows]
+hue = 66.0
+strength = 0.071
+[look.edits.grading.highlights]
+hue = 179.0
+strength = 0.13
+
+[[look]]
+id = "quente-barro"
+name = "Barro"
+family = "quente"
+[look.edits]
+temperature = 0.249
+tint = -0.061
+saturation = -0.078
+vibrance = -0.027
+[look.edits.curves]
+all = [[0.0, 0.018], [0.25, 0.222], [0.5, 0.493], [0.75, 0.745], [1.0, 0.919]]
+[look.edits.hsl]
+saturation = [0.114, 0.044, -0.039, 0.022, 0.008, -0.097, -0.048, -0.066]
+luminance = [0.014, 0.061, -0.119, -0.129, 0.103, -0.07, -0.017, 0.03]
+[look.edits.grading.shadows]
+hue = 17.0
+strength = 0.123
+[look.edits.grading.highlights]
+hue = 150.0
+strength = 0.124
+
+[[look]]
+id = "quente-feira"
+name = "Feira"
+family = "quente"
+[look.edits]
+tint = -0.01
+saturation = 0.036
+vibrance = 0.099
+[look.edits.curves]
+all = [[0.0, 0.003], [0.25, 0.218], [0.5, 0.482], [0.75, 0.747], [1.0, 0.954]]
+[look.edits.hsl]
+saturation = [0.086, 0.071, -0.007, 0.019, 0.119, -0.008, 0.037, 0.0]
+luminance = [0.017, -0.036, 0.08, -0.01, 0.025, -0.025, -0.072, -0.096]
+[look.edits.grading.shadows]
+hue = 323.0
+strength = 0.04
+[look.edits.grading.highlights]
+hue = 102.0
+strength = 0.072
+
+# Frio: cool light, from a crisp clear winter to fresh greens, mist and frost.
+# Inverno and Mata were found by measuring, on our test photos, the change each look should make,
+# and fitting our controls to it; Bruma and Geada were drawn by hand. The numbers are ours.
+
+[[look]]
+id = "frio-inverno"
+name = "Inverno"
+family = "frio"
+[look.edits]
+temperature = -0.096
+tint = 0.069
+saturation = 0.013
+vibrance = 0.115
+[look.edits.curves]
+all = [[0.0, 0.013], [0.25, 0.229], [0.5, 0.502], [0.75, 0.775], [1.0, 1.0]]
+[look.edits.hsl]
+saturation = [0.006, 0.036, -0.102, 0.024, 0.122, -0.015, 0.046, -0.096]
+luminance = [-0.04, 0.047, 0.031, -0.017, -0.097, 0.04, 0.025, 0.057]
+[look.edits.grading.shadows]
+hue = 284.0
+strength = 0.132
+[look.edits.grading.highlights]
+hue = 104.0
+strength = 0.071
+
+[[look]]
+id = "frio-mata"
+name = "Mata"
+family = "frio"
+[look.edits]
+temperature = 0.103
+tint = -0.195
+saturation = -0.034
+vibrance = 0.034
+[look.edits.curves]
+all = [[0.0, 0.013], [0.25, 0.254], [0.5, 0.51], [0.75, 0.762], [1.0, 0.991]]
+[look.edits.hsl]
+saturation = [-0.032, 0.037, -0.115, -0.186, -0.032, -0.103, -0.104, -0.127]
+luminance = [-0.011, 0.006, -0.013, -0.01, 0.013, 0.07, 0.015, 0.026]
+[look.edits.grading.shadows]
+hue = 257.0
+strength = 0.052
+[look.edits.grading.highlights]
+hue = 300.0
+strength = 0.073
+
+[[look]]
+id = "frio-bruma"
+name = "Bruma"
+family = "frio"
+[look.edits]
+contrast = -0.08
+saturation = -0.22
+temperature = -0.2
+blacks = 0.05
+[look.edits.curves]
+all = [[0.0, 0.04], [0.5, 0.5], [1.0, 0.98]]
+[look.edits.grading.shadows]
+hue = 240.0
+strength = 0.35
+[look.edits.grading.highlights]
+hue = 200.0
+strength = 0.15
+
+[[look]]
+id = "frio-geada"
+name = "Geada"
+family = "frio"
+[look.edits]
+contrast = 0.1
+highlights = -0.1
+temperature = -0.12
+tint = 0.05
+vibrance = -0.1
+[look.edits.curves]
+all = [[0.0, 0.0], [0.25, 0.22], [0.75, 0.8], [1.0, 1.0]]
+[look.edits.hsl]
+saturation = [-0.1, -0.2, -0.1, -0.1, 0.15, 0.1, 0.05, 0.0]
+luminance = [0.0, 0.05, 0.0, 0.0, 0.1, 0.1, 0.0, 0.0]
+[look.edits.grading.shadows]
+hue = 270.0
+strength = 0.4
+[look.edits.grading.highlights]
+hue = 190.0
+strength = 0.3
+
+# Desbotado: faded prints, with lifted blacks and quiet colour: pastel and matte, sun-yellowed,
+# old tape, an album print gone magenta. Algodão was found by measuring, on our test photos, the
+# change it should make, and fitting our controls to it; Poeira, Fita velha and Álbum were drawn by
+# hand. The numbers are ours.
+
+[[look]]
+id = "desbotado-algodao"
+name = "Algodão"
+family = "desbotado"
+[look.edits]
+temperature = 0.057
+tint = 0.063
+saturation = -0.036
+vibrance = -0.037
+[look.edits.curves]
+all = [[0.0, 0.082], [0.25, 0.309], [0.5, 0.519], [0.75, 0.734], [1.0, 0.935]]
+[look.edits.hsl]
+saturation = [-0.098, -0.068, -0.084, -0.012, 0.018, -0.061, -0.062, -0.085]
+luminance = [0.074, -0.086, 0.185, -0.193, 0.271, 0.088, 0.151, 0.117]
+[look.edits.grading.shadows]
+hue = 231.0
+strength = 0.344
+[look.edits.grading.highlights]
+hue = 194.0
+strength = 0.081
+
+[[look]]
+id = "desbotado-poeira"
+name = "Poeira"
+family = "desbotado"
+[look.edits]
+contrast = -0.1
+saturation = -0.15
+temperature = 0.18
+blacks = 0.1
+[look.edits.curves]
+all = [[0.0, 0.08], [0.5, 0.52], [1.0, 0.94]]
+[look.edits.grading.shadows]
+hue = 40.0
+strength = 0.3
+[look.edits.grading.highlights]
+hue = 80.0
+strength = 0.3
+
+[[look]]
+id = "desbotado-fita-velha"
+name = "Fita velha"
+family = "desbotado"
+[look.edits]
+contrast = -0.05
+saturation = -0.1
+tint = -0.1
+[look.edits.curves]
+red = [[0.0, 0.03], [1.0, 0.97]]
+green = [[0.0, 0.07], [1.0, 0.95]]
+blue = [[0.0, 0.1], [1.0, 0.9]]
+all = [[0.0, 0.03], [0.5, 0.5], [1.0, 0.97]]
+[look.edits.grading.shadows]
+hue = 175.0
+strength = 0.3
+[look.edits.grading.highlights]
+hue = 350.0
+strength = 0.25
+
+[[look]]
+id = "desbotado-album"
+name = "Álbum"
+family = "desbotado"
+[look.edits]
+contrast = -0.1
+saturation = -0.25
+temperature = 0.05
+tint = 0.12
+[look.edits.curves]
+all = [[0.0, 0.08], [0.5, 0.52], [1.0, 0.93]]
+red = [[0.0, 0.04], [1.0, 1.0]]
+[look.edits.grading.shadows]
+hue = 10.0
+strength = 0.2
+[look.edits.grading.highlights]
+hue = 60.0
+strength = 0.1
+
+# Cinema: colour as films grade it: teal shadows with warm skin, sickly green tension, golden period
+# warmth, cold steel. Estreia was found by measuring, on our test photos, the change it should make,
+# and fitting our controls to it; Tensão, Época and Aço were drawn by hand. The numbers are ours.
+
+[[look]]
+id = "cinema-estreia"
+name = "Estreia"
+family = "cinema"
+[look.edits]
+temperature = -0.006
+tint = 0.027
+saturation = 0.01
+vibrance = 0.08
+[look.edits.curves]
+all = [[0.0, 0.014], [0.25, 0.202], [0.5, 0.474], [0.75, 0.756], [1.0, 0.922]]
+[look.edits.hsl]
+saturation = [0.009, 0.0, -0.101, 0.053, 0.259, -0.039, 0.005, -0.085]
+luminance = [0.042, 0.081, 0.093, -0.038, 0.034, 0.034, 0.016, -0.219]
+[look.edits.grading.shadows]
+hue = 285.0
+strength = 0.176
+[look.edits.grading.highlights]
+hue = 120.0
+strength = 0.114
+
+[[look]]
+id = "cinema-tensao"
+name = "Tensão"
+family = "cinema"
+[look.edits]
+contrast = 0.22
+saturation = -0.25
+blacks = -0.1
+tint = -0.15
+temperature = 0.05
+[look.edits.hsl]
+saturation = [0.0, 0.0, 0.0, 0.1, -0.1, -0.3, -0.2, -0.3]
+hue = [0.0, 0.0, -0.4, 0.0, 0.0, 0.0, 0.0, 0.0]
+[look.edits.grading.shadows]
+hue = 150.0
+strength = 0.8
+[look.edits.grading.midtones]
+hue = 115.0
+strength = 0.3
+[look.edits.grading.highlights]
+hue = 95.0
+strength = 0.4
+
+[[look]]
+id = "cinema-epoca"
+name = "Época"
+family = "cinema"
+[look.edits]
+contrast = 0.1
+temperature = 0.1
+saturation = -0.1
+highlights = -0.15
+[look.edits.curves]
+all = [[0.0, 0.03], [0.3, 0.27], [0.75, 0.78], [1.0, 0.98]]
+[look.edits.hsl]
+saturation = [0.0, 0.1, 0.1, -0.2, -0.3, -0.2, -0.1, 0.0]
+[look.edits.grading.shadows]
+hue = 20.0
+strength = 0.35
+[look.edits.grading.highlights]
+hue = 75.0
+strength = 0.4
+[look.edits.grading]
+balance = -0.1
+
+[[look]]
+id = "cinema-aco"
+name = "Aço"
+family = "cinema"
+[look.edits]
+contrast = 0.3
+saturation = -0.45
+blacks = -0.12
+highlights = -0.1
+[look.edits.grading.shadows]
+hue = 225.0
+strength = 0.15
+[look.edits.grading.highlights]
+hue = 60.0
+strength = 0.1
+
+# Noite: night and low light: blue small hours, neon signs, orange street lamps, green and magenta.
+# Madrugada, Letreiro and Rua were found by measuring, on our test photos, the change each should
+# make, and fitting our controls to it; Esmeralda was drawn by hand. The numbers are ours.
+
+[[look]]
+id = "noite-madrugada"
+name = "Madrugada"
+family = "noite"
+[look.edits]
+temperature = -0.02
+tint = 0.174
+saturation = -0.046
+vibrance = 0.092
+[look.edits.curves]
+all = [[0.0, 0.016], [0.25, 0.188], [0.5, 0.442], [0.75, 0.711], [1.0, 0.91]]
+[look.edits.hsl]
+saturation = [0.07, 0.061, -0.21, -0.121, 0.251, -0.105, -0.035, -0.166]
+luminance = [0.0, 0.069, -0.055, 0.087, -0.131, 0.1, 0.164, 0.091]
+[look.edits.grading.shadows]
+hue = 260.0
+strength = 0.167
+[look.edits.grading.highlights]
+hue = 133.0
+strength = 0.218
+
+[[look]]
+id = "noite-letreiro"
+name = "Letreiro"
+family = "noite"
+[look.edits]
+temperature = -0.021
+tint = 0.081
+saturation = 0.044
+vibrance = 0.224
+[look.edits.curves]
+all = [[0.0, 0.012], [0.25, 0.136], [0.5, 0.398], [0.75, 0.667], [1.0, 0.877]]
+[look.edits.hsl]
+saturation = [0.109, 0.0, -0.17, 0.139, -0.017, -0.074, -0.091, -0.172]
+luminance = [0.055, 0.264, -0.043, 0.092, 0.091, -0.065, 0.215, -0.264]
+[look.edits.grading.shadows]
+hue = 252.0
+strength = 0.154
+[look.edits.grading.highlights]
+hue = 111.0
+strength = 0.191
+
+[[look]]
+id = "noite-rua"
+name = "Rua"
+family = "noite"
+[look.edits]
+temperature = 0.068
+tint = 0.034
+saturation = -0.01
+vibrance = 0.041
+[look.edits.curves]
+all = [[0.0, 0.0], [0.25, 0.152], [0.5, 0.396], [0.75, 0.666], [1.0, 0.851]]
+[look.edits.hsl]
+saturation = [0.048, 0.042, -0.138, 0.077, 0.109, -0.056, -0.095, -0.107]
+luminance = [0.086, 0.267, -0.023, 0.145, 0.078, -0.006, 0.135, -0.07]
+[look.edits.grading.shadows]
+hue = 270.0
+strength = 0.122
+[look.edits.grading.highlights]
+hue = 126.0
+strength = 0.208
+
+[[look]]
+id = "noite-esmeralda"
+name = "Esmeralda"
+family = "noite"
+[look.edits]
+contrast = 0.22
+saturation = 0.1
+blacks = -0.12
+highlights = -0.2
+temperature = -0.1
+[look.edits.curves]
+all = [[0.0, 0.0], [0.25, 0.2], [0.6, 0.55], [1.0, 0.95]]
+[look.edits.hsl]
+luminance = [0.0, 0.0, 0.0, -0.2, -0.1, -0.2, 0.0, 0.0]
+[look.edits.grading.shadows]
+hue = 175.0
+strength = 0.9
+[look.edits.grading.midtones]
+hue = 250.0
+strength = 0.3
+[look.edits.grading.highlights]
+hue = 320.0
+strength = 0.4
+[look.edits.grading]
+balance = 0.2
+
+# Preto e branco: black and white, with the HSL luminance bands as colour filters, the way coloured
+# filters work on black-and-white film: soft graphite, hard charcoal, a red filter's dark sky, a
+# yellow-green filter with a light warm tone. Grafite and Carvão were found by measuring, on our test
+# photos, the change each should make, taken whole, and fitting our controls to it; Céu escuro and
+# Âmbar were drawn by hand. The numbers are ours.
+
+[[look]]
+id = "preto-e-branco-grafite"
+name = "Grafite"
+family = "preto-e-branco"
+[look.edits]
+temperature = -0.029
+tint = 0.117
+saturation = -0.153
+vibrance = 0.185
+monochrome = 1.0
+[look.edits.curves]
+all = [[0.0, 0.019], [0.25, 0.21], [0.5, 0.506], [0.75, 0.797], [1.0, 0.997]]
+[look.edits.hsl]
+saturation = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+luminance = [-0.079, 0.115, -0.142, -0.185, -0.438, 0.035, 0.089, 0.119]
+[look.edits.grading.shadows]
+hue = 352.0
+strength = 0.024
+[look.edits.grading.highlights]
+hue = 275.0
+strength = 0.057
+
+[[look]]
+id = "preto-e-branco-carvao"
+name = "Carvão"
+family = "preto-e-branco"
+[look.edits]
+temperature = 0.379
+tint = 0.142
+saturation = -0.281
+vibrance = -0.55
+monochrome = 1.0
+[look.edits.curves]
+all = [[0.0, 0.011], [0.25, 0.085], [0.5, 0.401], [0.75, 0.817], [1.0, 0.817]]
+[look.edits.hsl]
+saturation = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+luminance = [0.165, 0.072, 0.435, -0.501, -0.71, -0.043, 0.037, -0.197]
+[look.edits.grading.shadows]
+hue = 14.0
+strength = 0.037
+[look.edits.grading.highlights]
+hue = 262.0
+strength = 0.037
+
+[[look]]
+id = "preto-e-branco-ceu-escuro"
+name = "Céu escuro"
+family = "preto-e-branco"
+[look.edits]
+monochrome = 1.0
+contrast = 0.25
+blacks = -0.05
+[look.edits.hsl]
+luminance = [0.25, 0.3, 0.15, -0.2, -0.3, -0.5, -0.35, 0.0]
+
+[[look]]
+id = "preto-e-branco-ambar"
+name = "Âmbar"
+family = "preto-e-branco"
+[look.edits]
+monochrome = 1.0
+contrast = 0.1
+[look.edits.curves]
+all = [[0.0, 0.03], [0.25, 0.22], [0.75, 0.78], [1.0, 0.98]]
+[look.edits.hsl]
+luminance = [0.0, 0.1, 0.2, 0.25, 0.05, -0.15, -0.1, 0.0]
+[look.edits.grading.shadows]
+hue = 60.0
+strength = 0.3
+[look.edits.grading.midtones]
+hue = 65.0
+strength = 0.2
+[look.edits.grading.highlights]
+hue = 80.0
+strength = 0.3

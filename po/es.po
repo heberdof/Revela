@@ -1,0 +1,711 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: revela\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-20 23:50-0300\n"
+"PO-Revision-Date: 2026-12-20 21:30-0300\n"
+"Last-Translator: Revela\n"
+"Language-Team: Revela\n"
+"Language: es\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: crates/revela/src/curve_editor.rs
+msgid "RGB"
+msgstr "RGB"
+
+#: crates/revela/src/curve_editor.rs crates/revela/src/main.rs
+msgid "Vermelho"
+msgstr "Rojo"
+
+#: crates/revela/src/curve_editor.rs crates/revela/src/main.rs
+msgid "Verde"
+msgstr "Verde"
+
+#: crates/revela/src/curve_editor.rs crates/revela/src/main.rs
+msgid "Azul"
+msgstr "Azul"
+
+#: crates/revela/src/curve_editor.rs
+msgid "Canal da curva"
+msgstr "Canal de la curva"
+
+#: crates/revela/src/curve_editor.rs crates/revela/src/main.rs
+msgid "Curva"
+msgstr "Curva"
+
+#: crates/revela/src/looks_strip.rs
+msgid "a foto como está"
+msgstr "la foto tal cual"
+
+#: crates/revela/src/looks_strip.rs
+msgid "contraste leve"
+msgstr "contraste ligero"
+
+#: crates/revela/src/looks_strip.rs
+msgid "pele suave"
+msgstr "piel suave"
+
+#: crates/revela/src/looks_strip.rs
+msgid "cores fortes"
+msgstr "colores intensos"
+
+#: crates/revela/src/looks_strip.rs
+msgid "fosco e contido"
+msgstr "mate y contenido"
+
+#: crates/revela/src/looks_strip.rs
+msgid "dourado suave"
+msgstr "dorado suave"
+
+#: crates/revela/src/looks_strip.rs
+msgid "sol quente"
+msgstr "sol cálido"
+
+#: crates/revela/src/looks_strip.rs
+msgid "quente e terroso"
+msgstr "cálido y terroso"
+
+#: crates/revela/src/looks_strip.rs
+msgid "cores alegres"
+msgstr "colores alegres"
+
+#: crates/revela/src/looks_strip.rs
+msgid "azul e limpo"
+msgstr "azul y limpio"
+
+#: crates/revela/src/looks_strip.rs
+msgid "verdes da mata"
+msgstr "verdes del bosque"
+
+#: crates/revela/src/looks_strip.rs
+msgid "frio e apagado"
+msgstr "frío y apagado"
+
+#: crates/revela/src/looks_strip.rs
+msgid "frio e nítido"
+msgstr "frío y nítido"
+
+#: crates/revela/src/looks_strip.rs
+msgid "claro e macio"
+msgstr "claro y suave"
+
+#: crates/revela/src/looks_strip.rs
+msgid "quente e pálido"
+msgstr "cálido y pálido"
+
+#: crates/revela/src/looks_strip.rs
+msgid "cor de fita gasta"
+msgstr "color de cinta gastada"
+
+#: crates/revela/src/looks_strip.rs
+msgid "rosado e pálido"
+msgstr "rosado y pálido"
+
+#: crates/revela/src/looks_strip.rs
+msgid "sombras azuis"
+msgstr "sombras azules"
+
+#: crates/revela/src/looks_strip.rs
+msgid "duro e esverdeado"
+msgstr "duro y verdoso"
+
+#: crates/revela/src/looks_strip.rs
+msgid "quente e contido"
+msgstr "cálido y contenido"
+
+#: crates/revela/src/looks_strip.rs
+msgid "duro, quase sem cor"
+msgstr "duro, casi sin color"
+
+#: crates/revela/src/looks_strip.rs
+msgid "azul e magenta"
+msgstr "azul y magenta"
+
+#: crates/revela/src/looks_strip.rs
+msgid "luz de neon"
+msgstr "luz de neón"
+
+#: crates/revela/src/looks_strip.rs
+msgid "luz de poste"
+msgstr "luz de farola"
+
+#: crates/revela/src/looks_strip.rs
+msgid "sombras verde-água"
+msgstr "sombras verde agua"
+
+#: crates/revela/src/looks_strip.rs
+msgid "cinza suave"
+msgstr "gris suave"
+
+#: crates/revela/src/looks_strip.rs
+msgid "escuro e denso"
+msgstr "oscuro y denso"
+
+#: crates/revela/src/looks_strip.rs
+msgid "contraste forte"
+msgstr "contraste fuerte"
+
+#: crates/revela/src/looks_strip.rs
+msgid "aquecido"
+msgstr "cálido"
+
+#: crates/revela/src/looks_strip.rs
+msgid "Nenhum"
+msgstr "Ninguno"
+
+#: crates/revela/src/main.rs
+msgid ""
+"O Revela precisa de uma placa de vídeo com Vulkan e não encontrou nenhuma."
+msgstr "Revela necesita una tarjeta gráfica con Vulkan y no encontró ninguna."
+
+#: crates/revela/src/main.rs
+msgid "Abrir"
+msgstr "Abrir"
+
+#: crates/revela/src/main.rs
+msgid "Abrir foto"
+msgstr "Abrir foto"
+
+#: crates/revela/src/main.rs
+msgid "Mover e ampliar"
+msgstr "Mover y ampliar"
+
+#: crates/revela/src/main.rs
+msgid "Recortar e endireitar"
+msgstr "Recortar y enderezar"
+
+#: crates/revela/src/main.rs
+msgid "Vista dividida"
+msgstr "Vista dividida"
+
+#: crates/revela/src/main.rs
+msgid "Antes e depois"
+msgstr "Antes y después"
+
+#: crates/revela/src/main.rs
+msgid "Espaço"
+msgstr "Espacio"
+
+#: crates/revela/src/main.rs
+msgid "Auto"
+msgstr "Auto"
+
+#: crates/revela/src/main.rs
+msgid "Ajusta a luz e a cor pela foto (A)"
+msgstr "Ajusta la luz y el color según la foto (A)"
+
+#: crates/revela/src/main.rs
+msgid "Desfazer"
+msgstr "Deshacer"
+
+#: crates/revela/src/main.rs
+msgid "Refazer"
+msgstr "Rehacer"
+
+#: crates/revela/src/main.rs
+msgid "Exportar"
+msgstr "Exportar"
+
+#: crates/revela/src/main.rs
+msgid "Abra uma foto para começar"
+msgstr "Abre una foto para empezar"
+
+#: crates/revela/src/main.rs
+msgid "Abrir foto…"
+msgstr "Abrir foto…"
+
+#: crates/revela/src/main.rs
+msgid "Dê um duplo clique numa barra para voltá-la ao padrão."
+msgstr "Haz doble clic en una barra para devolverla a su valor inicial."
+
+#: crates/revela/src/main.rs
+msgid "Histograma"
+msgstr "Histograma"
+
+#: crates/revela/src/main.rs
+msgid "Intensidade"
+msgstr "Intensidad"
+
+#: crates/revela/src/main.rs
+msgid "Luz"
+msgstr "Luz"
+
+#: crates/revela/src/main.rs
+msgid "Exposição"
+msgstr "Exposición"
+
+#: crates/revela/src/main.rs
+msgid "Contraste"
+msgstr "Contraste"
+
+#: crates/revela/src/main.rs
+msgid "Altas luzes"
+msgstr "Altas luces"
+
+#: crates/revela/src/main.rs
+msgid "Sombras"
+msgstr "Sombras"
+
+#: crates/revela/src/main.rs
+msgid "Brancos"
+msgstr "Blancos"
+
+#: crates/revela/src/main.rs
+msgid "Pretos"
+msgstr "Negros"
+
+#: crates/revela/src/main.rs
+msgid "Cor"
+msgstr "Color"
+
+#: crates/revela/src/main.rs
+msgid "Temperatura"
+msgstr "Temperatura"
+
+#: crates/revela/src/main.rs
+msgctxt "white balance"
+msgid "Matiz"
+msgstr "Matiz"
+
+#: crates/revela/src/main.rs
+msgid "Vibração"
+msgstr "Intensidad de color"
+
+#: crates/revela/src/main.rs
+msgid "Saturação"
+msgstr "Saturación"
+
+#: crates/revela/src/main.rs
+msgid ""
+"Arraste um ponto para movê-lo, ou um lugar vazio para criar outro. Duplo "
+"clique tira o ponto."
+msgstr ""
+"Arrastra un punto para moverlo, o un lugar vacío para crear otro. Doble clic "
+"quita el punto."
+
+#: crates/revela/src/main.rs
+msgid "HSL"
+msgstr "HSL"
+
+#: crates/revela/src/main.rs
+msgid "Matiz"
+msgstr "Tono"
+
+#: crates/revela/src/main.rs
+msgid "Luminância"
+msgstr "Luminancia"
+
+#: crates/revela/src/main.rs
+msgid "Propriedade do HSL"
+msgstr "Propiedad de HSL"
+
+#: crates/revela/src/main.rs
+msgid "Laranja"
+msgstr "Naranja"
+
+#: crates/revela/src/main.rs
+msgid "Amarelo"
+msgstr "Amarillo"
+
+#: crates/revela/src/main.rs
+msgid "Ciano"
+msgstr "Cian"
+
+#: crates/revela/src/main.rs
+msgid "Roxo"
+msgstr "Morado"
+
+#: crates/revela/src/main.rs
+msgid "Magenta"
+msgstr "Magenta"
+
+#: crates/revela/src/main.rs
+msgid "Color grading"
+msgstr "Color grading"
+
+#: crates/revela/src/main.rs
+msgid "Meios-tons"
+msgstr "Medios tonos"
+
+#: crates/revela/src/main.rs
+msgid "Força"
+msgstr "Fuerza"
+
+#: crates/revela/src/main.rs
+msgid "Equilíbrio"
+msgstr "Equilibrio"
+
+#: crates/revela/src/main.rs
+msgid "Mistura"
+msgstr "Mezcla"
+
+#: crates/revela/src/main.rs
+msgid "Detalhe"
+msgstr "Detalle"
+
+#: crates/revela/src/main.rs
+msgid "Nitidez"
+msgstr "Enfoque"
+
+#: crates/revela/src/main.rs
+msgid "Raio"
+msgstr "Radio"
+
+#: crates/revela/src/main.rs
+msgid "Textura"
+msgstr "Textura"
+
+#: crates/revela/src/main.rs
+msgid "Claridade"
+msgstr "Claridad"
+
+#: crates/revela/src/main.rs
+msgid "Neblina"
+msgstr "Neblina"
+
+#: crates/revela/src/main.rs
+msgid "Redução de ruído"
+msgstr "Reducción de ruido"
+
+#: crates/revela/src/main.rs
+msgid "Ruído de cor"
+msgstr "Ruido de color"
+
+#: crates/revela/src/main.rs
+msgid "Efeitos"
+msgstr "Efectos"
+
+#: crates/revela/src/main.rs
+msgid "Grão"
+msgstr "Grano"
+
+#: crates/revela/src/main.rs
+msgid "Tamanho do grão"
+msgstr "Tamaño del grano"
+
+#: crates/revela/src/main.rs
+msgid "Vinheta"
+msgstr "Viñeta"
+
+#: crates/revela/src/main.rs
+msgid "Ponto médio"
+msgstr "Punto medio"
+
+#: crates/revela/src/main.rs
+msgid "Suavidade"
+msgstr "Suavidad"
+
+#: crates/revela/src/main.rs
+msgid "Revelar"
+msgstr "Revelar"
+
+#: crates/revela/src/main.rs
+msgid "Recortar"
+msgstr "Recortar"
+
+#: crates/revela/src/main.rs
+msgid "Cada look muda o tom e a cor da foto. A Intensidade decide quanto."
+msgstr ""
+"Cada look cambia el tono y el color de la foto. La Intensidad decide cuánto."
+
+#: crates/revela/src/main.rs
+msgid "Restaurar esta seção"
+msgstr "Restablecer esta sección"
+
+#: crates/revela/src/main.rs
+msgid "Fotos"
+msgstr "Fotos"
+
+#: crates/revela/src/main.rs
+msgid ""
+"Os ajustes guardados desta foto não puderam ser lidos; ela abre sem eles, e "
+"o arquivo fica como está."
+msgstr ""
+"No se pudieron leer los ajustes guardados de esta foto; se abre sin ellos y "
+"el archivo queda como está."
+
+#: crates/revela/src/main.rs
+msgid ""
+"Este RAW não pode ser revelado. Mostrando só a prévia que vem dentro dele."
+msgstr ""
+"Este RAW no se puede revelar. Se muestra solo la vista previa incrustada en "
+"él."
+
+#: crates/revela/src/main.rs
+msgid "Não foi possível abrir a foto"
+msgstr "No se pudo abrir la foto"
+
+#: crates/revela/src/main.rs
+msgid "JPEG"
+msgstr "JPEG"
+
+#: crates/revela/src/main.rs
+msgid "PNG, 16 bits"
+msgstr "PNG, 16 bits"
+
+#: crates/revela/src/main.rs
+msgid "TIFF, 16 bits"
+msgstr "TIFF, 16 bits"
+
+#: crates/revela/src/main.rs
+msgid "PNG, 8 bits"
+msgstr "PNG, 8 bits"
+
+#: crates/revela/src/main.rs
+msgid "TIFF, 8 bits"
+msgstr "TIFF, 8 bits"
+
+#: crates/revela/src/main.rs
+msgid "Tamanho original"
+msgstr "Tamaño original"
+
+#: crates/revela/src/main.rs
+msgid "Lado maior: 3840 px"
+msgstr "Lado mayor: 3840 px"
+
+#: crates/revela/src/main.rs
+msgid "Lado maior: 2048 px"
+msgstr "Lado mayor: 2048 px"
+
+#: crates/revela/src/main.rs
+msgid "Lado maior: 1080 px"
+msgstr "Lado mayor: 1080 px"
+
+#: crates/revela/src/main.rs
+msgid "Formato"
+msgstr "Formato"
+
+#: crates/revela/src/main.rs
+msgid "Qualidade do JPEG"
+msgstr "Calidad del JPEG"
+
+#: crates/revela/src/main.rs
+msgid "Tamanho"
+msgstr "Tamaño"
+
+#: crates/revela/src/main.rs
+msgid "Manter localização (GPS)"
+msgstr "Mantener ubicación (GPS)"
+
+#: crates/revela/src/main.rs
+msgid "Cancelar"
+msgstr "Cancelar"
+
+#: crates/revela/src/main.rs
+msgid "Escolher onde salvar…"
+msgstr "Elegir dónde guardar…"
+
+#: crates/revela/src/main.rs
+msgid "Exportar foto"
+msgstr "Exportar foto"
+
+#: crates/revela/src/main.rs
+msgid "Exportando…"
+msgstr "Exportando…"
+
+#: crates/revela/src/main.rs
+msgid "Exportada:"
+msgstr "Exportada:"
+
+#: crates/revela/src/main.rs
+msgid "A foto não pôde ser exportada."
+msgstr "No se pudo exportar la foto."
+
+#: crates/revela/src/main.rs
+msgid "Os ajustes não puderam ser guardados."
+msgstr "No se pudieron guardar los ajustes."
+
+#: crates/revela/src/main.rs
+msgid "Original"
+msgstr "Original"
+
+#: crates/revela/src/main.rs
+msgid "Livre"
+msgstr "Libre"
+
+#: crates/revela/src/main.rs
+msgid "Proporção"
+msgstr "Proporción"
+
+#: crates/revela/src/main.rs
+msgid "Inverter a proporção"
+msgstr "Invertir la proporción"
+
+#: crates/revela/src/main.rs
+msgid "Endireitar"
+msgstr "Enderezar"
+
+#: crates/revela/src/main.rs
+msgid "Desenhar o horizonte"
+msgstr "Dibujar el horizonte"
+
+#: crates/revela/src/main.rs
+msgid "Arraste ao longo de uma linha que deveria ficar reta"
+msgstr "Arrastra a lo largo de una línea que debería quedar recta"
+
+#: crates/revela/src/main.rs
+msgid "Girar 90°"
+msgstr "Girar 90°"
+
+#: crates/revela/src/main.rs
+msgid "Espelhar"
+msgstr "Espejo"
+
+#: crates/revela/src/main.rs
+msgid "Aplicar"
+msgstr "Aplicar"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Natural"
+msgstr "Natural"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Retrato"
+msgstr "Retrato"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Vivo"
+msgstr "Vivo"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Papel"
+msgstr "Papel"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Mel"
+msgstr "Miel"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Verão"
+msgstr "Verano"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Barro"
+msgstr "Barro"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Feira"
+msgstr "Feria"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Inverno"
+msgstr "Invierno"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Mata"
+msgstr "Bosque"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Bruma"
+msgstr "Bruma"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Geada"
+msgstr "Escarcha"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Algodão"
+msgstr "Algodón"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Poeira"
+msgstr "Polvo"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Fita velha"
+msgstr "Cinta vieja"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Álbum"
+msgstr "Álbum"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Estreia"
+msgstr "Estreno"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Tensão"
+msgstr "Tensión"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Época"
+msgstr "Época"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Aço"
+msgstr "Acero"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Madrugada"
+msgstr "Madrugada"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Letreiro"
+msgstr "Letrero"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Rua"
+msgstr "Calle"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Esmeralda"
+msgstr "Esmeralda"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Grafite"
+msgstr "Grafito"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Carvão"
+msgstr "Carbón"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Céu escuro"
+msgstr "Cielo oscuro"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Âmbar"
+msgstr "Ámbar"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Clássico"
+msgstr "Clásico"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Quente"
+msgstr "Cálido"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Frio"
+msgstr "Frío"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Desbotado"
+msgstr "Desvaído"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Cinema"
+msgstr "Cine"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Noite"
+msgstr "Noche"
+
+#: crates/revela-ajustes/looks-names.rs
+msgid "Preto e branco"
+msgstr "Blanco y negro"
+
+#~ msgid "Abrir…"
+#~ msgstr "Abrir…"
+
+#~ msgid "Exportar…"
+#~ msgstr "Exportar…"
+
+#~ msgid "Look"
+#~ msgstr "Look"
+
+#~ msgid "Recorte"
+#~ msgstr "Recorte"

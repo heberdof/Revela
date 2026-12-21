@@ -1,0 +1,11 @@
+# Revela: a photo editor. This folder builds alone: it has its own set of packages and its own
+# lock, and depends on nothing outside it.
+[workspace]
+resolver = "3"
+members = ["crates/revela-ajustes", "crates/revela-abrir", "crates/revela-render", "crates/revela"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.93"
+license = "GPL-3.0-or-later"

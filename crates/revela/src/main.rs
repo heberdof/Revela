@@ -1,0 +1,1624 @@
+//! Revela: the window. One photo at a time, the develop panel, undo, and the edits saved on
+//! their own.
+
+mod cores;
+mod crop_tool;
+mod curve_editor;
+mod double_click;
+mod export;
+mod i18n;
+mod look;
+mod looks_strip;
+mod theme;
+mod view;
+
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gtk4 as gtk;
+use gtk::{gdk, gio, glib, prelude::*};
+use i18n::{gettext, pgettext};
+use crop_tool::Cropping;
+use revela_ajustes::{Crop, Edits, EditsFile, History};
+use revela_render::{Developed, Histogram, Region, Request, View, Worker};
+
+const APP_ID: &str = "org.koema.Revela";
+/// A change becomes an undo step, and is written to the edits file, after this much quiet.
+const SETTLE: Duration = Duration::from_millis(400);
+
+struct Slider {
+    scale: gtk::Scale,
+    value: gtk::Label,
+    get: Box<dyn Fn(&Edits) -> f32>,
+    set: Box<dyn Fn(&mut Edits, f32)>,
+    /// The value a double click puts back.
+    default: f32,
+    /// How the value reads beside the name.
+    shown: fn(f32) -> String,
+}
+
+fn signed(v: f32) -> String {
+    if v.abs() < 0.005 { "0".into() } else { format!("{v:+.2}") }
+}
+
+/// For controls that start at 0: no plus sign.
+fn amount(v: f32) -> String {
+    if v.abs() < 0.005 { "0".into() } else { format!("{v:.2}") }
+}
+
+fn pixels(v: f32) -> String {
+    format!("{v:.1} px")
+}
+
+fn percent(v: f32) -> String {
+    format!("{:.0}%", v * 100.0)
+}
+
+fn degrees(v: f32) -> String {
+    format!("{v:.0}°")
+}
+
+struct State {
+    worker: Worker,
+    photo: Option<PathBuf>,
+    /// The open photo's EXIF block, for the export.
+    exif: Option<Vec<u8>>,
+    file: Option<EditsFile>,
+    history: History,
+    /// The edits when the change still settling began.
+    settling_from: Option<Edits>,
+    settle_timer: Option<glib::SourceId>,
+    serial: u64,
+    /// True while the sliders are being set from the code, so they do not count as changes.
+    quiet: bool,
+    /// The view chosen with a tap of Space (original or edited) or Y (split).
+    view: View,
+    /// When Space went down, while it is held.
+    space_down: Option<std::time::Instant>,
+    /// The upright photo's size in pixels.
+    size: (u32, u32),
+    /// The crop being drawn, while the crop tool is open.
+    cropping: Option<Cropping>,
+    /// The zoomed-in view; `None` shows the whole picture fitted. Not an edit: not saved, not undone.
+    zoom: Option<view::Zoom>,
+    /// Where the pointer is over the photo, in the area's own units.
+    pointer: Option<(f64, f64)>,
+    /// The view when a pan began, while one is going.
+    pan: Option<view::Zoom>,
+    /// True once Space was used to pan, so letting it go does not switch the view.
+    panned: bool,
+}
+
+struct Ui {
+    window: gtk::ApplicationWindow,
+    curve: curve_editor::CurveEditor,
+    histogram: gtk::DrawingArea,
+    levels: Rc<RefCell<Histogram>>,
+    picture: gtk::Picture,
+    stack: gtk::Stack,
+    notice: gtk::Label,
+    title: gtk::Label,
+    sliders: Vec<Slider>,
+    looks: looks_strip::LooksStrip,
+    auto_button: gtk::Button,
+    swatches: Vec<gtk::DrawingArea>,
+    crop: CropTools,
+    state: RefCell<State>,
+}
+
+/// The crop tool's controls in the panel and the frame drawn over the photo.
+struct CropTools {
+    start: gtk::Button,
+    tools: gtk::Box,
+    ratio: gtk::DropDown,
+    flipped: std::cell::Cell<bool>,
+    angle: gtk::Scale,
+    horizon: gtk::ToggleButton,
+    turn: gtk::Button,
+    mirror: gtk::Button,
+    flip: gtk::Button,
+    cancel: gtk::Button,
+    done: gtk::Button,
+    frame: gtk::DrawingArea,
+    /// The tabs of the right column: the crop tool lives in one of them.
+    tabs: gtk::Stack,
+}
+
+fn main() -> glib::ExitCode {
+    i18n::init();
+    let app = gtk::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::HANDLES_OPEN).build();
+    app.connect_startup(|_| {
+        theme::start();
+    });
+    app.connect_activate(|app| {
+        build(app);
+    });
+    app.connect_open(|app, files, _| {
+        let ui = build(app);
+        if let Some(path) = files.first().and_then(|f| f.path()) {
+            open(&ui, path);
+        }
+    });
+    app.set_accels_for_action("win.open", &["<Control>o"]);
+    app.set_accels_for_action("win.undo", &["<Control>z"]);
+    app.set_accels_for_action("win.redo", &["<Control><Shift>z", "<Control>y"]);
+    app.set_accels_for_action("win.export", &["<Control>e"]);
+    app.set_accels_for_action("win.zoom-in", &["<Control>plus", "<Control>equal", "<Control>KP_Add"]);
+    app.set_accels_for_action("win.zoom-out", &["<Control>minus", "<Control>KP_Subtract"]);
+    app.set_accels_for_action("win.zoom-fit", &["<Control>0", "<Control>KP_0"]);
+    app.set_accels_for_action("win.zoom-100", &["<Control>1", "<Control>KP_1"]);
+    app.set_accels_for_action("window.close", &["<Control>q"]);
+    app.run()
+}
+
+fn build(app: &gtk::Application) -> Rc<Ui> {
+    let (done_tx, done_rx) = async_channel::unbounded::<Result<Developed, revela_render::Error>>();
+    let worker = match Worker::start(move |d| {
+        let _ = done_tx.send_blocking(d);
+    }) {
+        Ok(w) => w,
+        Err(e) => {
+            // Without a GPU there is nothing to show: say why, in the window itself.
+            let window = gtk::ApplicationWindow::builder().application(app).title("Revela").default_width(640).default_height(240).build();
+            window.add_css_class("revela");
+            theme::dress(&window);
+            let label = gtk::Label::new(Some(&format!("{}\n\n{e}", gettext("O Revela precisa de uma placa de vídeo com Vulkan e não encontrou nenhuma."))));
+            label.set_wrap(true);
+            label.set_margin_top(24);
+            label.set_margin_bottom(24);
+            label.set_margin_start(24);
+            label.set_margin_end(24);
+            window.set_child(Some(&label));
+            window.present();
+            panic!("no GPU: {e}");
+        }
+    };
+
+    let window = gtk::ApplicationWindow::builder().application(app).title("Revela").default_width(1400).default_height(900).build();
+    window.add_css_class("revela");
+    theme::dress(&window);
+
+    // No strip above the window: the bar of tools is the window's top edge, and the title bar that is
+    // not shown leaves the window its own drawn edges.
+    let no_strip = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    no_strip.set_visible(false);
+    window.set_titlebar(Some(&no_strip));
+    let header = gtk::HeaderBar::new();
+    header.add_css_class("moldura");
+    header.set_decoration_layout(theme::window_buttons().as_deref());
+    // On the left the mark and Open; then the tools and the views, each group set apart by a space; on
+    // the right Auto, undo and redo, and Export as the main button. The window's own buttons end it.
+    header.set_title_widget(Some(&gtk::Box::new(gtk::Orientation::Horizontal, 0)));
+    let mark = gtk::Label::new(Some("Revela"));
+    mark.add_css_class("marca-nome");
+    let open_button = gtk::Button::with_label(&gettext("Abrir"));
+    open_button.set_action_name(Some("win.open"));
+    open_button.add_css_class("abrir");
+    open_button.set_tooltip_text(Some(&format!("{} (Ctrl+O)", gettext("Abrir foto"))));
+    // A button of the bar: an icon (or a drawing) with the name and the shortcut as its tip.
+    let tool = |child: Option<&str>, action: &str, name: String, keys: &str| {
+        let b = match child {
+            Some(icon) => gtk::Button::from_icon_name(icon),
+            None => gtk::Button::new(),
+        };
+        b.set_action_name(Some(action));
+        b.set_tooltip_text(Some(&if keys.is_empty() { name.clone() } else { format!("{name} ({keys})") }));
+        b.update_property(&[gtk::accessible::Property::Label(&name)]);
+        b
+    };
+    let move_zoom = tool(Some("zoom-in-symbolic"), "win.zoom-toggle", gettext("Mover e ampliar"), "Z");
+    let crop_button = tool(None, "win.crop", gettext("Recortar e endireitar"), "R");
+    crop_button.set_child(Some(&crop_tool::icon()));
+    let split_button = tool(Some("view-dual-symbolic"), "win.split", gettext("Vista dividida"), "Y");
+    let compare_button = tool(Some("view-reveal-symbolic"), "win.compare", gettext("Antes e depois"), &gettext("Espaço"));
+    let group = |buttons: &[&gtk::Button]| {
+        let g = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        g.add_css_class("grupo-barra");
+        for b in buttons {
+            g.append(*b);
+        }
+        g
+    };
+    let tools_group = group(&[&move_zoom, &crop_button]);
+    let views_group = group(&[&split_button, &compare_button]);
+    let auto_button = gtk::Button::with_label(&gettext("Auto"));
+    auto_button.set_tooltip_text(Some(&gettext("Ajusta a luz e a cor pela foto (A)")));
+    let undo = tool(Some("edit-undo-symbolic"), "win.undo", gettext("Desfazer"), "Ctrl+Z");
+    let redo = tool(Some("edit-redo-symbolic"), "win.redo", gettext("Refazer"), "Ctrl+Shift+Z");
+    for w in [mark.upcast_ref::<gtk::Widget>(), open_button.upcast_ref(), tools_group.upcast_ref(), views_group.upcast_ref()] {
+        header.pack_start(w);
+    }
+    let export_button = gtk::Button::with_label(&gettext("Exportar"));
+    export_button.set_action_name(Some("win.export"));
+    export_button.set_tooltip_text(Some(&format!("{} (Ctrl+E)", gettext("Exportar"))));
+    export_button.add_css_class("suggested-action");
+    // packed from the right: Export is the last before the window's buttons
+    for w in [export_button.upcast_ref::<gtk::Widget>(), redo.upcast_ref(), undo.upcast_ref(), auto_button.upcast_ref()] {
+        header.pack_end(w);
+    }
+
+    let picture = gtk::Picture::new();
+    picture.set_content_fit(gtk::ContentFit::Contain);
+    picture.set_hexpand(true);
+    picture.set_vexpand(true);
+    let empty = gtk::Box::new(gtk::Orientation::Vertical, 14);
+    empty.set_valign(gtk::Align::Center);
+    let empty_label = gtk::Label::new(Some(&gettext("Abra uma foto para começar")));
+    empty_label.add_css_class("vazio");
+    let empty_button = gtk::Button::with_label(&gettext("Abrir foto…"));
+    empty_button.set_action_name(Some("win.open"));
+    empty_button.set_halign(gtk::Align::Center);
+    empty.append(&empty_label);
+    empty.append(&empty_button);
+    let stack = gtk::Stack::new();
+    stack.add_named(&empty, Some("vazio"));
+    stack.add_named(&picture, Some("foto"));
+    let notice = gtk::Label::new(None);
+    notice.add_css_class("aviso");
+    notice.set_wrap(true);
+    notice.set_valign(gtk::Align::End);
+    notice.set_halign(gtk::Align::Center);
+    notice.set_visible(false);
+    let frame = gtk::DrawingArea::new();
+    frame.set_visible(false);
+    let overlay = gtk::Overlay::new();
+    overlay.set_child(Some(&stack));
+    overlay.add_overlay(&frame);
+    overlay.add_overlay(&notice);
+    overlay.set_hexpand(true);
+    overlay.set_vexpand(true);
+    // under the photo, at the right: the file's name and size, quiet
+    let info = gtk::Label::new(None);
+    info.add_css_class("info-foto");
+    info.set_halign(gtk::Align::End);
+    info.set_ellipsize(gtk::pango::EllipsizeMode::Start);
+    let surround = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    surround.add_css_class("fundo");
+    surround.set_hexpand(true);
+    surround.append(&overlay);
+    let under = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+    let tip = gtk::Label::new(Some(&gettext("Dê um duplo clique numa barra para voltá-la ao padrão.")));
+    tip.add_css_class("info-foto");
+    tip.set_xalign(0.0);
+    tip.set_hexpand(true);
+    tip.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    under.append(&tip);
+    under.append(&info);
+    surround.append(&under);
+
+    // The right column: the histogram, fixed at the top, then the tabs Revelar and Recortar.
+    let panel = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    panel.add_css_class("painel");
+    // The buttons that put a section back to its defaults, each with what the section holds.
+    type Reset = fn(&mut Edits);
+    let mut resets: Vec<(gtk::Button, Reset)> = vec![];
+    let levels: Rc<RefCell<Histogram>> = Rc::new(RefCell::new(vec![]));
+    let histogram = gtk::DrawingArea::builder().content_height(110).build();
+    histogram.update_property(&[gtk::accessible::Property::Label(&gettext("Histograma"))]);
+    let lv = levels.clone();
+    histogram.add_css_class("grafico");
+    histogram.set_draw_func(move |area, cr, w, h| draw_histogram(&area.color(), cr, w as f64, h as f64, &lv.borrow()));
+    let mut sliders = vec![];
+    // The left column: the look's intensity at the top, then the looks (added below).
+    let left = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    left.add_css_class("coluna-looks");
+    let (scale, value) = slider_row(&left, &gettext("Intensidade"), 0.0, 1.0);
+    sliders.push(Slider {
+        scale,
+        value,
+        get: Box::new(|e| e.look.as_ref().map_or(1.0, |l| l.intensity)),
+        set: Box::new(|e, v| {
+            if let Some(l) = e.look.as_mut() {
+                l.intensity = v;
+            }
+        }),
+        default: 1.0,
+        shown: percent,
+    });
+    let groups: [(String, Vec<(String, f64, f64, fn(&Edits) -> f32, fn(&mut Edits, f32))>); 2] = [
+        (gettext("Luz"), vec![
+            (gettext("Exposição"), -5.0, 5.0, |e| e.exposure, |e, v| e.exposure = v),
+            (gettext("Contraste"), -1.0, 1.0, |e| e.contrast, |e, v| e.contrast = v),
+            (gettext("Altas luzes"), -1.0, 1.0, |e| e.highlights, |e, v| e.highlights = v),
+            (gettext("Sombras"), -1.0, 1.0, |e| e.shadows, |e, v| e.shadows = v),
+            (gettext("Brancos"), -1.0, 1.0, |e| e.whites, |e, v| e.whites = v),
+            (gettext("Pretos"), -1.0, 1.0, |e| e.blacks, |e, v| e.blacks = v),
+        ]),
+        (gettext("Cor"), vec![
+            (gettext("Temperatura"), -1.0, 1.0, |e| e.temperature, |e, v| e.temperature = v),
+            (pgettext("white balance", "Matiz"), -1.0, 1.0, |e| e.tint, |e, v| e.tint = v),
+            (gettext("Vibração"), -1.0, 1.0, |e| e.vibrance, |e, v| e.vibrance = v),
+            (gettext("Saturação"), -1.0, 1.0, |e| e.saturation, |e, v| e.saturation = v),
+        ]),
+    ];
+    // The Auto button is in the bar; it is connected once the state exists.
+    for (n, (group, rows)) in groups.into_iter().enumerate() {
+        let (open, body, restore_button) = section(&group);
+        let reset: fn(&mut Edits) = if n == 0 {
+            |e| {
+                let d = Edits::default();
+                (e.exposure, e.contrast, e.highlights, e.shadows, e.whites, e.blacks) = (d.exposure, d.contrast, d.highlights, d.shadows, d.whites, d.blacks);
+            }
+        } else {
+            |e| {
+                let d = Edits::default();
+                (e.temperature, e.tint, e.vibrance, e.saturation) = (d.temperature, d.tint, d.vibrance, d.saturation);
+            }
+        };
+        resets.push((restore_button, reset));
+        panel.append(&open);
+        for (j, (name, lo, hi, get, set)) in rows.into_iter().enumerate() {
+            let (scale, value) = slider_row(&body, &name, lo, hi);
+            if n == 1 && j < 2 {
+                scale.add_css_class(["cor-temperatura", "cor-matiz"][j]);
+            }
+            sliders.push(Slider { scale, value, get: Box::new(get), set: Box::new(set), default: 0.0, shown: signed });
+        }
+    }
+
+    let (curve_open, curve_body, restore_button) = section(&gettext("Curva"));
+    resets.push((restore_button, |e| e.curves = Edits::default().curves));
+    panel.append(&curve_open);
+    // The curve's changes reach the state through this cell, filled once the state exists.
+    let late: Rc<RefCell<std::rc::Weak<Ui>>> = Rc::new(RefCell::new(std::rc::Weak::new()));
+    let l = late.clone();
+    let curve = curve_editor::CurveEditor::new(move |curves| {
+        let Some(ui) = l.borrow().upgrade() else { return };
+        let mut e = ui.state.borrow().history.current().clone();
+        e.curves = curves;
+        changed(&ui, e);
+    });
+    curve_body.append(&curve.root);
+    curve_body.append(&hint(&gettext("Arraste um ponto para movê-lo, ou um lugar vazio para criar outro. Duplo clique tira o ponto.")));
+    let l = late.clone();
+    let looks = looks_strip::LooksStrip::new(move |id, browsing| {
+        let Some(ui) = l.borrow().upgrade() else { return };
+        let mut e = ui.state.borrow().history.current().clone();
+        e.look = id.map(|id| revela_ajustes::LookChoice::new(&id));
+        changed(&ui, e);
+        if browsing {
+            // The looks passed through with the arrows make one step, ended when the focus
+            // leaves the strip, however long the person stops at each.
+            if let Some(t) = ui.state.borrow_mut().settle_timer.take() {
+                t.remove();
+            }
+        } else {
+            settle(&ui);
+        }
+        set_sliders(&ui);
+    });
+    let l = late.clone();
+    looks.on_leave(move || {
+        if let Some(ui) = l.borrow().upgrade() {
+            settle(&ui);
+        }
+    });
+
+    // HSL: one control per band of colour, for the property chosen above them.
+    let (hsl_open, hsl_body, restore_button) = section(&gettext("HSL"));
+    resets.push((restore_button, |e| e.hsl = Edits::default().hsl));
+    panel.append(&hsl_open);
+    let props = [gettext("Matiz"), gettext("Saturação"), gettext("Luminância")];
+    let hsl_mode = gtk::DropDown::from_strings(&props.iter().map(String::as_str).collect::<Vec<_>>());
+    hsl_mode.update_property(&[gtk::accessible::Property::Label(&gettext("Propriedade do HSL"))]);
+    hsl_body.append(&hsl_mode);
+    let bands = [gettext("Vermelho"), gettext("Laranja"), gettext("Amarelo"), gettext("Verde"), gettext("Ciano"), gettext("Azul"), gettext("Roxo"), gettext("Magenta")];
+    let mut band_scales = vec![];
+    for (i, name) in bands.iter().enumerate() {
+        let (scale, value) = slider_row(&hsl_body, name, -1.0, 1.0);
+        scale.add_css_class(&cores::hsl_class(0, i));
+        band_scales.push(scale.clone());
+        let (m1, m2) = (hsl_mode.clone(), hsl_mode.clone());
+        sliders.push(Slider {
+            scale,
+            value,
+            get: Box::new(move |e| [e.hsl.hue, e.hsl.saturation, e.hsl.luminance][m1.selected().min(2) as usize][i]),
+            set: Box::new(move |e, v| hsl_row(e, m2.selected())[i] = v),
+            default: 0.0,
+            shown: signed,
+        });
+    }
+    let l = late.clone();
+    hsl_mode.connect_selected_notify(move |mode| {
+        // each band's track shows what the chosen property does to its colour
+        for (i, scale) in band_scales.iter().enumerate() {
+            for p in 0..3 {
+                scale.remove_css_class(&cores::hsl_class(p, i));
+            }
+            scale.add_css_class(&cores::hsl_class(mode.selected(), i));
+        }
+        if let Some(ui) = l.borrow().upgrade() {
+            set_sliders(&ui);
+        }
+    });
+
+    // Colour grading: a hue and a strength for each range of tones, a swatch of the colour
+    // beside its name, then Balance and Blending.
+    let (grading_open, grading_body, restore_button) = section(&gettext("Color grading"));
+    resets.push((restore_button, |e| e.grading = Edits::default().grading));
+    panel.append(&grading_open);
+    let mut swatches = vec![];
+    for (i, name) in [gettext("Sombras"), gettext("Meios-tons"), gettext("Altas luzes")].iter().enumerate() {
+        let (scale, value) = slider_row(&grading_body, name, 0.0, 360.0);
+        scale.set_increments(1.0, 15.0);
+        scale.set_has_origin(false);
+        scale.add_css_class("cor-roda");
+        let swatch = gtk::DrawingArea::builder().content_width(14).content_height(14).valign(gtk::Align::Center).build();
+        let l = late.clone();
+        swatch.set_draw_func(move |_, cr, w, h| {
+            let Some(ui) = l.borrow().upgrade() else { return };
+            let t = tints(ui.state.borrow().history.current())[i];
+            let [r, g, b] = revela_render::oklch_to_srgb(0.72, 0.02 + 0.12 * t.strength, t.hue);
+            cr.arc(w as f64 / 2.0, h as f64 / 2.0, w.min(h) as f64 / 2.0 - 1.0, 0.0, std::f64::consts::TAU);
+            cr.set_source_rgb(r as f64, g as f64, b as f64);
+            let _ = cr.fill();
+        });
+        if let Some(row) = value.parent().and_downcast::<gtk::Box>() {
+            row.prepend(&swatch);
+        }
+        swatches.push(swatch);
+        sliders.push(Slider { scale, value, get: Box::new(move |e| tints(e)[i].hue), set: Box::new(move |e, v| tint(e, i).hue = v), default: 0.0, shown: degrees });
+        let (scale, value) = slider_row(&grading_body, &gettext("Força"), 0.0, 1.0);
+        sliders.push(Slider { scale, value, get: Box::new(move |e| tints(e)[i].strength), set: Box::new(move |e, v| tint(e, i).strength = v), default: 0.0, shown: amount });
+    }
+    let (scale, value) = slider_row(&grading_body, &gettext("Equilíbrio"), -1.0, 1.0);
+    sliders.push(Slider { scale, value, get: Box::new(|e| e.grading.balance), set: Box::new(|e, v| e.grading.balance = v), default: 0.0, shown: signed });
+    let (scale, value) = slider_row(&grading_body, &gettext("Mistura"), 0.0, 1.0);
+    let blending = revela_ajustes::Grading::default().blending;
+    sliders.push(Slider { scale, value, get: Box::new(|e| e.grading.blending), set: Box::new(|e, v| e.grading.blending = v), default: blending, shown: amount });
+
+    // Detail: sharpening and its radius, texture, clarity, dehaze, then noise reduction.
+    let (detail_open, detail_body, restore_button) = section(&gettext("Detalhe"));
+    resets.push((restore_button, |e| e.detail = Edits::default().detail));
+    panel.append(&detail_open);
+    let (scale, value) = slider_row(&detail_body, &gettext("Nitidez"), 0.0, 1.0);
+    sliders.push(Slider { scale, value, get: Box::new(|e| e.detail.sharpening), set: Box::new(|e, v| e.detail.sharpening = v), default: 0.0, shown: amount });
+    let radius = revela_ajustes::Detail::default().radius;
+    let (scale, value) = slider_row(&detail_body, &gettext("Raio"), 0.5, 3.0);
+    sliders.push(Slider { scale, value, get: Box::new(|e| e.detail.radius), set: Box::new(|e, v| e.detail.radius = v), default: radius, shown: pixels });
+    let (scale, value) = slider_row(&detail_body, &gettext("Textura"), -1.0, 1.0);
+    sliders.push(Slider { scale, value, get: Box::new(|e| e.detail.texture), set: Box::new(|e, v| e.detail.texture = v), default: 0.0, shown: signed });
+    let (scale, value) = slider_row(&detail_body, &gettext("Claridade"), -1.0, 1.0);
+    sliders.push(Slider { scale, value, get: Box::new(|e| e.detail.clarity), set: Box::new(|e, v| e.detail.clarity = v), default: 0.0, shown: signed });
+    let (scale, value) = slider_row(&detail_body, &gettext("Neblina"), -1.0, 1.0);
+    sliders.push(Slider { scale, value, get: Box::new(|e| e.detail.dehaze), set: Box::new(|e, v| e.detail.dehaze = v), default: 0.0, shown: signed });
+    let (scale, value) = slider_row(&detail_body, &gettext("Redução de ruído"), 0.0, 1.0);
+    sliders.push(Slider { scale, value, get: Box::new(|e| e.detail.noise), set: Box::new(|e, v| e.detail.noise = v), default: 0.0, shown: amount });
+    let (scale, value) = slider_row(&detail_body, &gettext("Ruído de cor"), 0.0, 1.0);
+    sliders.push(Slider { scale, value, get: Box::new(|e| e.detail.colour_noise), set: Box::new(|e, v| e.detail.colour_noise = v), default: 0.0, shown: amount });
+
+    // Effects: grain, then the vignette, each control with its own starting value.
+    let (effects_open, effects_body, restore_button) = section(&gettext("Efeitos"));
+    resets.push((restore_button, |e| {
+        let d = Edits::default();
+        (e.grain, e.vignette) = (d.grain, d.vignette);
+    }));
+    panel.append(&effects_open);
+    let grain0 = revela_ajustes::Grain::default();
+    let vig0 = revela_ajustes::Vignette::default();
+    type Get = fn(&Edits) -> f32;
+    type Set = fn(&mut Edits, f32);
+    let effects: [(String, f64, f64, Get, Set, f32, fn(f32) -> String); 5] = [
+        (gettext("Grão"), 0.0, 1.0, |e| e.grain.amount, |e, v| e.grain.amount = v, grain0.amount, amount),
+        (gettext("Tamanho do grão"), 0.0, 1.0, |e| e.grain.size, |e, v| e.grain.size = v, grain0.size, amount),
+        (gettext("Vinheta"), -1.0, 1.0, |e| e.vignette.amount, |e, v| e.vignette.amount = v, vig0.amount, signed),
+        (gettext("Ponto médio"), 0.0, 1.0, |e| e.vignette.midpoint, |e, v| e.vignette.midpoint = v, vig0.midpoint, amount),
+        (gettext("Suavidade"), 0.0, 1.0, |e| e.vignette.feather, |e, v| e.vignette.feather = v, vig0.feather, amount),
+    ];
+    for (name, lo, hi, get, set, default, shown) in effects {
+        let (scale, value) = slider_row(&effects_body, &name, lo, hi);
+        sliders.push(Slider { scale, value, get: Box::new(get), set: Box::new(set), default, shown });
+    }
+
+    // Revelar scrolls; Recortar holds the crop tool, the same mode as before.
+    let tabs = gtk::Stack::new();
+    let develop_scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&panel).build();
+    tabs.add_titled(&develop_scroll, Some("revelar"), &gettext("Revelar"));
+    let crop_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    crop_box.add_css_class("painel");
+    let crop = crop_panel(&crop_box, frame, tabs.clone());
+    tabs.add_titled(&crop_box, Some("recortar"), &gettext("Recortar"));
+    tabs.set_vexpand(true);
+    let switcher = gtk::StackSwitcher::new();
+    switcher.set_stack(Some(&tabs));
+    switcher.set_halign(gtk::Align::Center);
+    switcher.add_css_class("abas");
+    histogram.set_margin_top(12);
+    histogram.set_margin_start(12);
+    histogram.set_margin_end(12);
+    switcher.set_margin_top(10);
+    switcher.set_margin_bottom(4);
+    let right = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    right.add_css_class("painel-vidro");
+    right.set_width_request(320);
+    right.append(&histogram);
+    right.append(&switcher);
+    right.append(&tabs);
+
+    left.append(&looks.root);
+    left.append(&hint(&gettext("Cada look muda o tom e a cor da foto. A Intensidade decide quanto.")));
+    left.set_width_request(204);
+    let body = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+    body.set_vexpand(true);
+    body.append(&left);
+    body.append(&surround);
+    body.append(&right);
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    content.append(&header);
+    content.append(&body);
+    window.set_child(Some(&content));
+
+    let ui = Rc::new(Ui {
+        window: window.clone(),
+        curve,
+        histogram,
+        levels,
+        picture,
+        stack,
+        notice,
+        title: info,
+        sliders,
+        looks,
+        auto_button,
+        swatches,
+        crop,
+        state: RefCell::new(State { worker, photo: None, exif: None, file: None, history: History::default(), settling_from: None, settle_timer: None, serial: 0, quiet: false, view: View::Edited, space_down: None, size: (1, 1), cropping: None, zoom: None, pointer: None, pan: None, panned: false }),
+    });
+
+    *late.borrow_mut() = Rc::downgrade(&ui);
+    let weak = Rc::downgrade(&ui);
+    ui.auto_button.connect_clicked(move |_| {
+        if let Some(ui) = weak.upgrade() {
+            auto_apply(&ui);
+        }
+    });
+    for (i, s) in ui.sliders.iter().enumerate() {
+        let weak = Rc::downgrade(&ui);
+        s.scale.connect_value_changed(move |scale| {
+            let Some(ui) = weak.upgrade() else { return };
+            if ui.state.borrow().quiet {
+                return;
+            }
+            let mut e = ui.state.borrow().history.current().clone();
+            (ui.sliders[i].set)(&mut e, scale.value() as f32);
+            changed(&ui, e);
+        });
+        // A double click puts the control back at its default.
+        let scale = s.scale.clone();
+        let default = s.default as f64;
+        double_click::on_double_click(&s.scale, move |_, _| scale.set_value(default));
+    }
+
+    for (button, reset) in resets {
+        let weak = Rc::downgrade(&ui);
+        button.connect_clicked(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                restore(&ui, reset);
+            }
+        });
+    }
+    connect_crop(&ui);
+    let actions = [
+        ("open", Box::new(|ui: &Rc<Ui>| choose(ui)) as Box<dyn Fn(&Rc<Ui>)>),
+        ("undo", Box::new(|ui: &Rc<Ui>| step(ui, true))),
+        ("redo", Box::new(|ui: &Rc<Ui>| step(ui, false))),
+        ("export", Box::new(|ui: &Rc<Ui>| export_dialog(ui))),
+        ("zoom-in", Box::new(|ui: &Rc<Ui>| zoom_by(ui, view::STEP))),
+        ("zoom-out", Box::new(|ui: &Rc<Ui>| zoom_by(ui, 1.0 / view::STEP))),
+        ("zoom-fit", Box::new(|ui: &Rc<Ui>| zoom_fit(ui))),
+        ("zoom-100", Box::new(|ui: &Rc<Ui>| zoom_to(ui, |_| 1.0))),
+        ("zoom-toggle", Box::new(|ui: &Rc<Ui>| zoom_toggle(ui))),
+        ("crop", Box::new(|ui: &Rc<Ui>| toggle_crop(ui))),
+        ("split", Box::new(|ui: &Rc<Ui>| toggle_view(ui, View::Split))),
+        ("compare", Box::new(|ui: &Rc<Ui>| toggle_view(ui, View::Original))),
+    ];
+    for (name, f) in actions {
+        let a = gio::SimpleAction::new(name, None);
+        let weak = Rc::downgrade(&ui);
+        a.connect_activate(move |_, _| {
+            if let Some(ui) = weak.upgrade() {
+                f(&ui)
+            }
+        });
+        window.add_action(&a);
+    }
+
+    // The window's size decides the size developed.
+    for prop in ["default-width", "default-height", "maximized", "fullscreened"] {
+        let weak = Rc::downgrade(&ui);
+        window.connect_notify_local(Some(prop), move |_, _| {
+            if let Some(ui) = weak.upgrade() {
+                request(&ui);
+            }
+        });
+    }
+
+    let weak = Rc::downgrade(&ui);
+    glib::MainContext::default().spawn_local(async move {
+        while let Ok(d) = done_rx.recv().await {
+            let Some(ui) = weak.upgrade() else { break };
+            match d {
+                Ok(d) if d.serial == ui.state.borrow().serial => {
+                    let bytes = glib::Bytes::from_owned(d.pixels);
+                    let tex = gdk::MemoryTexture::new(d.width as i32, d.height as i32, gdk::MemoryFormat::R8g8b8a8, &bytes, d.width as usize * 4);
+                    ui.picture.set_paintable(Some(&tex));
+                    ui.stack.set_visible_child_name("foto");
+                    *ui.levels.borrow_mut() = d.histogram;
+                    ui.histogram.queue_draw();
+                }
+                Ok(_) => {}
+                Err(e) => show_notice(&ui, &e.to_string()),
+            }
+        }
+    });
+
+    window.connect_close_request(glib::clone!(#[weak] ui, #[upgrade_or] glib::Propagation::Proceed, move |_| {
+        settle(&ui);
+        glib::Propagation::Proceed
+    }));
+
+    // Space: a tap switches between the original and the edit; held, it shows the original
+    // until it is let go. Y: the two side by side. H: the histogram shown or hidden.
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let weak = Rc::downgrade(&ui);
+    keys.connect_key_pressed(move |_, key, _, mods| {
+        let Some(ui) = weak.upgrade() else { return glib::Propagation::Proceed };
+        if !mods.difference(gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::LOCK_MASK).is_empty() || ui.state.borrow().photo.is_none() {
+            return glib::Propagation::Proceed;
+        }
+        match key.to_lower() {
+            gdk::Key::space => {
+                let first = ui.state.borrow().space_down.is_none();
+                if first {
+                    ui.state.borrow_mut().space_down = Some(std::time::Instant::now());
+                    ui.state.borrow_mut().panned = false;
+                    request(&ui);
+                }
+            }
+            gdk::Key::y => toggle_view(&ui, View::Split),
+            gdk::Key::z => zoom_toggle(&ui),
+            gdk::Key::a => auto_apply(&ui),
+            gdk::Key::l => ui.looks.focus(),
+            gdk::Key::h => ui.histogram.set_visible(!ui.histogram.is_visible()),
+            gdk::Key::r => {
+                toggle_crop(&ui)
+            }
+            gdk::Key::Return | gdk::Key::KP_Enter if ui.state.borrow().cropping.is_some() => end_crop(&ui, true),
+            gdk::Key::Escape if ui.state.borrow().cropping.is_some() => end_crop(&ui, false),
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
+    });
+    let weak = Rc::downgrade(&ui);
+    keys.connect_key_released(move |_, key, _, _| {
+        let Some(ui) = weak.upgrade() else { return };
+        if key.to_lower() != gdk::Key::space {
+            return;
+        }
+        {
+            let mut st = ui.state.borrow_mut();
+            let Some(down) = st.space_down.take() else { return };
+            // A tap (shorter than this) switches; a longer hold only showed the original.
+            if down.elapsed() < Duration::from_millis(300) && !st.panned {
+                st.view = if st.view == View::Original { View::Edited } else { View::Original };
+            }
+        }
+        request(&ui);
+    });
+    window.add_controller(keys);
+    connect_zoom(&ui);
+
+    // The window owns the state: everything else holds it weakly.
+    let keep = ui.clone();
+    window.connect_destroy(move |_| {
+        let _ = &keep;
+    });
+    refresh_actions(&ui);
+    window.present();
+    ui
+}
+
+/// The view `to` (split, or the original), or back to the edited one when it is the view shown.
+fn toggle_view(ui: &Rc<Ui>, to: View) {
+    if ui.state.borrow().photo.is_none() {
+        return;
+    }
+    {
+        let mut st = ui.state.borrow_mut();
+        st.view = if st.view == to { View::Edited } else { to };
+    }
+    request(ui);
+}
+
+/// R: opens the crop tool, or closes it keeping the crop.
+fn toggle_crop(ui: &Rc<Ui>) {
+    if ui.state.borrow().photo.is_none() {
+        return;
+    }
+    if ui.state.borrow().cropping.is_some() { end_crop(ui, true) } else { begin_crop(ui) }
+}
+
+/// Puts what a section holds back to its defaults, as one step of the history.
+fn restore(ui: &Rc<Ui>, reset: fn(&mut Edits)) {
+    if ui.state.borrow().photo.is_none() {
+        return;
+    }
+    // what was being changed is a step of its own
+    settle(ui);
+    let mut e = ui.state.borrow().history.current().clone();
+    reset(&mut e);
+    if e == *ui.state.borrow().history.current() {
+        return;
+    }
+    changed(ui, e);
+    settle(ui);
+    set_sliders(ui);
+}
+
+/// A section of the panel: its small title with the button that puts its controls back to their
+/// defaults, over the controls, which open and close with the title.
+fn section(title: &str) -> (gtk::Expander, gtk::Box, gtk::Button) {
+    let name = gtk::Label::new(Some(title));
+    name.set_xalign(0.0);
+    name.set_hexpand(true);
+    name.add_css_class("grupo");
+    let restore = gtk::Button::from_icon_name("view-refresh-symbolic");
+    restore.add_css_class("restaurar");
+    restore.set_tooltip_text(Some(&gettext("Restaurar esta seção")));
+    restore.update_property(&[gtk::accessible::Property::Label(&format!("{}: {}", gettext("Restaurar esta seção"), title))]);
+    let head = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    head.append(&name);
+    head.append(&restore);
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let open = gtk::Expander::new(None);
+    open.set_label_widget(Some(&head));
+    open.set_child(Some(&body));
+    open.set_expanded(true);
+    (open, body, restore)
+}
+
+fn choose(ui: &Rc<Ui>) {
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some(&gettext("Fotos")));
+    for ext in revela_abrir::RAW_EXTENSIONS.iter().chain(revela_abrir::COMMON_EXTENSIONS) {
+        filter.add_suffix(ext);
+    }
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&filter);
+    let dialog = gtk::FileDialog::builder().title(gettext("Abrir foto")).filters(&filters).modal(true).build();
+    let ui = ui.clone();
+    dialog.open(Some(&ui.window.clone()), gio::Cancellable::NONE, move |r| {
+        if let Ok(path) = r.map(|f| f.path()) {
+            if let Some(path) = path {
+                open(&ui, path);
+            }
+        }
+    });
+}
+
+fn open(ui: &Rc<Ui>, path: PathBuf) {
+    end_crop(ui, false);
+    settle(ui);
+    ui.notice.set_visible(false);
+    let (tx, rx) = async_channel::bounded(1);
+    let p = path.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send_blocking(revela_abrir::open(&p));
+    });
+    let ui = ui.clone();
+    glib::MainContext::default().spawn_local(async move {
+        let Ok(result) = rx.recv().await else { return };
+        match result {
+            Ok(photo) => {
+                let data = glib::user_data_dir().join("revela");
+                let file = EditsFile::new(&path, &data);
+                let edits = match file.load() {
+                    Ok(e) => e.unwrap_or_default(),
+                    Err(e) => {
+                        show_notice(&ui, &format!("{}\n{e}", gettext("Os ajustes guardados desta foto não puderam ser lidos; ela abre sem eles, e o arquivo fica como está.")));
+                        Edits::default()
+                    }
+                };
+                {
+                    let mut st = ui.state.borrow_mut();
+                    let scene = photo.kind == revela_abrir::Kind::Raw;
+                    // EXIF orientations 5 to 8 lie the photo on its side.
+                    st.size = if (5..=8).contains(&photo.orientation) { (photo.height, photo.width) } else { (photo.width, photo.height) };
+                    st.worker.set_photo(photo.width, photo.height, photo.orientation, photo.base_exposure, scene, photo.rgb);
+                    st.photo = Some(path.clone());
+                    st.zoom = None;
+                    st.exif = photo.exif;
+                    st.file = Some(file);
+                    st.history = History::new(edits);
+                }
+                set_sliders(&ui);
+                set_title(&ui, false);
+                refresh_actions(&ui);
+                request(&ui);
+                thumbnails(&ui);
+            }
+            Err(revela_abrir::Error::RawNotDeveloped { reason, preview }) => {
+                let shown = preview.and_then(|bytes| gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)).ok());
+                ui.picture.set_paintable(shown.as_ref());
+                if shown.is_some() {
+                    ui.stack.set_visible_child_name("foto");
+                }
+                show_notice(&ui, &format!("{} {reason}", gettext("Este RAW não pode ser revelado. Mostrando só a prévia que vem dentro dele.")));
+            }
+            Err(e) => show_notice(&ui, &format!("{}: {e}", gettext("Não foi possível abrir a foto"))),
+        }
+    });
+}
+
+/// The export choices, then the file name, then the work on the render thread.
+fn export_dialog(ui: &Rc<Ui>) {
+    if ui.state.borrow().photo.is_none() {
+        return;
+    }
+    settle(ui);
+    let dialog = gtk::Window::builder().transient_for(&ui.window).modal(true).title(gettext("Exportar")).resizable(false).build();
+    dialog.add_css_class("revela");
+    theme::dress(&dialog);
+    let grid = gtk::Grid::builder().row_spacing(10).column_spacing(14).margin_top(18).margin_bottom(18).margin_start(18).margin_end(18).build();
+    let formats = [gettext("JPEG"), gettext("PNG, 16 bits"), gettext("TIFF, 16 bits"), gettext("PNG, 8 bits"), gettext("TIFF, 8 bits")];
+    let format = gtk::DropDown::from_strings(&formats.iter().map(String::as_str).collect::<Vec<_>>());
+    let quality = gtk::SpinButton::with_range(1.0, 100.0, 1.0);
+    quality.set_value(92.0);
+    let sizes = [gettext("Tamanho original"), gettext("Lado maior: 3840 px"), gettext("Lado maior: 2048 px"), gettext("Lado maior: 1080 px")];
+    let size = gtk::DropDown::from_strings(&sizes.iter().map(String::as_str).collect::<Vec<_>>());
+    let rows: [(String, gtk::Widget); 3] = [
+        (gettext("Formato"), format.clone().upcast()),
+        (gettext("Qualidade do JPEG"), quality.clone().upcast()),
+        (gettext("Tamanho"), size.clone().upcast()),
+    ];
+    for (i, (name, w)) in rows.iter().enumerate() {
+        let l = gtk::Label::new(Some(name));
+        l.set_xalign(0.0);
+        grid.attach(&l, 0, i as i32, 1, 1);
+        grid.attach(w, 1, i as i32, 1, 1);
+    }
+    let gps = gtk::CheckButton::with_label(&gettext("Manter localização (GPS)"));
+    grid.attach(&gps, 0, 3, 2, 1);
+    let q = quality.clone();
+    format.connect_selected_notify(move |f| q.set_sensitive(f.selected() == 0));
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    buttons.set_halign(gtk::Align::End);
+    let cancel = gtk::Button::with_label(&gettext("Cancelar"));
+    let go = gtk::Button::with_label(&gettext("Escolher onde salvar…"));
+    go.add_css_class("suggested-action");
+    buttons.append(&cancel);
+    buttons.append(&go);
+    grid.attach(&buttons, 0, 4, 2, 1);
+    dialog.set_child(Some(&grid));
+    cancel.connect_clicked(glib::clone!(#[weak] dialog, move |_| dialog.close()));
+    let ui2 = ui.clone();
+    go.connect_clicked(glib::clone!(#[weak] dialog, move |_| {
+        let f = match format.selected() {
+            0 => export::Format::Jpeg(quality.value() as u8),
+            1 => export::Format::Png { sixteen: true },
+            2 => export::Format::Tiff { sixteen: true },
+            3 => export::Format::Png { sixteen: false },
+            _ => export::Format::Tiff { sixteen: false },
+        };
+        let long_edge = [None, Some(3840), Some(2048), Some(1080)][size.selected().min(3) as usize];
+        dialog.close();
+        choose_target(&ui2, f, long_edge, gps.is_active());
+    }));
+    dialog.present();
+}
+
+fn choose_target(ui: &Rc<Ui>, format: export::Format, long_edge: Option<u32>, keep_gps: bool) {
+    let Some(photo) = ui.state.borrow().photo.clone() else { return };
+    let save = gtk::FileDialog::builder().title(gettext("Exportar foto")).initial_name(export::suggested_name(&photo, format)).modal(true).build();
+    if let Some(dir) = photo.parent() {
+        save.set_initial_folder(Some(&gio::File::for_path(dir)));
+    }
+    let ui = ui.clone();
+    save.save(Some(&ui.window.clone()), gio::Cancellable::NONE, move |r| {
+        let Some(target) = r.ok().and_then(|f| f.path()) else { return };
+        let edits = ui.state.borrow().history.current().clone();
+        let answer = ui.state.borrow().worker.export(edits, long_edge);
+        let exif = ui.state.borrow().exif.clone();
+        show_notice(&ui, &gettext("Exportando…"));
+        let (tx, rx) = async_channel::bounded(1);
+        let t = target.clone();
+        // shortcut: no progress bar and no cancel; the export takes a second or two, add them if large files make it longer.
+        std::thread::spawn(move || {
+            let done = match answer.recv() {
+                Ok(Ok(picture)) => export::write(&t, &picture, format, exif.as_deref(), keep_gps),
+                Ok(Err(e)) => Err(e.to_string()),
+                Err(e) => Err(e.to_string()),
+            };
+            let _ = tx.send_blocking(done);
+        });
+        glib::MainContext::default().spawn_local(async move {
+            let text = match rx.recv().await {
+                Ok(Ok(())) => format!("{} {}", gettext("Exportada:"), target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
+                Ok(Err(e)) => format!("{}\n{e}", gettext("A foto não pôde ser exportada.")),
+                Err(_) => return,
+            };
+            show_notice(&ui, &text);
+        });
+    });
+}
+
+fn changed(ui: &Rc<Ui>, e: Edits) {
+    {
+        let mut st = ui.state.borrow_mut();
+        if st.settling_from.is_none() {
+            st.settling_from = Some(st.history.current().clone());
+        }
+        st.history.preview(e);
+        if let Some(t) = st.settle_timer.take() {
+            t.remove();
+        }
+        let weak = Rc::downgrade(ui);
+        st.settle_timer = Some(glib::timeout_add_local_once(SETTLE, move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.state.borrow_mut().settle_timer = None;
+                settle(&ui);
+            }
+        }));
+    }
+    set_values(ui);
+    set_title(ui, true);
+    request(ui);
+}
+
+/// Ends the change in progress: one undo step, and the edits written.
+fn settle(ui: &Rc<Ui>) {
+    let saved = {
+        let mut st = ui.state.borrow_mut();
+        if let Some(t) = st.settle_timer.take() {
+            t.remove();
+        }
+        let Some(before) = st.settling_from.take() else { return };
+        st.history.commit(before);
+        let edits = st.history.current().clone();
+        st.file.as_ref().map(|f| f.save(&edits))
+    };
+    if let Some(Err(e)) = saved {
+        show_notice(ui, &format!("{}\n{e}", gettext("Os ajustes não puderam ser guardados.")));
+    }
+    set_title(ui, false);
+    refresh_actions(ui);
+    thumbnails(ui);
+}
+
+/// The strip's pictures made again with the edits as they are now.
+fn thumbnails(ui: &Rc<Ui>) {
+    let st = ui.state.borrow();
+    if st.photo.is_none() {
+        return;
+    }
+    let (tx, rx) = async_channel::bounded(1);
+    let edge = looks_strip::EDGE * ui.window.scale_factor().max(1) as u32;
+    st.worker.thumbnails(st.history.current().clone(), ui.looks.ids(), edge, Box::new(move |t| {
+        let _ = tx.send_blocking(t);
+    }));
+    let weak = Rc::downgrade(ui);
+    glib::MainContext::default().spawn_local(async move {
+        let (Ok(Ok(pictures)), Some(ui)) = (rx.recv().await, weak.upgrade()) else { return };
+        ui.looks.set_pictures(pictures);
+    });
+}
+
+/// Auto: Light and Colour worked out from the photo, as one step of the history.
+fn auto_apply(ui: &Rc<Ui>) {
+    if ui.state.borrow().photo.is_none() || ui.state.borrow().cropping.is_some() {
+        return;
+    }
+    settle(ui);
+    let answer = {
+        let st = ui.state.borrow();
+        st.worker.auto(st.history.current().clone())
+    };
+    // shortcut: waits on the render thread (a develop or two at most); move to a channel like the export's if a photo ever makes it long.
+    let Ok(edits) = answer.recv() else { return };
+    if edits == *ui.state.borrow().history.current() {
+        return;
+    }
+    changed(ui, edits);
+    settle(ui);
+    set_sliders(ui);
+}
+
+fn step(ui: &Rc<Ui>, back: bool) {
+    end_crop(ui, false);
+    settle(ui);
+    let moved = {
+        let mut st = ui.state.borrow_mut();
+        if back { st.history.undo() } else { st.history.redo() }
+    };
+    if moved {
+        let saved = {
+            let st = ui.state.borrow();
+            st.file.as_ref().map(|f| f.save(st.history.current()))
+        };
+        if let Some(Err(e)) = saved {
+            show_notice(ui, &format!("{}\n{e}", gettext("Os ajustes não puderam ser guardados.")));
+        }
+        set_sliders(ui);
+        refresh_actions(ui);
+        request(ui);
+        thumbnails(ui);
+    }
+}
+
+fn request(ui: &Rc<Ui>) {
+    let mut st = ui.state.borrow_mut();
+    if st.photo.is_none() {
+        return;
+    }
+    st.serial += 1;
+    let scale = ui.window.scale_factor().max(1) as u32;
+    // The picture's own size once it has one; before that, the window's.
+    let (w, h) = match (ui.picture.width(), ui.picture.height()) {
+        (w, h) if w > 1 && h > 1 => (w, h),
+        _ => (ui.window.default_width() - 300, ui.window.default_height()),
+    };
+    // Space held shows the original whatever the view.
+    let view = if st.space_down.is_some() { View::Original } else { st.view };
+    let mut edits = st.history.current().clone();
+    // The zoom is kept inside the picture as it is now (an undo may have changed the crop).
+    let (area, photo) = ((w.max(64) as f32 * scale as f32, h.max(64) as f32 * scale as f32), edits.crop.size(st.size.0, st.size.1));
+    st.zoom = st.zoom.and_then(|z| view::zoom(z.scale, z.centre, photo, area));
+    let region = st.zoom.map(|z| {
+        let v = view::visible(Some(z), photo, area);
+        Region { rect: v.rect, width: v.size.0, height: v.size.1 }
+    });
+    // While the crop is drawn, the whole straightened photo shows under the frame.
+    if let Some(c) = &st.cropping {
+        edits.crop = Crop { rect: [0.0, 0.0, 1.0, 1.0], ..c.crop };
+    }
+    let req = Request { edits, max_w: w.max(64) as u32 * scale, max_h: h.max(64) as u32 * scale, serial: st.serial, view, region };
+    st.worker.develop(req);
+    let cursor = match (st.zoom.is_some(), st.pan.is_some()) {
+        (_, true) => Some("grabbing"),
+        (true, false) => Some("grab"),
+        _ => None,
+    };
+    ui.picture.set_cursor_from_name(cursor);
+}
+
+/// The photo's size (cropped) and the area's, both as the develop sees them, in pixels.
+fn view_sizes(ui: &Rc<Ui>) -> Option<((f32, f32), (f32, f32))> {
+    let st = ui.state.borrow();
+    if st.photo.is_none() || st.cropping.is_some() {
+        return None;
+    }
+    let scale = ui.window.scale_factor().max(1) as f32;
+    let area = (ui.picture.width().max(64) as f32 * scale, ui.picture.height().max(64) as f32 * scale);
+    Some((st.history.current().crop.size(st.size.0, st.size.1), area))
+}
+
+/// Zooms to the scale `to` gives from the one now, around the pointer (or the middle).
+fn zoom_to(ui: &Rc<Ui>, to: impl Fn(f32) -> f32) {
+    let Some((photo, area)) = view_sizes(ui) else { return };
+    let sf = ui.window.scale_factor().max(1) as f64;
+    {
+        let mut st = ui.state.borrow_mut();
+        let now = st.zoom.map_or(view::fit_scale(photo, area), |z| z.scale);
+        let at = st.pointer.map_or((area.0 / 2.0, area.1 / 2.0), |(x, y)| ((x * sf) as f32, (y * sf) as f32));
+        st.zoom = view::zoom_at(st.zoom, to(now), at, photo, area);
+    }
+    request(ui);
+}
+
+fn zoom_by(ui: &Rc<Ui>, factor: f32) {
+    zoom_to(ui, |s| s * factor);
+}
+
+fn zoom_fit(ui: &Rc<Ui>) {
+    if ui.state.borrow_mut().zoom.take().is_some() {
+        request(ui);
+    }
+}
+
+/// Z: from fit to 100% at the pointer, and back.
+fn zoom_toggle(ui: &Rc<Ui>) {
+    if ui.state.borrow().zoom.is_some() { zoom_fit(ui) } else { zoom_to(ui, |_| 1.0) }
+}
+
+/// The pointer, the wheel with Ctrl, and the drag (middle button, or Space held) on the photo.
+fn connect_zoom(ui: &Rc<Ui>) {
+    let motion = gtk::EventControllerMotion::new();
+    let weak = Rc::downgrade(ui);
+    motion.connect_motion(move |_, x, y| {
+        if let Some(ui) = weak.upgrade() {
+            ui.state.borrow_mut().pointer = Some((x, y));
+        }
+    });
+    let weak = Rc::downgrade(ui);
+    motion.connect_leave(move |_| {
+        if let Some(ui) = weak.upgrade() {
+            ui.state.borrow_mut().pointer = None;
+        }
+    });
+    ui.picture.add_controller(motion);
+
+    let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    let weak = Rc::downgrade(ui);
+    wheel.connect_scroll(move |c, _, dy| {
+        let Some(ui) = weak.upgrade() else { return glib::Propagation::Proceed };
+        if !c.current_event_state().contains(gdk::ModifierType::CONTROL_MASK) || ui.state.borrow().cropping.is_some() {
+            return glib::Propagation::Proceed;
+        }
+        // Scrolling down moves away.
+        zoom_by(&ui, view::STEP.powf(-dy as f32));
+        glib::Propagation::Stop
+    });
+    ui.picture.add_controller(wheel);
+
+    let drag = gtk::GestureDrag::new();
+    drag.set_button(0);
+    let weak = Rc::downgrade(ui);
+    drag.connect_drag_begin(move |g, _, _| {
+        let Some(ui) = weak.upgrade() else { return };
+        {
+            let mut st = ui.state.borrow_mut();
+            let space = st.space_down.is_some();
+            match (g.current_button(), st.zoom) {
+                (b, Some(z)) if b == gdk::BUTTON_MIDDLE || (b == gdk::BUTTON_PRIMARY && space) => {
+                    st.pan = Some(z);
+                    st.panned |= space;
+                }
+                _ => return,
+            }
+        }
+        request(&ui);
+    });
+    let weak = Rc::downgrade(ui);
+    drag.connect_drag_update(move |_, dx, dy| {
+        let Some(ui) = weak.upgrade() else { return };
+        let Some((photo, area)) = view_sizes(&ui) else { return };
+        let sf = ui.window.scale_factor().max(1) as f32;
+        {
+            let mut st = ui.state.borrow_mut();
+            let Some(start) = st.pan else { return };
+            let centre = (start.centre.0 - dx as f32 * sf / start.scale, start.centre.1 - dy as f32 * sf / start.scale);
+            st.zoom = view::zoom(start.scale, centre, photo, area);
+        }
+        request(&ui);
+    });
+    let weak = Rc::downgrade(ui);
+    drag.connect_drag_end(move |_, _, _| {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.state.borrow_mut().pan.take().is_some() {
+            request(&ui);
+        }
+    });
+    ui.picture.add_controller(drag);
+}
+
+fn set_sliders(ui: &Rc<Ui>) {
+    let e = ui.state.borrow().history.current().clone();
+    ui.state.borrow_mut().quiet = true;
+    for s in &ui.sliders {
+        s.scale.set_value((s.get)(&e) as f64);
+    }
+    ui.state.borrow_mut().quiet = false;
+    ui.curve.set(&e.curves);
+    ui.looks.select(e.look.as_ref().map(|l| l.id.as_str()));
+    set_values(ui);
+}
+
+fn set_values(ui: &Rc<Ui>) {
+    let e = ui.state.borrow().history.current().clone();
+    for s in &ui.sliders {
+        let v = (s.get)(&e);
+        s.value.set_text(&(s.shown)(v));
+    }
+    for w in &ui.swatches {
+        w.queue_draw();
+    }
+}
+
+fn set_title(ui: &Rc<Ui>, pending: bool) {
+    let st = ui.state.borrow();
+    let name = st.photo.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
+    let text = match (name, pending) {
+        (Some(n), true) => format!("{n} •"),
+        (Some(n), false) => n,
+        (None, _) => "Revela".into(),
+    };
+    ui.window.set_title(Some(&text));
+    let (w, h) = st.size;
+    ui.title.set_text(&if st.photo.is_some() { format!("{}\u{2003}{w} × {h} px", text.trim_end_matches(" •")) } else { String::new() });
+    ui.title.set_visible(st.photo.is_some());
+}
+
+fn refresh_actions(ui: &Rc<Ui>) {
+    let has_photo = ui.state.borrow().photo.is_some();
+    for s in &ui.sliders {
+        s.scale.set_sensitive(has_photo);
+    }
+    ui.curve.set_sensitive(has_photo);
+    ui.auto_button.set_sensitive(has_photo);
+    ui.crop.start.set_sensitive(has_photo);
+}
+
+/// The three channels drawn over each other, added as light, each level's height relative to the tallest,
+/// on a square-root scale so small counts still show.
+fn draw_histogram(text: &gtk::gdk::RGBA, cr: &gtk::cairo::Context, w: f64, h: f64, levels: &[u32]) {
+    // The card behind it is the sheet's (the palette's card); the grid and the channels read on both.
+    cr.set_line_width(1.0);
+    cr.set_source_rgba(text.red().into(), text.green().into(), text.blue().into(), 0.12);
+    for k in 1..4 {
+        let x = (w * k as f64 / 4.0).round() + 0.5;
+        cr.move_to(x, 0.0);
+        cr.line_to(x, h);
+    }
+    let _ = cr.stroke();
+    if levels.len() < 768 {
+        return;
+    }
+    let top = levels[..768].iter().copied().max().unwrap_or(1).max(1) as f64;
+    // On a dark card light adds up: where the three channels overlap the histogram turns white. On a
+    // light card the channels lie over each other as ink (our own design).
+    let dark_card = f64::from(text.red() + text.green() + text.blue()) / 3.0 > 0.5;
+    cr.set_operator(if dark_card { gtk::cairo::Operator::Add } else { gtk::cairo::Operator::Multiply });
+    let colours = if dark_card { [(0.95, 0.30, 0.30), (0.35, 0.85, 0.40), (0.40, 0.55, 1.0)] } else { [(1.0, 0.45, 0.45), (0.45, 0.85, 0.50), (0.45, 0.60, 1.0)] };
+    for (c, (r, g, b)) in colours.into_iter().enumerate() {
+        cr.set_source_rgba(r, g, b, 0.75);
+        cr.move_to(0.0, h);
+        for i in 0..256 {
+            let v = (levels[c * 256 + i] as f64 / top).sqrt();
+            cr.line_to(i as f64 / 255.0 * w, h - v * (h - 4.0));
+        }
+        cr.line_to(w, h);
+        cr.close_path();
+        let _ = cr.fill();
+    }
+}
+
+fn show_notice(ui: &Rc<Ui>, text: &str) {
+    ui.notice.set_text(text);
+    ui.notice.set_visible(true);
+}
+
+/// The crop group of the panel: a button that opens the tool, and the tool's controls, shown
+/// only while it is open.
+fn crop_panel(panel: &gtk::Box, frame: gtk::DrawingArea, tabs: gtk::Stack) -> CropTools {
+    let start = gtk::Button::with_label(&gettext("Recortar e endireitar"));
+    start.set_tooltip_text(Some("R"));
+    panel.append(&start);
+    let tools = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    tools.set_visible(false);
+    let shapes = [gettext("Original"), gettext("Livre"), "1:1".into(), "4:5".into(), "3:2".into(), "16:9".into()];
+    let ratio = gtk::DropDown::from_strings(&shapes.iter().map(String::as_str).collect::<Vec<_>>());
+    ratio.set_hexpand(true);
+    ratio.update_property(&[gtk::accessible::Property::Label(&gettext("Proporção"))]);
+    let flip = gtk::Button::from_icon_name("object-flip-vertical-symbolic");
+    flip.set_tooltip_text(Some(&gettext("Inverter a proporção")));
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    row.append(&ratio);
+    row.append(&flip);
+    tools.append(&row);
+    let angle_label = gtk::Label::new(Some(&gettext("Endireitar")));
+    angle_label.set_xalign(0.0);
+    tools.append(&angle_label);
+    let angle = gtk::Scale::with_range(gtk::Orientation::Horizontal, -45.0, 45.0, 0.1);
+    angle.set_value(0.0);
+    angle.update_property(&[gtk::accessible::Property::Label(&gettext("Endireitar"))]);
+    tools.append(&angle);
+    let horizon = gtk::ToggleButton::with_label(&gettext("Desenhar o horizonte"));
+    horizon.set_tooltip_text(Some(&gettext("Arraste ao longo de uma linha que deveria ficar reta")));
+    tools.append(&horizon);
+    let turns = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let turn = gtk::Button::with_label(&gettext("Girar 90°"));
+    let mirror = gtk::Button::with_label(&gettext("Espelhar"));
+    turn.set_hexpand(true);
+    mirror.set_hexpand(true);
+    turns.append(&turn);
+    turns.append(&mirror);
+    tools.append(&turns);
+    let ends = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let cancel = gtk::Button::with_label(&gettext("Cancelar"));
+    let done = gtk::Button::with_label(&gettext("Aplicar"));
+    done.add_css_class("suggested-action");
+    cancel.set_hexpand(true);
+    done.set_hexpand(true);
+    ends.append(&cancel);
+    ends.append(&done);
+    tools.append(&ends);
+    panel.append(&tools);
+    CropTools { start, tools, ratio, flipped: std::cell::Cell::new(false), angle, horizon, turn, mirror, flip, cancel, done, frame, tabs }
+}
+
+/// Wires the crop tool: its buttons, the frame's drawing and the drags on it.
+fn connect_crop(ui: &Rc<Ui>) {
+    // The tabs are the crop tool's door too: Recortar opens it, Revelar closes it keeping the crop
+    // drawn, as R does; Esc still drops it.
+    let weak = Rc::downgrade(ui);
+    ui.crop.tabs.connect_visible_child_name_notify(move |tabs| {
+        let Some(ui) = weak.upgrade() else { return };
+        let cropping = ui.state.borrow().cropping.is_some();
+        match tabs.visible_child_name().as_deref() {
+            Some("recortar") if !cropping => begin_crop(&ui),
+            Some("revelar") if cropping => end_crop(&ui, true),
+            _ => {}
+        }
+    });
+    let t = &ui.crop;
+    let on = |w: &gtk::Button, f: fn(&Rc<Ui>)| {
+        let weak = Rc::downgrade(ui);
+        w.connect_clicked(move |_| {
+            if let Some(ui) = weak.upgrade() {
+                f(&ui)
+            }
+        });
+    };
+    on(&t.start, begin_crop);
+    on(&t.done, |ui| end_crop(ui, true));
+    on(&t.cancel, |ui| end_crop(ui, false));
+    on(&t.flip, |ui| {
+        ui.crop.flipped.set(!ui.crop.flipped.get());
+        reshape(ui);
+    });
+    on(&t.turn, |ui| {
+        if let Some(c) = ui.state.borrow_mut().cropping.as_mut() {
+            c.crop.turns = (c.crop.turns + 1) % 4;
+            c.crop.rect = [0.0, 0.0, 1.0, 1.0];
+        }
+        reshape(ui);
+        request(ui);
+    });
+    on(&t.mirror, |ui| {
+        if let Some(c) = ui.state.borrow_mut().cropping.as_mut() {
+            // The picture flips, so the frame and the tilt flip with it.
+            c.crop.mirror = !c.crop.mirror;
+            c.crop.rect[0] = 1.0 - c.crop.rect[0] - c.crop.rect[2];
+            c.crop.angle = -c.crop.angle;
+        }
+        set_angle(ui);
+        request(ui);
+    });
+    let weak = Rc::downgrade(ui);
+    t.ratio.connect_selected_notify(move |_| {
+        if let Some(ui) = weak.upgrade() {
+            reshape(&ui);
+        }
+    });
+    let weak = Rc::downgrade(ui);
+    t.angle.connect_value_changed(move |s| {
+        let Some(ui) = weak.upgrade() else { return };
+        if ui.state.borrow().quiet {
+            return;
+        }
+        if let Some(c) = ui.state.borrow_mut().cropping.as_mut() {
+            c.crop.angle = s.value() as f32;
+        }
+        refit(&ui);
+        request(&ui);
+    });
+    let weak = Rc::downgrade(ui);
+    t.horizon.connect_toggled(move |b| {
+        if let Some(ui) = weak.upgrade() {
+            if let Some(c) = ui.state.borrow_mut().cropping.as_mut() {
+                c.horizon = b.is_active();
+            }
+        }
+    });
+
+    let weak = Rc::downgrade(ui);
+    t.frame.set_draw_func(move |_, cr, w, h| {
+        let Some(ui) = weak.upgrade() else { return };
+        let st = ui.state.borrow();
+        let Some(c) = &st.cropping else { return };
+        let (cw, ch) = c.crop.canvas(st.size.0, st.size.1);
+        crop_tool::draw(cr, &c.crop, crop_tool::placed(w as f64, h as f64, cw, ch));
+        if let Some([x0, y0, x1, y1]) = c.line {
+            cr.set_source_rgb(1.0, 0.85, 0.2);
+            cr.set_line_width(2.0);
+            cr.move_to(x0, y0);
+            cr.line_to(x1, y1);
+            let _ = cr.stroke();
+        }
+    });
+    let drag = gtk::GestureDrag::new();
+    let weak = Rc::downgrade(ui);
+    drag.connect_drag_begin(move |_, x, y| {
+        let Some(ui) = weak.upgrade() else { return };
+        let place = frame_place(&ui);
+        let mut st = ui.state.borrow_mut();
+        let Some(c) = st.cropping.as_mut() else { return };
+        if c.horizon {
+            c.line = Some([x, y, x, y]);
+        } else if let Some(g) = crop_tool::grab(&c.crop, place, x, y) {
+            c.drag = Some((g, c.crop, (x, y)));
+        }
+    });
+    let weak = Rc::downgrade(ui);
+    drag.connect_drag_update(move |_, dx, dy| {
+        let Some(ui) = weak.upgrade() else { return };
+        let place = frame_place(&ui);
+        let ratio = current_ratio(&ui);
+        {
+            let mut st = ui.state.borrow_mut();
+            let size = st.size;
+            let Some(c) = st.cropping.as_mut() else { return };
+            if let Some(l) = c.line.as_mut() {
+                l[2] = l[0] + dx;
+                l[3] = l[1] + dy;
+            } else if let Some((g, start, from)) = c.drag {
+                if let Some(out) = crop_tool::dragged(&start, g, ratio, size, place, from, dx, dy) {
+                    c.crop = out;
+                }
+            }
+        }
+        ui.crop.frame.queue_draw();
+    });
+    let weak = Rc::downgrade(ui);
+    drag.connect_drag_end(move |_, _, _| {
+        let Some(ui) = weak.upgrade() else { return };
+        let leveled = {
+            let mut st = ui.state.borrow_mut();
+            let Some(c) = st.cropping.as_mut() else { return };
+            c.drag = None;
+            match c.line.take() {
+                // A short line is a slip, not a horizon.
+                Some([x0, y0, x1, y1]) if (x1 - x0).hypot(y1 - y0) > 20.0 => {
+                    c.crop.angle = crop_tool::level(c.crop.angle, x1 - x0, y1 - y0);
+                    c.horizon = false;
+                    true
+                }
+                _ => false,
+            }
+        };
+        if leveled {
+            ui.crop.horizon.set_active(false);
+            set_angle(&ui);
+            refit(&ui);
+            request(&ui);
+        }
+        ui.crop.frame.queue_draw();
+    });
+    t.frame.add_controller(drag);
+}
+
+/// Where the canvas sits in the frame, as the picture shows it (fitted, centred).
+fn frame_place(ui: &Rc<Ui>) -> (f64, f64, f64, f64) {
+    let st = ui.state.borrow();
+    let crop = st.cropping.as_ref().map(|c| c.crop).unwrap_or_default();
+    let (cw, ch) = crop.canvas(st.size.0, st.size.1);
+    crop_tool::placed(ui.crop.frame.width() as f64, ui.crop.frame.height() as f64, cw, ch)
+}
+
+fn current_ratio(ui: &Rc<Ui>) -> Option<f32> {
+    let st = ui.state.borrow();
+    let crop = st.cropping.as_ref().map(|c| c.crop).unwrap_or_default();
+    crop_tool::ratio_of(ui.crop.ratio.selected(), ui.crop.flipped.get(), crop.canvas(st.size.0, st.size.1))
+}
+
+/// The frame made as large as its shape allows, then kept inside the straightened photo.
+fn reshape(ui: &Rc<Ui>) {
+    let ratio = current_ratio(ui);
+    {
+        let mut st = ui.state.borrow_mut();
+        let (w, h) = st.size;
+        let Some(c) = st.cropping.as_mut() else { return };
+        match ratio {
+            Some(r) => c.crop.set_ratio(Some(r), w, h),
+            // Free: keep the shape drawn, only pull it inside.
+            None => c.crop.fit_inside(w, h),
+        }
+    }
+    ui.crop.frame.queue_draw();
+}
+
+/// After a new tilt: the frame the person drew stays, only shrunk if it would show past the photo.
+fn refit(ui: &Rc<Ui>) {
+    {
+        let mut st = ui.state.borrow_mut();
+        let (w, h) = st.size;
+        let Some(c) = st.cropping.as_mut() else { return };
+        c.crop.fit_inside(w, h);
+    }
+    ui.crop.frame.queue_draw();
+}
+
+fn set_angle(ui: &Rc<Ui>) {
+    let a = ui.state.borrow().cropping.as_ref().map(|c| c.crop.angle).unwrap_or(0.0);
+    ui.state.borrow_mut().quiet = true;
+    ui.crop.angle.set_value(a as f64);
+    ui.state.borrow_mut().quiet = false;
+}
+
+fn begin_crop(ui: &Rc<Ui>) {
+    if ui.state.borrow().photo.is_none() || ui.state.borrow().cropping.is_some() {
+        return;
+    }
+    let crop = ui.state.borrow().history.current().crop;
+    // The crop tool works on the fitted picture.
+    ui.state.borrow_mut().zoom = None;
+    ui.state.borrow_mut().cropping = Some(Cropping { crop, drag: None, horizon: false, line: None });
+    // A photo not cropped yet starts with its own shape; a cropped one keeps the shape it has.
+    ui.crop.flipped.set(false);
+    ui.crop.ratio.set_selected(if crop.is_identity() { 0 } else { 1 });
+    set_angle(ui);
+    ui.crop.horizon.set_active(false);
+    ui.crop.start.set_visible(false);
+    ui.crop.tabs.set_visible_child_name("recortar");
+    ui.crop.tools.set_visible(true);
+    ui.crop.frame.set_visible(true);
+    request(ui);
+}
+
+/// Closes the crop tool, keeping the crop drawn (one undo step) or dropping it.
+fn end_crop(ui: &Rc<Ui>, keep: bool) {
+    let Some(c) = ui.state.borrow_mut().cropping.take() else { return };
+    ui.crop.tools.set_visible(false);
+    ui.crop.start.set_visible(true);
+    ui.crop.tabs.set_visible_child_name("revelar");
+    ui.crop.frame.set_visible(false);
+    let mut e = ui.state.borrow().history.current().clone();
+    if keep && e.crop != c.crop {
+        e.crop = c.crop;
+        changed(ui, e);
+        settle(ui);
+    } else {
+        request(ui);
+    }
+}
+
+/// A short line that explains, under what it explains.
+fn hint(text: &str) -> gtk::Label {
+    let label = gtk::Label::new(Some(text));
+    label.add_css_class("dica");
+    label.set_xalign(0.0);
+    label.set_wrap(true);
+    label.set_max_width_chars(40);
+    label
+}
+
+/// A labelled control with its value beside the name, added to the panel.
+fn slider_row(panel: &gtk::Box, name: &str, lo: f64, hi: f64) -> (gtk::Scale, gtk::Label) {
+    // one line, as the eye reads it: the name, the bar, the value
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    row.add_css_class("controle");
+    let label = gtk::Label::new(Some(name));
+    label.set_xalign(0.0);
+    label.set_width_chars(11);
+    label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    let value = gtk::Label::new(Some("0"));
+    value.add_css_class("valor");
+    value.set_xalign(1.0);
+    value.set_width_chars(5);
+    let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, lo, hi, 0.01);
+    scale.set_value(0.0);
+    scale.set_hexpand(true);
+    if lo < 0.0 {
+        // a control around zero has no fill from its left end, only a tick at zero
+        scale.set_has_origin(false);
+        scale.add_mark(0.0, gtk::PositionType::Bottom, None);
+    }
+    scale.update_property(&[gtk::accessible::Property::Label(name)]);
+    row.append(&label);
+    row.append(&scale);
+    row.append(&value);
+    panel.append(&row);
+    (scale, value)
+}
+
+/// The HSL values of one property: 0 hue, 1 saturation, 2 luminance.
+fn hsl_row(e: &mut Edits, property: u32) -> &mut [f32; 8] {
+    match property {
+        0 => &mut e.hsl.hue,
+        1 => &mut e.hsl.saturation,
+        _ => &mut e.hsl.luminance,
+    }
+}
+
+/// The grading tint of one range of tones: 0 shadows, 1 midtones, 2 highlights.
+fn tint(e: &mut Edits, range: usize) -> &mut revela_ajustes::Tint {
+    let g = &mut e.grading;
+    [&mut g.shadows, &mut g.midtones, &mut g.highlights].into_iter().nth(range).expect("three ranges")
+}
+
+fn tints(e: &Edits) -> [revela_ajustes::Tint; 3] {
+    [e.grading.shadows, e.grading.midtones, e.grading.highlights]
+}

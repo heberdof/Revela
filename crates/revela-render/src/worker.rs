@@ -1,0 +1,353 @@
+//! The render thread: the only owner of the GPU. The interface sends requests; only the most
+//! recent one is developed, the ones it replaced are dropped unseen.
+
+use std::sync::mpsc::{self, Receiver, Sender};
+
+use revela_ajustes::Edits;
+
+use crate::{Error, Renderer};
+
+pub struct Request {
+    pub edits: Edits,
+    /// The box the upright picture must fit in (the view's size, in pixels).
+    pub max_w: u32,
+    pub max_h: u32,
+    /// Counts up with each request, so the answer can be matched to it.
+    pub serial: u64,
+    pub view: View,
+    /// Only this part of the cropped picture, developed at the size given (the zoomed-in view);
+    /// `None` is the whole picture fitted in the box above.
+    pub region: Option<Region>,
+}
+
+/// A part of the cropped picture and the pixels it is developed into.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Region {
+    /// x, y, width, height, in parts of the cropped picture.
+    pub rect: [f32; 4],
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The box the whole picture is developed in for its histogram when only a part is shown (our
+/// own design: enough pixels for the shape of the curve).
+const HISTOGRAM_BOX: u32 = 512;
+
+/// What the picture shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum View {
+    #[default]
+    Edited,
+    /// The photo without the person's edits (a RAW keeps its base curve).
+    Original,
+    /// The original on the left half, the edited photo on the right.
+    Split,
+}
+
+/// How many pixels of each level (0 to 255): red, green, blue, then luminance, 256 each.
+pub type Histogram = Vec<u32>;
+
+pub struct Developed {
+    pub serial: u64,
+    pub width: u32,
+    pub height: u32,
+    /// RGBA, 8 bits, sRGB, row by row.
+    pub pixels: Vec<u8>,
+    /// Of the edited picture, whatever the view.
+    pub histogram: Histogram,
+}
+
+/// Counts the levels of RGBA 8-bit pixels. Luminance by the sRGB weights (ITU-R BT.709) on
+/// the encoded values, as a histogram reads them.
+pub fn histogram(pixels: &[u8]) -> Histogram {
+    let mut h = vec![0u32; 4 * 256];
+    for p in pixels.chunks_exact(4) {
+        h[p[0] as usize] += 1;
+        h[256 + p[1] as usize] += 1;
+        h[512 + p[2] as usize] += 1;
+        let y = (2126 * p[0] as u32 + 7152 * p[1] as u32 + 722 * p[2] as u32 + 5000) / 10000;
+        h[768 + y as usize] += 1;
+    }
+    h
+}
+
+/// The picture for export: upright, `width` × `height`, RGBA, 16 bits a channel, sRGB.
+/// A small picture of the photo, for the strip of looks: RGBA, 8 bits, sRGB.
+pub struct Thumbnail {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+/// Where the thumbnails go when they are ready.
+pub type ThumbnailsReply = Box<dyn FnOnce(Result<Vec<Thumbnail>, Error>) + Send>;
+
+pub struct Exported {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u16>,
+}
+
+enum Message {
+    Auto { edits: Edits, reply: Sender<Edits> },
+    Export { edits: Edits, long_edge: Option<u32>, reply: Sender<Result<Exported, Error>> },
+    Photo { width: u32, height: u32, orientation: u8, base_exposure: f32, scene: bool, rgb: Vec<f32> },
+    Develop(Request),
+    Thumbnails { edits: Edits, looks: Vec<Option<String>>, edge: u32, reply: ThumbnailsReply },
+}
+
+pub struct Worker {
+    tx: Option<Sender<Message>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Worker {
+    /// Closes the channel and waits for the thread, so the GPU is released before the program
+    /// goes on (a driver torn down under a live device can crash the process on exit).
+    fn drop(&mut self) {
+        self.tx.take();
+        if let Some(t) = self.thread.take() {
+            let _ = t.join();
+        }
+    }
+}
+
+impl Worker {
+    /// Starts the thread. `done` receives each developed picture, or the error.
+    pub fn start(done: impl Fn(Result<Developed, Error>) + Send + 'static) -> Result<Worker, Error> {
+        let (tx, rx) = mpsc::channel();
+        let (ready_tx, ready_rx) = mpsc::channel();
+        let thread = std::thread::Builder::new()
+            .name("revela-render".into())
+            .spawn(move || match Renderer::new() {
+                Ok(r) => {
+                    let _ = ready_tx.send(Ok(()));
+                    run(r, rx, done);
+                }
+                Err(e) => {
+                    let _ = ready_tx.send(Err(e));
+                }
+            })
+            .map_err(|e| Error::Gpu(e.to_string()))?;
+        ready_rx.recv().map_err(|e| Error::Gpu(e.to_string()))??;
+        Ok(Worker { tx: Some(tx), thread: Some(thread) })
+    }
+
+    /// A new photo: `scene` for scene light (a RAW), with the file's `base_exposure`.
+    pub fn set_photo(&self, width: u32, height: u32, orientation: u8, base_exposure: f32, scene: bool, rgb: Vec<f32>) {
+        let _ = self.tx.as_ref().expect("open until drop").send(Message::Photo { width, height, orientation, base_exposure, scene, rgb });
+    }
+
+    pub fn develop(&self, req: Request) {
+        let _ = self.tx.as_ref().expect("open until drop").send(Message::Develop(req));
+    }
+
+    /// The edits with Auto's Light and Colour for the current photo; the same edits back if
+    /// there is no photo yet.
+    pub fn auto(&self, edits: Edits) -> Receiver<Edits> {
+        let (reply, rx) = mpsc::channel();
+        let _ = self.tx.as_ref().expect("open until drop").send(Message::Auto { edits, reply });
+        rx
+    }
+
+    /// Develops the current photo at full size, or with its long edge at `long_edge` pixels,
+    /// for export. The answer comes on the returned channel.
+    /// The photo with the person's edits and, in turn, each look (`None`: without one), at full
+    /// intensity, no larger than `edge` on its long side.
+    pub fn thumbnails(&self, edits: Edits, looks: Vec<Option<String>>, edge: u32, reply: ThumbnailsReply) {
+        let _ = self.tx.as_ref().expect("open until drop").send(Message::Thumbnails { edits, looks, edge, reply });
+    }
+
+    pub fn export(&self, edits: Edits, long_edge: Option<u32>) -> Receiver<Result<Exported, Error>> {
+        let (reply, rx) = mpsc::channel();
+        let _ = self.tx.as_ref().expect("open until drop").send(Message::Export { edits, long_edge, reply });
+        rx
+    }
+}
+
+fn run(r: Renderer, rx: Receiver<Message>, done: impl Fn(Result<Developed, Error>)) {
+    let mut source = None;
+    // Blocks for the next message, then takes everything already waiting: a new photo is
+    // always kept, and of the develop requests only the last one counts.
+    while let Ok(first) = rx.recv() {
+        let mut latest = None;
+        for m in std::iter::once(first).chain(rx.try_iter()) {
+            match m {
+                Message::Photo { width, height, orientation, base_exposure, scene, rgb } => {
+                    let mut src = r.upload(width, height, orientation, &rgb);
+                    src.base_exposure = base_exposure;
+                    src.scene = scene;
+                    source = Some(src);
+                }
+                Message::Develop(req) => latest = Some(req),
+                Message::Thumbnails { edits, looks, edge, reply } => reply(match source.as_ref() {
+                    None => Err(Error::Gpu("no photo".into())),
+                    Some(src) => {
+                        let (w, h) = src.fit_crop(&edits.crop, edge, edge);
+                        looks
+                            .into_iter()
+                            .map(|id| {
+                                let e = Edits { look: id.map(|id| revela_ajustes::LookChoice::new(&id)), ..edits.clone() };
+                                r.develop(src, &e, w, h).map(|pixels| Thumbnail { width: w, height: h, pixels })
+                            })
+                            .collect()
+                    }
+                }),
+                Message::Auto { edits, reply } => {
+                    let _ = reply.send(match source.as_ref() {
+                        Some(src) => crate::auto(&src.stats, src.base_exposure, src.scene, &edits),
+                        None => edits,
+                    });
+                }
+                Message::Export { edits, long_edge, reply } => {
+                    let _ = reply.send(match source.as_ref() {
+                        None => Err(Error::Gpu("no photo".into())),
+                        Some(src) => {
+                            let (uw, uh) = src.upright();
+                            let (cw, ch) = edits.crop.size(uw, uh);
+                            let edge = long_edge.unwrap_or(cw.max(ch).round() as u32);
+                            let (w, h) = src.fit_crop(&edits.crop, edge, edge);
+                            r.develop16(src, &edits, w, h).map(|pixels| Exported { width: w, height: h, pixels })
+                        }
+                    });
+                }
+            }
+        }
+        let (Some(req), Some(src)) = (latest, source.as_ref()) else { continue };
+        let (w, h) = match req.region {
+            Some(g) => (g.width, g.height),
+            None => src.fit_crop(&req.edits.crop, req.max_w, req.max_h),
+        };
+        done(develop_view(&r, src, &req, w, h).map(|(pixels, histogram)| Developed { serial: req.serial, width: w, height: h, pixels, histogram }));
+    }
+}
+
+fn develop_view(r: &Renderer, src: &crate::Source, req: &Request, w: u32, h: u32) -> Result<(Vec<u8>, Histogram), Error> {
+    let develop = |edits: &Edits| match req.region {
+        Some(g) => r.develop_region(src, edits, g.rect, w, h),
+        None => r.develop(src, edits, w, h),
+    };
+    let edited = develop(&req.edits)?;
+    // The histogram is of the whole picture, not of the part in view.
+    let hist = match req.region {
+        None => histogram(&edited),
+        Some(_) => {
+            let (hw, hh) = src.fit_crop(&req.edits.crop, HISTOGRAM_BOX, HISTOGRAM_BOX);
+            histogram(&r.develop(src, &req.edits, hw, hh)?)
+        }
+    };
+    let shown = match req.view {
+        View::Edited => edited,
+        View::Original => develop(&Edits::default())?,
+        View::Split => {
+            let mut out = develop(&Edits::default())?;
+            let half = (w / 2) as usize;
+            let row = w as usize * 4;
+            for y in 0..h as usize {
+                let at = y * row + half * 4;
+                out[at..y * row + row].copy_from_slice(&edited[at..y * row + row]);
+                // A thin line where the two meet.
+                for x in half.saturating_sub(1)..(half + 1).min(w as usize) {
+                    out[y * row + x * 4..y * row + x * 4 + 3].copy_from_slice(&[200, 200, 200]);
+                }
+            }
+            out
+        }
+    };
+    Ok((shown, hist))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_burst_of_requests_ends_with_the_last_one_and_skips_some() {
+        let (tx, rx) = mpsc::channel();
+        let w = match Worker::start(move |d| tx.send(d.unwrap()).unwrap()) {
+            Ok(w) => w,
+            Err(e) => return eprintln!("skipped: {e}"),
+        };
+        w.set_photo(512, 512, 1, 0.0, false, vec![0.18; 512 * 512 * 3]);
+        for serial in 0..200 {
+            w.develop(Request { edits: Edits { exposure: serial as f32 / 100.0, ..Default::default() }, max_w: 256, max_h: 256, serial, view: View::Edited, region: None });
+        }
+        let mut got = vec![];
+        while let Ok(d) = rx.recv_timeout(std::time::Duration::from_secs(10)) {
+            assert_eq!((d.width, d.height, d.pixels.len()), (256, 256, 256 * 256 * 4));
+            let last = d.serial == 199;
+            got.push(d.serial);
+            if last {
+                break;
+            }
+        }
+        assert_eq!(got.last(), Some(&199), "the last request is always answered");
+        assert!(got.len() < 200, "requests that were replaced are not developed: {}", got.len());
+        assert!(got.windows(2).all(|p| p[0] < p[1]), "answers come in order");
+    }
+
+    #[test]
+    fn the_split_view_shows_the_original_left_and_the_edit_right() {
+        let (tx, rx) = mpsc::channel();
+        let w = match Worker::start(move |d| tx.send(d.unwrap()).unwrap()) {
+            Ok(w) => w,
+            Err(e) => return eprintln!("skipped: {e}"),
+        };
+        w.set_photo(8, 2, 1, 0.0, false, vec![0.18; 8 * 2 * 3]);
+        let edits = Edits { exposure: 1.0, ..Default::default() };
+        w.develop(Request { edits: edits.clone(), max_w: 8, max_h: 2, serial: 1, view: View::Split, region: None });
+        let d = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        let (left, right) = (d.pixels[0], d.pixels[7 * 4]);
+        assert!(right > left + 20, "left original {left}, right brighter {right}");
+        // The histogram is the edited picture's: every pixel at the brighter level.
+        assert_eq!(d.histogram[right as usize], 16);
+        w.develop(Request { edits, max_w: 8, max_h: 2, serial: 2, view: View::Original, region: None });
+        let d = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        assert_eq!(d.pixels[7 * 4], left);
+    }
+
+    #[test]
+    fn a_zoomed_view_shows_its_part_but_the_histogram_is_of_the_whole_picture() {
+        let (tx, rx) = mpsc::channel();
+        let w = match Worker::start(move |d| tx.send(d.unwrap()).unwrap()) {
+            Ok(w) => w,
+            Err(e) => return eprintln!("skipped: {e}"),
+        };
+        // Left half black, right half white.
+        let rgb: Vec<f32> = (0..16 * 8).flat_map(|i| [if i % 16 < 8 { 0.0 } else { 1.0 }; 3]).collect();
+        w.set_photo(16, 8, 1, 0.0, false, rgb);
+        let region = Some(Region { rect: [0.0, 0.0, 0.5, 1.0], width: 8, height: 8 });
+        w.develop(Request { edits: Edits::default(), max_w: 16, max_h: 8, serial: 1, view: View::Edited, region });
+        let d = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        assert_eq!((d.width, d.height), (8, 8));
+        assert!(d.pixels.iter().step_by(4).all(|&r| r < 5), "only the black half is in view");
+        assert!(d.histogram[255] > 0 && d.histogram[0] > 0, "both halves are counted");
+    }
+
+    #[test]
+    fn the_histogram_counts_each_channel_and_luminance() {
+        let h = histogram(&[255, 0, 0, 255, 0, 0, 255, 255]);
+        assert_eq!((h[255], h[256], h[512], h[512 + 255]), (1, 2, 1, 1));
+        assert_eq!(h[768 + 54] + h[768 + 18], 2, "red is dark in luminance, blue darker");
+    }
+
+    #[test]
+    fn thumbnails_come_one_per_look_in_order() {
+        let w = match Worker::start(|_| {}) {
+            Ok(w) => w,
+            Err(e) => return eprintln!("skipped: {e}"),
+        };
+        // A reddish photo, 300 x 200.
+        w.set_photo(300, 200, 1, 0.0, false, [0.3f32, 0.1, 0.1].repeat(300 * 200));
+        let (tx, rx) = mpsc::channel();
+        let grey_look = revela_ajustes::looks().first().map(|l| l.id.clone());
+        w.thumbnails(Edits::default(), vec![None, grey_look.clone()], 96, Box::new(move |t| tx.send(t).unwrap()));
+        let t = rx.recv().unwrap().unwrap();
+        assert_eq!(t.len(), 2);
+        assert_eq!((t[0].width, t[0].height), (96, 64));
+        assert_eq!(t[0].pixels.len(), 96 * 64 * 4);
+        if grey_look.is_some() {
+            assert_ne!(t[0].pixels, t[1].pixels, "a look changes the picture");
+        }
+    }
+}

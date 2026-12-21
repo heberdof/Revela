@@ -1,0 +1,12 @@
+[package]
+name = "revela-abrir"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+flashraw = "0.7"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "tiff", "webp"] }
+libheif-rs = { version = "2", default-features = false, features = ["v1_17"] }
+moxcms = "0.8.1"

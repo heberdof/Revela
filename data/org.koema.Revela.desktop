@@ -1,0 +1,20 @@
+[Desktop Entry]
+Type=Application
+Name=Revela
+Name[en]=Revela
+Name[es]=Revela
+GenericName=Editor de fotos
+GenericName[en]=Photo editor
+GenericName[es]=Editor de fotos
+Comment=Revele e ajuste fotos, inclusive arquivos RAW
+Comment[en]=Develop and adjust photos, including RAW files
+Comment[es]=Revela y ajusta fotos, incluidos archivos RAW
+Keywords=foto;fotos;imagem;editor;raw;revelar;
+Keywords[en]=photo;photos;image;editor;raw;develop;
+Keywords[es]=foto;fotos;imagen;editor;raw;revelar;
+Exec=revela %f
+Icon=org.koema.Revela
+Terminal=false
+StartupNotify=true
+Categories=Graphics;Photography;RasterGraphics;
+MimeType=image/jpeg;image/png;image/tiff;image/webp;image/heic;image/heif;image/x-adobe-dng;image/x-canon-cr2;image/x-canon-cr3;image/x-canon-crw;image/x-epson-erf;image/x-fuji-raf;image/x-hasselblad-3fr;image/x-hasselblad-fff;image/x-kodak-dcr;image/x-kodak-kdc;image/x-leaf-mos;image/x-mamiya-mef;image/x-minolta-mrw;image/x-nikon-nef;image/x-nikon-nrw;image/x-olympus-orf;image/x-panasonic-rw2;image/x-pentax-pef;image/x-phaseone-iiq;image/x-samsung-srw;image/x-sigma-x3f;image/x-sony-arw;image/x-sony-sr2;image/x-sony-srf;

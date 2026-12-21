@@ -1,0 +1,596 @@
+// Develop: linear Rec. 2020 in, display sRGB (8 bits) out. One pass for now; the stages
+// are separate functions so they can become passes of their own.
+
+// The tone and colour controls, once for the person and once for the look.
+struct Adjust {
+    // (contrast, highlights, shadows, whites)
+    tone: vec4<f32>,
+    // (blacks, temperature, tint, vibrance)
+    more: vec4<f32>,
+    // (saturation, monochrome, first row of its curves in `curves`, -)
+    colour: vec4<f32>,
+    // HSL: per band (red, orange, yellow, green, cyan, blue, purple, magenta), -1 to 1.
+    hsl_hue: array<vec4<f32>, 2>,
+    hsl_saturation: array<vec4<f32>, 2>,
+    hsl_luminance: array<vec4<f32>, 2>,
+    // Colour grading: shadows, midtones, highlights as (hue in degrees, strength, -, -), then
+    // (balance, blending, -, -).
+    grading: array<vec4<f32>, 4>,
+}
+
+struct Params {
+    exposure: f32,
+    // EXIF orientation, 1 to 8.
+    orientation: u32,
+    // Stops added before the base curve (from the file).
+    base_exposure: f32,
+    // 1 for scene light (RAW): the base curve applies; 0 for pictures already made for a screen.
+    scene: u32,
+    // The crop, in parts of the canvas (the upright photo after quarter turns and mirror).
+    crop_x: f32,
+    crop_y: f32,
+    crop_w: f32,
+    crop_h: f32,
+    // Straighten, radians, positive clockwise.
+    angle: f32,
+    turns: u32,
+    mirror: u32,
+    // The look's intensity, 0 (none) to 1.
+    look: f32,
+    canvas_w: f32,
+    canvas_h: f32,
+    _pad0: f32,
+    _pad1: f32,
+    // The part of the cropped picture this output shows (x, y, width, height, in parts of it):
+    // 0, 0, 1, 1 for the whole picture; less when zoomed in.
+    view: vec4<f32>,
+    // Each band's centre, the OKLab hue in degrees (derived on the CPU, see oklab.rs).
+    band_centres: array<vec4<f32>, 2>,
+    // OKLab for linear Rec. 2020 (derived on the CPU from the public definitions).
+    to_lms: mat3x3<f32>,
+    from_lms: mat3x3<f32>,
+    to_lab: mat3x3<f32>,
+    from_lab: mat3x3<f32>,
+    // Grain (amount, size, -, -) and vignette (amount, midpoint, feather, -).
+    grain: vec4<f32>,
+    vignette: vec4<f32>,
+    // Detail: (sharpening, sharpening radius in pixels, clarity, -); then (luminance noise
+    // reduction, colour noise reduction, texture, dehaze); haze: the haze's light (r, g, b, -).
+    detail: vec4<f32>,
+    noise: vec4<f32>,
+    haze: vec4<f32>,
+    // The person's (0) and the look's (1).
+    adjust: array<Adjust, 2>,
+}
+
+@group(0) @binding(0) var src: texture_2d<f32>;
+@group(0) @binding(1) var dst: texture_storage_2d<rgba8unorm, write>;
+@group(0) @binding(2) var<uniform> p: Params;
+@group(0) @binding(3) var smp: sampler;
+// The point curves sampled: rows of CURVE_N values, four for the person (all channels, red,
+// green, blue) and four for the look.
+@group(0) @binding(4) var<storage, read> curves: array<f32>;
+const CURVE_N: u32 = 256u;
+
+// Where a point of the upright picture (0..1 each way, y down) lies in the stored pixels.
+fn stored(uv: vec2<f32>) -> vec2<f32> {
+    let u = uv.x;
+    let v = uv.y;
+    switch p.orientation {
+        case 2u: { return vec2<f32>(1.0 - u, v); }
+        case 3u: { return vec2<f32>(1.0 - u, 1.0 - v); }
+        case 4u: { return vec2<f32>(u, 1.0 - v); }
+        case 5u: { return vec2<f32>(v, u); }
+        case 6u: { return vec2<f32>(v, 1.0 - u); }
+        case 7u: { return vec2<f32>(1.0 - v, 1.0 - u); }
+        case 8u: { return vec2<f32>(1.0 - v, u); }
+        default: { return uv; }
+    }
+}
+
+// Luminance weights of the Rec. 2020 primaries (ITU-R BT.2020, table 4).
+const LUMA = vec3<f32>(0.2627, 0.6780, 0.0593);
+// Photographic middle grey: an 18% reflectance card.
+const MIDDLE_GREY: f32 = 0.18;
+
+fn light(c: vec3<f32>) -> vec3<f32> {
+    return c * exp2(p.exposure + select(0.0, p.base_exposure, p.scene == 1u));
+}
+
+// White balance as a relative change of the light: Temperature moves red against blue,
+// Tint moves green against magenta, each up to WB_STOPS stops at the slider's end; the gains
+// are then scaled so a grey keeps its luminance. Our own design.
+const WB_STOPS: f32 = 0.6;
+
+fn balance(c: vec3<f32>, a: Adjust) -> vec3<f32> {
+    let t = a.more.y * WB_STOPS;
+    let g = exp2(vec3<f32>(t, -a.more.z * WB_STOPS, -t));
+    return c * g / dot(g, LUMA);
+}
+
+// The base curve of scene light (RAW only), our own design, approved by eye:
+// - a gentle S (BASE_CONTRAST) around middle grey, in scene light;
+// - then a shoulder: below BASE_KNEE nothing changes; above it the light bends smoothly
+//   toward white, y = K + (1 - K)(1 - e^(-(x - K)/(1 - K))), which meets the straight line
+//   with the same slope at the knee and never reaches white, so highlights roll off
+//   instead of being cut.
+const BASE_CONTRAST: f32 = 0.15;
+const BASE_KNEE: f32 = 0.6;
+
+fn base_curve(c: vec3<f32>) -> vec3<f32> {
+    if (p.scene != 1u) { return c; }
+    let x = MIDDLE_GREY * pow(max(c, vec3<f32>(0.0)) / MIDDLE_GREY, vec3<f32>(1.0 + BASE_CONTRAST));
+    let room = 1.0 - BASE_KNEE;
+    let bent = BASE_KNEE + room * (1.0 - exp(-(x - BASE_KNEE) / room));
+    return select(x, bent, x > vec3<f32>(BASE_KNEE));
+}
+
+// Contrast as a power curve around middle grey: grey stays put, the rest spreads or gathers.
+fn tone(c: vec3<f32>, a: Adjust) -> vec3<f32> {
+    let k = 1.0 + a.tone.x;
+    let x = max(c, vec3<f32>(0.0)) / MIDDLE_GREY;
+    return MIDDLE_GREY * pow(x, vec3<f32>(k)) + min(c, vec3<f32>(0.0));
+}
+
+// Highlights, Shadows, Whites and Blacks: each a change of light, in stops, weighted by where
+// the pixel's brightness sits (measured once, before any change, so the four never chase each
+// other). The colour is scaled as a whole, so its hue stays. The weights are smooth ramps over
+// the perceptual brightness (the luminance raised to 1/2.2, near how the eye spaces tones);
+// the ranges and strengths are our own design, chosen by eye.
+fn regions(c: vec3<f32>, a: Adjust) -> vec3<f32> {
+    let l = pow(max(dot(c, LUMA), 0.0), 1.0 / 2.2);
+    let shadows = 1.0 - smoothstep(0.0, 0.5, l);
+    let highlights = smoothstep(0.5, 1.0, l);
+    let blacks = 1.0 - smoothstep(0.0, 0.2, l);
+    let whites = smoothstep(0.75, 1.0, l);
+    let stops = a.tone.z * 1.5 * shadows + a.tone.y * 1.5 * highlights
+        + a.more.x * 1.0 * blacks + a.tone.w * 0.75 * whites;
+    return c * exp2(stops);
+}
+
+fn lookup(row: u32, x: f32) -> f32 {
+    // Above white the curve goes on straight, so nothing is cut here.
+    if (x > 1.0) { return curves[row * CURVE_N + CURVE_N - 1u] + (x - 1.0); }
+    let t = max(x, 0.0) * f32(CURVE_N - 1u);
+    let i = u32(floor(t));
+    let j = min(i + 1u, CURVE_N - 1u);
+    return mix(curves[row * CURVE_N + i], curves[row * CURVE_N + j], t - floor(t));
+}
+
+// The curves work on perceptual brightness (the light raised to 1/2.2), where a point in
+// the middle of the box is a middle tone, then go back to light.
+fn curve(c: vec3<f32>, a: Adjust) -> vec3<f32> {
+    let r = u32(a.colour.z);
+    var e = pow(max(c, vec3<f32>(0.0)), vec3<f32>(1.0 / 2.2));
+    e = vec3<f32>(lookup(r, e.r), lookup(r, e.g), lookup(r, e.b));
+    e = vec3<f32>(lookup(r + 1u, e.r), lookup(r + 2u, e.g), lookup(r + 3u, e.b));
+    return pow(max(e, vec3<f32>(0.0)), vec3<f32>(2.2));
+}
+
+// Skin, for Vibrance. The weight is 1 inside the skin range of OKLab (hue angle and chroma)
+// and falls along a smoothstep to 0 over a margin outside it. Sources: the hue range
+// (SKIN_HUE +- SKIN_HUE_HALF, 30 to 70 degrees) takes the skin-colour hue angles of about 40
+// to 70 degrees in CIELAB (Xiao et al., "Characterising the variations in ethnic skin
+// colours", Skin Research and Technology, 2017) as a guide, read in OKLab (Ottosson, 2020),
+// and widens it to cover the faces measured in OKLab in our test photos (hue 36 to 57 in
+// light that is not dim, chroma 0.07 to 0.15); the chroma range is those same measurements
+// with room to both sides. The margins and SKIN_KEEP (the share of the Vibrance that skin
+// still gets) are our own design.
+const SKIN_HUE: f32 = 50.0;
+const SKIN_HUE_HALF: f32 = 20.0;
+const SKIN_HUE_FADE: f32 = 15.0;
+const SKIN_CHROMA_LOW: f32 = 0.04;
+const SKIN_CHROMA_HIGH: f32 = 0.16;
+const SKIN_CHROMA_FADE: f32 = 0.03;
+const SKIN_KEEP: f32 = 0.25;
+
+fn skin(c: vec3<f32>) -> f32 {
+    let lab = to_oklab(c);
+    let dh = abs((degrees(atan2(lab.z, lab.y)) - SKIN_HUE + 540.0) % 360.0 - 180.0);
+    let ch = length(lab.yz);
+    let in_hue = 1.0 - smoothstep(SKIN_HUE_HALF, SKIN_HUE_HALF + SKIN_HUE_FADE, dh);
+    let in_chroma = smoothstep(SKIN_CHROMA_LOW - SKIN_CHROMA_FADE, SKIN_CHROMA_LOW, ch)
+        * (1.0 - smoothstep(SKIN_CHROMA_HIGH, SKIN_CHROMA_HIGH + SKIN_CHROMA_FADE, ch));
+    return in_hue * in_chroma;
+}
+
+fn colour(c: vec3<f32>, a: Adjust) -> vec3<f32> {
+    let y = dot(c, LUMA);
+    // Vibrance: more for the colours that are still dull, less for those already strong,
+    // and, when it adds, less again for skin. Skin is only looked up when Vibrance is on.
+    let hi = max(c.r, max(c.g, c.b));
+    let chroma = select(0.0, (hi - min(c.r, min(c.g, c.b))) / hi, hi > 0.0);
+    var vib = a.more.w * (1.0 - clamp(chroma, 0.0, 1.0));
+    if (vib > 0.0) {
+        vib *= 1.0 - (1.0 - SKIN_KEEP) * skin(c);
+    }
+    return vec3<f32>(y) + (c - vec3<f32>(y)) * (1.0 + a.colour.x) * (1.0 + vib);
+}
+
+fn band(v: array<vec4<f32>, 2>, i: u32) -> f32 {
+    return v[i / 4u][i % 4u];
+}
+
+// HSL, in OKLab (lightness, and colour as a hue angle and a chroma). Our own design:
+// - each band's weight is 1 at its centre and falls along a half cosine to 0 at the next
+//   centre, so two neighbours always add up to 1 and no hue is left out or counted twice;
+// - Hue turns the colour up to HSL_TURN degrees; Saturation scales the chroma (-1 grey,
+//   1 twice); Luminance changes the light up to one stop (OKLab lightness is near the cube
+//   root of light, hence the third);
+// - all three fade out for colours near grey (chroma under HSL_GREY), whose hue means little.
+const HSL_TURN: f32 = 30.0;
+const HSL_GREY: f32 = 0.04;
+const PI: f32 = 3.14159265;
+
+fn to_oklab(c: vec3<f32>) -> vec3<f32> {
+    let lms = p.to_lms * c;
+    return p.to_lab * (sign(lms) * pow(abs(lms), vec3<f32>(1.0 / 3.0)));
+}
+
+fn from_oklab(lab: vec3<f32>) -> vec3<f32> {
+    let lms = p.from_lab * lab;
+    return p.from_lms * (lms * lms * lms);
+}
+
+fn hsl(c: vec3<f32>, a: Adjust) -> vec3<f32> {
+    let lab = to_oklab(c);
+    let chroma = length(lab.yz);
+    let h = degrees(atan2(lab.z, lab.y));
+    var turn = 0.0;
+    var sat = 0.0;
+    var lum = 0.0;
+    for (var i = 0u; i < 8u; i++) {
+        let j = (i + 1u) % 8u;
+        let start = band(p.band_centres, i);
+        let gap = (band(p.band_centres, j) - start + 360.0) % 360.0;
+        let d = (h - start + 720.0) % 360.0;
+        if (d < gap) {
+            let w = 0.5 + 0.5 * cos(PI * d / gap);
+            turn = w * band(a.hsl_hue, i) + (1.0 - w) * band(a.hsl_hue, j);
+            sat = w * band(a.hsl_saturation, i) + (1.0 - w) * band(a.hsl_saturation, j);
+            lum = w * band(a.hsl_luminance, i) + (1.0 - w) * band(a.hsl_luminance, j);
+        }
+    }
+    let k = smoothstep(0.0, HSL_GREY, chroma);
+    let ang = radians(h + turn * HSL_TURN * k);
+    let ch = chroma * (1.0 + sat * k);
+    let l = lab.x * exp2(lum * k / 3.0);
+    return from_oklab(vec3<f32>(l, ch * cos(ang), ch * sin(ang)));
+}
+
+// Black and white: the colour moves toward a grey of the same OKLab lightness, after HSL, so
+// HSL's Luminance bands act as colour filters on the grey.
+fn mono(c: vec3<f32>, a: Adjust) -> vec3<f32> {
+    if (a.colour.y <= 0.0) { return c; }
+    let lab = to_oklab(c);
+    return from_oklab(vec3<f32>(lab.x, lab.yz * (1.0 - a.colour.y)));
+}
+
+// Colour grading, in OKLab. Our own design:
+// - three weights over the lightness (0 black, 1 white) that always add up to 1: shadows
+//   at black, midtones at the split point, highlights at white; Balance moves the split
+//   point from the middle up to GRADE_BALANCE either way; between two ranges the weight
+//   passes along a smoothstep whose width is the Blending (0 a hard border, 1 the whole way);
+// - each range pushes the colour toward its hue, up to GRADE_CHROMA of OKLab chroma at full
+//   strength; the push fades out toward pure black (under GRADE_BLACK lightness), which
+//   stays neutral.
+const GRADE_BALANCE: f32 = 0.3;
+const GRADE_CHROMA: f32 = 0.08;
+const GRADE_BLACK: f32 = 0.1;
+
+fn grade(c: vec3<f32>, a: Adjust) -> vec3<f32> {
+    let lab = to_oklab(c);
+    let l = clamp(lab.x, 0.0, 1.0);
+    let split = 0.5 - GRADE_BALANCE * a.grading[3].x;
+    let b = max(a.grading[3].y, 0.02);
+    var w = vec3<f32>(0.0);
+    if (l < split) {
+        let s = smoothstep(0.5 - b * 0.5, 0.5 + b * 0.5, l / split);
+        w = vec3<f32>(1.0 - s, s, 0.0);
+    } else {
+        let s = smoothstep(0.5 - b * 0.5, 0.5 + b * 0.5, (l - split) / (1.0 - split));
+        w = vec3<f32>(0.0, 1.0 - s, s);
+    }
+    var push = vec2<f32>(0.0);
+    for (var i = 0u; i < 3u; i++) {
+        let ang = radians(a.grading[i].x);
+        push += w[i] * a.grading[i].y * vec2<f32>(cos(ang), sin(ang));
+    }
+    let ab = lab.yz + push * GRADE_CHROMA * smoothstep(0.0, GRADE_BLACK, l);
+    return from_oklab(vec3<f32>(lab.x, ab));
+}
+
+// The vignette, our own design: a change of light of up to VIGNETTE_STOPS at the edges,
+// over the distance from the centre of the cropped picture (0 there, 1 at the corners, so it
+// follows the picture's shape); it begins at the midpoint and fades over the feather's width.
+const VIGNETTE_STOPS: f32 = 1.5;
+
+fn vignette(c: vec3<f32>, uv: vec2<f32>) -> vec3<f32> {
+    let r = length(uv - 0.5) / length(vec2<f32>(0.5));
+    let half = max(p.vignette.z, 0.01) * 0.5;
+    let m = smoothstep(p.vignette.y - half, p.vignette.y + half, r);
+    return c * exp2(p.vignette.x * m * VIGNETTE_STOPS);
+}
+
+// A repeatable random value in -1..1 for a grid cell (a small integer hash).
+fn cell_noise(q: vec2<i32>) -> f32 {
+    var h = u32(q.x) * 0x8da6b343u ^ u32(q.y) * 0xd8163841u;
+    h = (h ^ (h >> 15u)) * 0x2c1b3c6du;
+    h = (h ^ (h >> 12u)) * 0x297a2d39u;
+    h = h ^ (h >> 15u);
+    return f32(h) / 2147483647.5 - 1.0;
+}
+
+// Grain, our own design: value noise (random cells, smoothly blended) laid on the photo's own
+// pixels, so it has the same size on the screen and in the export. A cell is GRAIN_FINE to
+// GRAIN_COARSE photo pixels across, measured on a picture GRAIN_REFERENCE pixels on its long
+// side and scaled with the photo. It changes the light by up to GRAIN_STOPS, most in the
+// midtones and least in deep shadows and highlights, as film grain shows.
+const GRAIN_FINE: f32 = 1.0;
+const GRAIN_COARSE: f32 = 4.0;
+const GRAIN_REFERENCE: f32 = 3000.0;
+const GRAIN_STOPS: f32 = 0.6;
+
+fn grain(c: vec3<f32>, photo_px: vec2<f32>, px_per_output: f32) -> vec3<f32> {
+    if (p.grain.x <= 0.0) { return c; }
+    let long_side = max(p.canvas_w, p.canvas_h);
+    let cell = mix(GRAIN_FINE, GRAIN_COARSE, p.grain.y) * max(long_side / GRAIN_REFERENCE, 1.0);
+    let q = photo_px / cell;
+    let i = vec2<i32>(floor(q));
+    let f = smoothstep(vec2<f32>(0.0), vec2<f32>(1.0), fract(q));
+    let n = mix(mix(cell_noise(i), cell_noise(i + vec2<i32>(1, 0)), f.x),
+                mix(cell_noise(i + vec2<i32>(0, 1)), cell_noise(i + vec2<i32>(1, 1)), f.x), f.y);
+    // shortcut: when a screen pixel covers several cells the grain is only scaled down by their
+    // count, not averaged; a smaller view shows about the export's grain, not the same pixels.
+    let seen = min(1.0, cell / max(px_per_output, 1e-3));
+    let e = clamp(pow(max(dot(c, LUMA), 0.0), 1.0 / 2.2), 0.0, 1.0);
+    let midtones = 4.0 * e * (1.0 - e);
+    return c * exp2(n * p.grain.x * GRAIN_STOPS * seen * midtones);
+}
+
+// Linear BT.2020 to linear BT.709/sRGB primaries (ITU-R BT.2087-0, the inverse of equation 4).
+const REC2020_TO_SRGB = mat3x3<f32>(
+    vec3<f32>( 1.6605, -0.1246, -0.0182),
+    vec3<f32>(-0.5876,  1.1329, -0.1006),
+    vec3<f32>(-0.0728, -0.0083,  1.1187),
+);
+
+// Colours outside sRGB move toward their own grey until they fit, instead of each channel
+// being cut on its own (which shifts the hue).
+fn into_srgb(c2020: vec3<f32>) -> vec3<f32> {
+    let c = REC2020_TO_SRGB * c2020;
+    let y = max(dot(c2020, LUMA), 0.0);
+    let lo = min(c.r, min(c.g, c.b));
+    var out = c;
+    if (lo < 0.0) {
+        out = vec3<f32>(y) + (c - vec3<f32>(y)) * (y / (y - lo));
+    }
+    // shortcut: highlights above white are clipped; a highlight shoulder comes with the tone curve.
+    return clamp(out, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+// The sRGB encoding curve (IEC 61966-2-1).
+fn encode(c: vec3<f32>) -> vec3<f32> {
+    let lo = c * 12.92;
+    let hi = 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055;
+    return select(hi, lo, c <= vec3<f32>(0.0031308));
+}
+
+// Detail, our own design. Sharpening and clarity compare each pixel's luminance with the
+// average of its neighbourhood (a 3 × 3 tent of samples from the photo's mipmaps) and raise
+// the ratio to a power: above 1 the difference grows, below 1 it shrinks. Working on the ratio
+// of the light, not on its difference, keeps the hue and does not depend on the exposure. The
+// ratio is held between 1/DETAIL_LIMIT and DETAIL_LIMIT, so a lone pixel never blows up.
+// - Noise reduction first. Luminance: a 5 × 5 average that counts a neighbour by how close
+//   its light is, in stops (so shadows, where noise is larger in proportion, are treated like
+//   the rest), up to NOISE_STOPS apart; edges, far apart in light, are kept. Colour: the
+//   pixel's colour (its light set aside) moves toward the colour of a neighbourhood
+//   2^COLOUR_NOISE_LEVELS times wider; its light does not change.
+// - Sharpening: a neighbourhood of the radius in photo pixels (in screen pixels while the view
+//   is smaller than the photo), power up to SHARP_GAIN, only where the ratio is an edge
+//   (between SHARP_EDGE_LOW and SHARP_EDGE_HIGH stops it fades in; under it is grain), and the
+//   result held within SHARP_HALO of the neighbourhood's darkest and brightest, so no dark or
+//   light ring forms beside an edge.
+// - Clarity: a neighbourhood of CLARITY_RADIUS of the photo's long side, power up to
+//   CLARITY_GAIN, weighted toward the midtones so the deepest shadows and brightest
+//   highlights keep their tone. Below 0 the power is halved (CLARITY_SOFT): a full-strength
+//   negative power would trade the photo for its blur instead of softening it.
+const SHARP_GAIN: f32 = 1.5;
+const SHARP_EDGE_LOW: f32 = 0.1;
+const SHARP_EDGE_HIGH: f32 = 0.3;
+const SHARP_HALO: f32 = 0.1;
+const CLARITY_RADIUS: f32 = 0.02;
+const CLARITY_GAIN: f32 = 0.8;
+const CLARITY_SOFT: f32 = 0.5;
+const DETAIL_LIMIT: f32 = 4.0;
+const NOISE_STOPS: f32 = 0.4;
+// Texture, our own design: the ratio of a fine average (TEXTURE_FINE photo pixels) to a middle
+// one (TEXTURE_RADIUS of the long side), raised to up to TEXTURE_GAIN: structure of that size
+// grows, single-pixel grain does not. Below 0 the power is halved, as for clarity.
+const TEXTURE_FINE: f32 = 1.5;
+const TEXTURE_RADIUS: f32 = 0.004;
+const TEXTURE_GAIN: f32 = 1.0;
+// Dehaze, from the dark channel prior (K. He, J. Sun, X. Tang, "Single image haze removal
+// using dark channel prior", CVPR 2009): a hazy picture is I = J t + A (1 - t), J the scene, A
+// the haze's light (measured on upload, taken as grey so a tinted wall does not tint the
+// picture) and t how much of the scene comes through. The darkest channel of I / A tells how
+// much haze there is: t = 1 - k dark, k up to DEHAZE_MOST. Here `dark` is the smaller of the
+// pixel's own and that of the average over DEHAZE_RADIUS of the long side, and
+// J = (I - A) / t + A. The paper removes nearly all the haze (t down to 0.1, ten times the
+// difference); a slider for any photo stops at DEHAZE_LEAST, two and a half times. Below 0 the
+// picture moves toward A by up to HAZE_ADD instead. The radius and the strengths are ours.
+const DEHAZE_RADIUS: f32 = 0.015;
+const DEHAZE_MOST: f32 = 0.6;
+const DEHAZE_LEAST: f32 = 0.4;
+const HAZE_ADD: f32 = 0.1;
+const COLOUR_NOISE_LEVELS: f32 = 2.0;
+
+fn luma_at(uv: vec2<f32>, lod: f32) -> f32 {
+    return max(dot(textureSampleLevel(src, smp, uv, lod).rgb, LUMA), 1e-5);
+}
+
+// The average luminance round `uv`, `reach` texels of the full photo apart, from level `lod`.
+fn around(uv: vec2<f32>, reach: vec2<f32>, lod: f32) -> f32 {
+    var sum = 0.0;
+    for (var y = -1; y <= 1; y++) {
+        for (var x = -1; x <= 1; x++) {
+            let w = f32((2 - abs(x)) * (2 - abs(y)));
+            sum += w * luma_at(uv + vec2<f32>(f32(x), f32(y)) * reach, lod);
+        }
+    }
+    return sum / 16.0;
+}
+
+fn denoise(c: vec3<f32>, uv: vec2<f32>, texel: vec2<f32>, lod: f32) -> vec3<f32> {
+    var out = c;
+    if (p.noise.x > 0.0) {
+        let y = max(dot(c, LUMA), 1e-5);
+        let ly = log2(y);
+        let sigma = NOISE_STOPS * p.noise.x;
+        var sum = 0.0;
+        var weight = 0.0;
+        for (var dy = -2; dy <= 2; dy++) {
+            for (var dx = -2; dx <= 2; dx++) {
+                let li = log2(luma_at(uv + vec2<f32>(f32(dx), f32(dy)) * texel * exp2(lod), lod));
+                let d = li - ly;
+                let w = exp(-d * d / (2.0 * sigma * sigma) - f32(dx * dx + dy * dy) / 4.5);
+                sum += w * li;
+                weight += w;
+            }
+        }
+        out *= exp2(sum / weight) / y;
+    }
+    if (p.noise.y > 0.0) {
+        let wide = lod + COLOUR_NOISE_LEVELS;
+        let reach = texel * exp2(wide);
+        var avg = vec3<f32>(0.0);
+        for (var dy = -1; dy <= 1; dy++) {
+            for (var dx = -1; dx <= 1; dx++) {
+                let w = f32((2 - abs(dx)) * (2 - abs(dy)));
+                avg += w * textureSampleLevel(src, smp, uv + vec2<f32>(f32(dx), f32(dy)) * reach, wide).rgb;
+            }
+        }
+        avg /= 16.0;
+        let yo = max(dot(out, LUMA), 1e-5);
+        let ya = max(dot(avg, LUMA), 1e-5);
+        out = mix(out / yo, avg / ya, p.noise.y) * yo;
+    }
+    return out;
+}
+
+fn sharpen(y: f32, uv: vec2<f32>, texel: vec2<f32>, lod: f32) -> f32 {
+    let reach = texel * p.detail.y * exp2(lod);
+    var sum = 0.0;
+    var low = y;
+    var high = y;
+    for (var dy = -1; dy <= 1; dy++) {
+        for (var dx = -1; dx <= 1; dx++) {
+            let v = luma_at(uv + vec2<f32>(f32(dx), f32(dy)) * reach, lod);
+            sum += f32((2 - abs(dx)) * (2 - abs(dy))) * v;
+            low = min(low, v);
+            high = max(high, v);
+        }
+    }
+    let r = clamp(y / (sum / 16.0), 1.0 / DETAIL_LIMIT, DETAIL_LIMIT);
+    let edge = smoothstep(SHARP_EDGE_LOW, SHARP_EDGE_HIGH, abs(log2(r)));
+    let sharp = clamp(y * pow(r, SHARP_GAIN * p.detail.x * edge), low / (1.0 + SHARP_HALO), high * (1.0 + SHARP_HALO));
+    return sharp / y;
+}
+
+fn dehaze(c: vec3<f32>, uv: vec2<f32>, texel: vec2<f32>, lod_view: f32) -> vec3<f32> {
+    let d = p.noise.w;
+    if (d > 0.0) {
+        let lod = max(log2(DEHAZE_RADIUS * max(p.canvas_w, p.canvas_h)), lod_view);
+        let haze = vec3<f32>(dot(p.haze.rgb, LUMA));
+        let a = textureSampleLevel(src, smp, uv, lod).rgb / haze;
+        let i = c / haze;
+        let dark = clamp(min(min(min(a.r, a.g), a.b), min(min(i.r, i.g), i.b)), 0.0, 1.0);
+        let t = max(1.0 - d * DEHAZE_MOST * dark, DEHAZE_LEAST);
+        return max((c - haze) / t + haze, vec3<f32>(0.0));
+    }
+    return mix(c, vec3<f32>(dot(p.haze.rgb, LUMA)), -d * HAZE_ADD);
+}
+
+fn detail(c0: vec3<f32>, uv: vec2<f32>, lod_view: f32) -> vec3<f32> {
+    let texel = 1.0 / vec2<f32>(textureDimensions(src));
+    let lod = max(lod_view, 0.0);
+    let c = denoise(c0, uv, texel, lod);
+    let y = max(dot(c, LUMA), 1e-5);
+    var gain = 1.0;
+    if (p.detail.x != 0.0) {
+        gain *= sharpen(y, uv, texel, lod);
+    }
+    if (p.detail.z != 0.0) {
+        let reach = CLARITY_RADIUS * max(p.canvas_w, p.canvas_h);
+        let lod_c = max(log2(reach) - 1.0, lod_view);
+        let r = clamp(y / around(uv, texel * exp2(lod_c), lod_c), 1.0 / DETAIL_LIMIT, DETAIL_LIMIT);
+        let e = clamp(pow(dot(light(c), LUMA), 1.0 / 2.2), 0.0, 1.0);
+        let k = select(1.0, CLARITY_SOFT, p.detail.z < 0.0);
+        gain *= pow(r, CLARITY_GAIN * k * p.detail.z * 4.0 * e * (1.0 - e));
+    }
+    if (p.noise.z != 0.0) {
+        let lod_f = max(log2(TEXTURE_FINE), lod_view);
+        let lod_m = max(log2(TEXTURE_RADIUS * max(p.canvas_w, p.canvas_h)), lod_f + 1.0);
+        let r = clamp(around(uv, texel * exp2(lod_f), lod_f) / around(uv, texel * exp2(lod_m), lod_m), 1.0 / DETAIL_LIMIT, DETAIL_LIMIT);
+        let k = select(1.0, 0.5, p.noise.z < 0.0);
+        gain *= pow(r, TEXTURE_GAIN * k * p.noise.z);
+    }
+    // The veil comes off last: the ratios above compare the pixel with neighbours read from the
+    // photo, so they must see the pixel as it was there too.
+    if (p.noise.w != 0.0) {
+        return dehaze(c, uv, texel, lod_view) * gain;
+    }
+    return c * gain;
+}
+
+// From a point of the canvas (0..1) back to the upright photo: undo the mirror, then the
+// quarter turns (each one clockwise).
+fn unturn(uv: vec2<f32>) -> vec2<f32> {
+    var q = uv;
+    if (p.mirror == 1u) { q.x = 1.0 - q.x; }
+    switch p.turns % 4u {
+        case 1u: { return vec2<f32>(q.y, 1.0 - q.x); }
+        case 2u: { return vec2<f32>(1.0 - q.x, 1.0 - q.y); }
+        case 3u: { return vec2<f32>(1.0 - q.y, q.x); }
+        default: { return q; }
+    }
+}
+
+@compute @workgroup_size(8, 8)
+fn main(@builtin(global_invocation_id) id: vec3<u32>) {
+    let size = textureDimensions(dst);
+    if (id.x >= size.x || id.y >= size.y) { return; }
+    let uv = (vec2<f32>(id.xy) + 0.5) / vec2<f32>(size);
+    // The point of the canvas this pixel shows, in canvas pixels, turned back by the
+    // straighten angle around the canvas centre.
+    let canvas = vec2<f32>(p.canvas_w, p.canvas_h);
+    // `framed`: where this pixel is in the cropped picture (equal to `uv` unless zoomed in).
+    let framed = p.view.xy + uv * p.view.zw;
+    let at = (vec2<f32>(p.crop_x, p.crop_y) + framed * vec2<f32>(p.crop_w, p.crop_h)) * canvas - canvas * 0.5;
+    let a = -p.angle;
+    let back = vec2<f32>(at.x * cos(a) - at.y * sin(a), at.x * sin(a) + at.y * cos(a)) / canvas + 0.5;
+    // Outside the photo (only while the crop is being drawn): transparent.
+    if (any(back < vec2<f32>(0.0)) || any(back > vec2<f32>(1.0))) {
+        textureStore(dst, vec2<i32>(id.xy), vec4<f32>(0.0));
+        return;
+    }
+    // The mipmap level whose pixels are about the size of this picture's: no aliasing when the
+    // view is much smaller than the photo, the full photo when exporting at full size.
+    let lod_view = log2(max(p.crop_w * p.view.z * p.canvas_w / f32(size.x), 1e-3));
+    let at_photo = stored(unturn(back));
+    var c = textureSampleLevel(src, smp, at_photo, max(lod_view, 0.0)).rgb;
+    c = detail(c, at_photo, lod_view);
+    c = base_curve(balance(light(c), p.adjust[0]));
+    // The look, after the person's exposure and white balance, under the rest (ADR 0011).
+    if (p.look > 0.0) {
+        let k = p.adjust[1];
+        let styled = grade(mono(hsl(colour(curve(regions(tone(balance(c, k), k), k), k), k), k), k), k);
+        c = mix(c, styled, p.look);
+    }
+    let me = p.adjust[0];
+    c = grade(mono(hsl(colour(curve(regions(tone(c, me), me), me), me), me), me), me);
+    // Last, on the framed picture: the vignette, then the grain on the photo's own pixels.
+    c = vignette(c, framed);
+    c = grain(c, at + canvas * 0.5, p.crop_w * p.view.z * p.canvas_w / f32(size.x));
+    textureStore(dst, vec2<i32>(id.xy), vec4<f32>(encode(into_srgb(c)), 1.0));
+}

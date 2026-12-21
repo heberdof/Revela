@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.koema.Revela</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <name>Revela</name>
+  <summary>Editor de fotos com revelação de arquivos RAW</summary>
+  <summary xml:lang="en">Photo editor with RAW development</summary>
+  <summary xml:lang="es">Editor de fotos con revelado de archivos RAW</summary>
+  <description>
+    <p>O Revela é o editor de fotos do KoemaOS. Abre fotos comuns e arquivos RAW de câmeras, ajusta exposição, cor, detalhe e curvas com a imagem sempre em luz linear e guarda os ajustes sem alterar o arquivo original.</p>
+    <p xml:lang="en">Revela is the photo editor of KoemaOS. It opens common photos and camera RAW files, adjusts exposure, colour, detail and curves with the image always in linear light, and keeps the adjustments without changing the original file.</p>
+    <p xml:lang="es">Revela es el editor de fotos de KoemaOS. Abre fotos comunes y archivos RAW de cámaras, ajusta exposición, color, detalle y curvas con la imagen siempre en luz lineal y guarda los ajustes sin modificar el archivo original.</p>
+    <p>Formatos: JPEG, PNG, TIFF, WebP, HEIC/HEIF e RAW.</p>
+    <p xml:lang="en">Formats: JPEG, PNG, TIFF, WebP, HEIC/HEIF and RAW.</p>
+    <p xml:lang="es">Formatos: JPEG, PNG, TIFF, WebP, HEIC/HEIF y RAW.</p>
+  </description>
+  <launchable type="desktop-id">org.koema.Revela.desktop</launchable>
+  <provides>
+    <binary>revela</binary>
+  </provides>
+  <url type="homepage">https://koemaos.com.br</url>
+  <developer id="br.com.koemaos">
+    <name>Koema Project</name>
+  </developer>
+  <content_rating type="oars-1.1"/>
+  <categories>
+    <category>Graphics</category>
+    <category>Photography</category>
+  </categories>
+  <requires>
+    <display_length compare="ge">768</display_length>
+  </requires>
+  <releases>
+    <release version="0.1.0" date="2026-12-20" type="development">
+      <description>
+        <p>Primeira versão de desenvolvimento.</p>
+        <p xml:lang="en">First development version.</p>
+        <p xml:lang="es">Primera versión de desarrollo.</p>
+      </description>
+    </release>
+  </releases>
+</component>

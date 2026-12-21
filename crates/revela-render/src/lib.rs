@@ -1,0 +1,962 @@
+//! The GPU pipeline that develops a photo: linear Rec. 2020 in, display sRGB out.
+
+mod auto;
+pub use auto::{Stats, auto};
+mod oklab;
+pub use oklab::{band_centres, oklch_to_srgb};
+mod worker;
+pub use worker::{Developed, Exported, Histogram, Region, Request, Thumbnail, ThumbnailsReply, View, Worker, histogram};
+
+use revela_ajustes::Edits;
+use wgpu::util::DeviceExt;
+
+#[derive(Debug)]
+pub enum Error {
+    /// No GPU with the needed features (Vulkan on Linux).
+    NoGpu(String),
+    Gpu(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::NoGpu(e) => write!(f, "no usable GPU: {e}"),
+            Error::Gpu(e) => write!(f, "GPU error: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// The look the edits name, from the looks Revela brings. A look this version does not know
+/// develops as none (ADR 0011).
+fn chosen_look(edits: &Edits) -> Option<(&'static Edits, f32)> {
+    let c = edits.look.as_ref()?;
+    Some((&revela_ajustes::find_look(&c.id)?.edits, c.intensity))
+}
+
+/// The look of a photo with none.
+static NO_LOOK: std::sync::LazyLock<Edits> = std::sync::LazyLock::new(Edits::default);
+
+/// The view of the whole cropped picture.
+const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
+
+/// Samples per curve in the table the shader reads (`CURVE_N` there).
+const CURVE_N: usize = 256;
+
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Params {
+    exposure: f32,
+    orientation: u32,
+    base_exposure: f32,
+    scene: u32,
+    crop: [f32; 4],
+    angle: f32,
+    turns: u32,
+    mirror: u32,
+    look: f32,
+    canvas: [f32; 2],
+    _pad: [f32; 2],
+    view: [f32; 4],
+    band_centres: [[f32; 4]; 2],
+    to_lms: [[f32; 4]; 3],
+    from_lms: [[f32; 4]; 3],
+    to_lab: [[f32; 4]; 3],
+    from_lab: [[f32; 4]; 3],
+    // Grain (amount, size, -, -) and vignette (amount, midpoint, feather, -).
+    grain: [f32; 4],
+    vignette: [f32; 4],
+    // Detail: (sharpening, sharpening radius, clarity, -); noise: (luminance, colour, texture,
+    // dehaze); haze: the haze's light (r, g, b, -).
+    detail: [f32; 4],
+    noise: [f32; 4],
+    haze: [f32; 4],
+    // The person's tone and colour, then the look's.
+    adjust: [Adjust; 2],
+}
+
+/// The tone and colour controls as the shader reads them (`Adjust` there).
+#[repr(C)]
+#[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
+struct Adjust {
+    tone: [f32; 4],
+    more: [f32; 4],
+    colour: [f32; 4],
+    hsl_hue: [[f32; 4]; 2],
+    hsl_saturation: [[f32; 4]; 2],
+    hsl_luminance: [[f32; 4]; 2],
+    // Shadows, midtones, highlights as (hue in degrees, strength, 0, 0), then (balance, blending, 0, 0).
+    grading: [[f32; 4]; 4],
+}
+
+/// `first_row`: where its four curves start in the curve table.
+fn adjust(e: &Edits, first_row: u32) -> Adjust {
+    let g = &e.grading;
+    let t = |t: &revela_ajustes::Tint| [t.hue, t.strength, 0.0, 0.0];
+    Adjust {
+        tone: [e.contrast, e.highlights, e.shadows, e.whites],
+        more: [e.blacks, e.temperature, e.tint, e.vibrance],
+        colour: [e.saturation, e.monochrome, first_row as f32, 0.0],
+        hsl_hue: halves(e.hsl.hue),
+        hsl_saturation: halves(e.hsl.saturation),
+        hsl_luminance: halves(e.hsl.luminance),
+        grading: [t(&g.shadows), t(&g.midtones), t(&g.highlights), [g.balance, g.blending, 0.0, 0.0]],
+    }
+}
+
+fn halves(v: [f32; 8]) -> [[f32; 4]; 2] {
+    [[v[0], v[1], v[2], v[3]], [v[4], v[5], v[6], v[7]]]
+}
+
+/// The GPU and the develop pipeline. One per program, owned by the render thread.
+pub struct Renderer {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    pipeline: wgpu::ComputePipeline,
+    /// The same pass writing 16-bit floats, for export at 16 bits.
+    pipeline16: wgpu::ComputePipeline,
+    mip: wgpu::ComputePipeline,
+    sampler: wgpu::Sampler,
+}
+
+/// A photo uploaded to the GPU: linear Rec. 2020, half floats.
+pub struct Source {
+    texture: wgpu::Texture,
+    /// Size of the stored pixels.
+    pub width: u32,
+    pub height: u32,
+    /// EXIF orientation (1 to 8) the pixels still need.
+    pub orientation: u8,
+    /// Stops the file asks to add before the base curve.
+    pub base_exposure: f32,
+    /// The colour of the haze's light, for dehaze (see [`haze_light`]).
+    pub haze: [f32; 3],
+    /// What Auto reads (see [`auto`]), measured on upload.
+    pub stats: Stats,
+    /// Scene light (a RAW): the base curve applies. Otherwise the picture was already made
+    /// for a screen and only the person's edits change it.
+    pub scene: bool,
+}
+
+impl Source {
+    /// Size of the upright picture.
+    pub fn upright(&self) -> (u32, u32) {
+        if self.orientation >= 5 { (self.height, self.width) } else { (self.width, self.height) }
+    }
+
+    /// The upright picture shrunk to fit in `max_w` × `max_h`, never enlarged.
+    pub fn fit(&self, max_w: u32, max_h: u32) -> (u32, u32) {
+        self.fit_crop(&revela_ajustes::Crop::default(), max_w, max_h)
+    }
+
+    /// The cropped picture shrunk to fit in `max_w` × `max_h`, never enlarged.
+    pub fn fit_crop(&self, crop: &revela_ajustes::Crop, max_w: u32, max_h: u32) -> (u32, u32) {
+        let (uw, uh) = self.upright();
+        let (w, h) = crop.size(uw, uh);
+        let (w, h) = (w.max(1.0) as f64, h.max(1.0) as f64);
+        let k = (max_w as f64 / w).min(max_h as f64 / h).min(1.0);
+        (((w * k).round() as u32).max(1), ((h * k).round() as u32).max(1))
+    }
+}
+
+impl Renderer {
+    pub fn new() -> Result<Self, Error> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+            .map_err(|e| Error::NoGpu(e.to_string()))?;
+        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            // The card's own limits: photos are larger than the portable default of 8192 pixels.
+            required_limits: adapter.limits(),
+            ..Default::default()
+        }))
+            .map_err(|e| Error::NoGpu(e.to_string()))?;
+        let make = |source: String, label: &str| {
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some(label),
+                source: wgpu::ShaderSource::Wgsl(source.into()),
+            });
+            device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some(label),
+                layout: None,
+                module: &module,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            })
+        };
+        let wgsl = include_str!("develop.wgsl");
+        let pipeline = make(wgsl.to_owned(), "develop");
+        let pipeline16 = make(wgsl.replace("rgba8unorm", "rgba16float"), "develop16");
+        let mip = make(include_str!("mip.wgsl").to_owned(), "mip");
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        Ok(Renderer { device, queue, pipeline, pipeline16, mip, sampler })
+    }
+
+    /// Uploads linear Rec. 2020 RGB (three f32 per pixel, row by row), with its mipmaps (each
+    /// level half the one above, down to one pixel) made on the GPU: the view samples the level
+    /// that matches its own size, and the detail controls take their wide averages from them.
+    pub fn upload(&self, width: u32, height: u32, orientation: u8, rgb: &[f32]) -> Source {
+        let rgba: Vec<half::f16> = rgb
+            .chunks_exact(3)
+            .flat_map(|c| [c[0], c[1], c[2], 1.0].map(half::f16::from_f32))
+            .collect();
+        let levels = 32 - width.max(height).max(1).leading_zeros();
+        let size = wgpu::Extent3d { width, height, depth_or_array_layers: 1 };
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("photo"),
+            size,
+            mip_level_count: levels,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba16Float,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_DST,
+            view_formats: &[],
+        });
+        self.queue.write_texture(
+            texture.as_image_copy(),
+            bytemuck::cast_slice(&rgba),
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 8), rows_per_image: Some(height) },
+            size,
+        );
+        let level = |n: u32| texture.create_view(&wgpu::TextureViewDescriptor { base_mip_level: n, mip_level_count: Some(1), ..Default::default() });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        for n in 1..levels {
+            let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &self.mip.get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&level(n - 1)) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&level(n)) },
+                ],
+            });
+            let (w, h) = ((width >> n).max(1), (height >> n).max(1));
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_pipeline(&self.mip);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
+        }
+        self.queue.submit([enc.finish()]);
+        Source { texture, width, height, orientation, base_exposure: 0.0, scene: false, haze: haze_light(width, height, rgb), stats: Stats::measure(width, height, rgb) }
+    }
+
+    /// Develops the photo upright at `w` × `h` (see [`Source::fit`]) and reads it back: RGBA,
+    /// 8 bits, sRGB, row by row.
+    pub fn develop(&self, src: &Source, edits: &Edits, w: u32, h: u32) -> Result<Vec<u8>, Error> {
+        self.run(src, edits, chosen_look(edits), WHOLE, w, h, false)
+    }
+
+    /// As [`Renderer::develop`], with `look` at `intensity` in place of the look the edits name:
+    /// for a look that is not among those Revela brings, such as one being drawn.
+    pub fn develop_with_look(&self, src: &Source, edits: &Edits, look: &Edits, intensity: f32, w: u32, h: u32) -> Result<Vec<u8>, Error> {
+        self.run(src, edits, Some((look, intensity)), WHOLE, w, h, false)
+    }
+
+    /// As [`Renderer::develop`], but only `view` of the cropped picture (x, y, width, height, in
+    /// parts of it) fills the `w` × `h` output: the zoomed-in view.
+    pub fn develop_region(&self, src: &Source, edits: &Edits, view: [f32; 4], w: u32, h: u32) -> Result<Vec<u8>, Error> {
+        self.run(src, edits, chosen_look(edits), view, w, h, false)
+    }
+
+    /// As [`Renderer::develop`], at 16 bits a channel (for export).
+    pub fn develop16(&self, src: &Source, edits: &Edits, w: u32, h: u32) -> Result<Vec<u16>, Error> {
+        let bytes = self.run(src, edits, chosen_look(edits), WHOLE, w, h, true)?;
+        Ok(bytes
+            .chunks_exact(2)
+            .map(|b| (half::f16::from_le_bytes([b[0], b[1]]).to_f32().clamp(0.0, 1.0) * 65535.0).round() as u16)
+            .collect())
+    }
+
+    /// `look`: the look's edits and its intensity, 0 to 1.
+    #[allow(clippy::too_many_arguments)] // the develop's inputs, each used once
+    fn run(&self, src: &Source, edits: &Edits, look: Option<(&Edits, f32)>, view: [f32; 4], w: u32, h: u32, sixteen: bool) -> Result<Vec<u8>, Error> {
+        let (pipeline, format, px) = match sixteen {
+            false => (&self.pipeline, wgpu::TextureFormat::Rgba8Unorm, 4),
+            true => (&self.pipeline16, wgpu::TextureFormat::Rgba16Float, 8),
+        };
+        let out = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("developed"),
+            size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::STORAGE_BINDING | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        // shortcut: derived again for every develop (microseconds); keep it in the Renderer if profiles ever show it.
+        let ok = oklab::matrices();
+        let (look_edits, intensity) = look.unwrap_or((&NO_LOOK, 0.0));
+        let intensity = intensity.clamp(0.0, 1.0);
+        let params = Params { exposure: edits.exposure,
+            orientation: src.orientation as u32,
+            base_exposure: src.base_exposure,
+            scene: src.scene as u32,
+            look: intensity,
+            crop: edits.crop.rect,
+            angle: edits.crop.angle.to_radians(),
+            turns: edits.crop.turns as u32 % 4,
+            mirror: edits.crop.mirror as u32,
+            canvas: {
+                let (uw, uh) = src.upright();
+                let (cw, ch) = edits.crop.canvas(uw, uh);
+                [cw, ch]
+            },
+            _pad: [0.0; 2],
+            view,
+            band_centres: halves(oklab::band_centres()),
+            to_lms: ok.to_lms,
+            from_lms: ok.from_lms,
+            to_lab: ok.to_lab,
+            from_lab: ok.from_lab,
+            grain: [edits.grain.amount, edits.grain.size, 0.0, 0.0],
+            vignette: [edits.vignette.amount, edits.vignette.midpoint, edits.vignette.feather, 0.0],
+            detail: [edits.detail.sharpening, edits.detail.radius, edits.detail.clarity, 0.0],
+            noise: [edits.detail.noise, edits.detail.colour_noise, edits.detail.texture, edits.detail.dehaze],
+            haze: [src.haze[0], src.haze[1], src.haze[2], 0.0],
+            adjust: [adjust(edits, 0), adjust(look_edits, 4)],
+        };
+        let uniform = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("params"),
+            contents: bytemuck::bytes_of(&params),
+            usage: wgpu::BufferUsages::UNIFORM,
+        });
+        let (c, l) = (&edits.curves, &look_edits.curves);
+        let table: Vec<f32> = [&c.all, &c.red, &c.green, &c.blue, &l.all, &l.red, &l.green, &l.blue]
+            .iter()
+            .flat_map(|c| c.sample(CURVE_N))
+            .collect();
+        let curves = self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("curves"),
+            contents: bytemuck::cast_slice(&table),
+            usage: wgpu::BufferUsages::STORAGE,
+        });
+        let bind = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: None,
+            layout: &pipeline.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&src.texture.create_view(&Default::default())) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(&out.create_view(&Default::default())) },
+                wgpu::BindGroupEntry { binding: 2, resource: uniform.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.sampler) },
+                wgpu::BindGroupEntry { binding: 4, resource: curves.as_entire_binding() },
+            ],
+        });
+        let row = (w * px).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("readback"),
+            size: (row * h) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        let mut enc = self.device.create_command_encoder(&Default::default());
+        {
+            let mut pass = enc.begin_compute_pass(&Default::default());
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &bind, &[]);
+            pass.dispatch_workgroups(w.div_ceil(8), h.div_ceil(8), 1);
+        }
+        enc.copy_texture_to_buffer(
+            out.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &readback,
+                layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(row), rows_per_image: Some(h) },
+            },
+            wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+        );
+        self.queue.submit([enc.finish()]);
+        let slice = readback.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |_| {});
+        self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| Error::Gpu(e.to_string()))?;
+        let data = slice.get_mapped_range().map_err(|e| Error::Gpu(e.to_string()))?;
+        let mut pixels = Vec::with_capacity((w * h * px) as usize);
+        for r in data.chunks(row as usize).take(h as usize) {
+            pixels.extend_from_slice(&r[..(w * px) as usize]);
+        }
+        Ok(pixels)
+    }
+}
+
+/// The light of the haze, as the dark channel prior has it (He, Sun, Tang, CVPR 2009): where the
+/// haze is thickest, even the darkest channel is bright. The photo is cut in blocks of about
+/// 1/64 of its long side (our own size), and the average colour of the block whose darkest pixel
+/// channel is the highest is the haze's light.
+fn haze_light(width: u32, height: u32, rgb: &[f32]) -> [f32; 3] {
+    let b = (width.max(height) / 64).max(1) as usize;
+    let (w, h) = (width as usize, height as usize);
+    let nx = w.div_ceil(b);
+    let blocks = nx * h.div_ceil(b);
+    let mut low = vec![f32::MAX; blocks];
+    let mut sum = vec![[0.0f64; 4]; blocks];
+    for (i, c) in rgb.chunks_exact(3).enumerate() {
+        let k = (i / w) / b * nx + (i % w) / b;
+        low[k] = low[k].min(c[0].min(c[1]).min(c[2]));
+        let s = &mut sum[k];
+        s[0] += c[0] as f64;
+        s[1] += c[1] as f64;
+        s[2] += c[2] as f64;
+        s[3] += 1.0;
+    }
+    let k = (0..blocks).max_by(|&a, &b| low[a].total_cmp(&low[b])).unwrap_or(0);
+    let s = sum[k];
+    let n = s[3].max(1.0);
+    [0, 1, 2].map(|j| ((s[j] / n) as f32).max(1e-3))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The tests need a GPU; on a machine without one they say so and pass.
+    fn renderer() -> Option<Renderer> {
+        match Renderer::new() {
+            Ok(r) => Some(r),
+            Err(e) => {
+                eprintln!("skipped: {e}");
+                None
+            }
+        }
+    }
+
+    fn encode(v: f32) -> u8 {
+        let e = if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+        (e.clamp(0.0, 1.0) * 255.0).round() as u8
+    }
+
+    fn grey(r: &Renderer, v: f32, edits: &Edits) -> u8 {
+        let src = r.upload(1, 1, 1, &[v, v, v]);
+        let px = r.develop(&src, edits, 1, 1).unwrap();
+        assert!(px[0].abs_diff(px[1]) <= 1 && px[1].abs_diff(px[2]) <= 1, "a grey stays grey: {px:?}");
+        px[0]
+    }
+
+    #[test]
+    fn neutral_edits_only_encode_to_srgb() {
+        let Some(r) = renderer() else { return };
+        for v in [0.0, 0.01, 0.18, 0.5, 1.0] {
+            assert!(grey(&r, v, &Edits::default()).abs_diff(encode(v)) <= 1, "value {v}");
+        }
+    }
+
+    #[test]
+    fn one_stop_of_exposure_doubles_the_light() {
+        let Some(r) = renderer() else { return };
+        let e = Edits { exposure: 1.0, ..Default::default() };
+        assert!(grey(&r, 0.1, &e).abs_diff(encode(0.2)) <= 1);
+    }
+
+    #[test]
+    fn contrast_keeps_middle_grey_and_spreads_the_rest() {
+        let Some(r) = renderer() else { return };
+        let e = Edits { contrast: 0.5, ..Default::default() };
+        assert!(grey(&r, 0.18, &e).abs_diff(encode(0.18)) <= 1);
+        assert!(grey(&r, 0.05, &e) < encode(0.05));
+        assert!(grey(&r, 0.5, &e) > encode(0.5));
+    }
+
+    #[test]
+    fn no_saturation_makes_black_and_white_and_wide_colour_fits_srgb_without_hue_flip() {
+        let Some(r) = renderer() else { return };
+        // A pure Rec. 2020 green lies outside sRGB.
+        let src = r.upload(1, 1, 1, &[0.0, 0.5, 0.0]);
+        let px = r.develop(&src, &Edits::default(), 1, 1).unwrap();
+        assert!(px[1] > px[0] && px[1] > px[2], "still green: {px:?}");
+        let bw = r.develop(&src, &Edits { saturation: -1.0, ..Default::default() }, 1, 1).unwrap();
+        assert!(bw[0].abs_diff(bw[1]) <= 1 && bw[1].abs_diff(bw[2]) <= 1, "grey: {bw:?}");
+    }
+
+    #[test]
+    fn each_orientation_puts_the_photo_upright() {
+        let Some(r) = renderer() else { return };
+        // Stored 2 × 1: red then green. Where red lands, per orientation, in the upright picture.
+        let rgb = [0.5, 0.0, 0.0, 0.0, 0.5, 0.0];
+        let red_at = |o: u8| -> (u32, u32, usize) {
+            let src = r.upload(2, 1, o, &rgb);
+            let (w, h) = src.upright();
+            let px = r.develop(&src, &Edits::default(), w, h).unwrap();
+            let i = px.chunks(4).position(|p| p[0] > p[1]).unwrap();
+            (w, h, i)
+        };
+        // 1: as stored; 2: mirrored; 6: turned a quarter clockwise (left goes to the top);
+        // 8: a quarter counterclockwise (left goes to the bottom).
+        assert_eq!(red_at(1), (2, 1, 0));
+        assert_eq!(red_at(2), (2, 1, 1));
+        assert_eq!(red_at(3), (2, 1, 1));
+        assert_eq!(red_at(6), (1, 2, 0));
+        assert_eq!(red_at(8), (1, 2, 1));
+    }
+
+    #[test]
+    fn fit_shrinks_the_upright_picture_and_never_enlarges() {
+        let Some(r) = renderer() else { return };
+        let src = r.upload(4, 2, 6, &[0.0; 24]);
+        assert_eq!(src.upright(), (2, 4));
+        assert_eq!(src.fit(100, 2), (1, 2));
+        assert_eq!(src.fit(100, 100), (2, 4));
+    }
+
+    #[test]
+    fn the_base_curve_rolls_raw_highlights_off_and_leaves_screen_pictures_alone() {
+        let Some(r) = renderer() else { return };
+        let at = |v: f32, scene: bool| {
+            let mut src = r.upload(1, 1, 1, &[v, v, v]);
+            src.scene = scene;
+            r.develop(&src, &Edits::default(), 1, 1).unwrap()[0]
+        };
+        // A picture made for a screen: only encoded.
+        assert!(at(0.5, false).abs_diff(encode(0.5)) <= 1);
+        // Scene light: middle grey stays, and light above white keeps rising instead of being cut.
+        assert!(at(0.18, true).abs_diff(encode(0.18)) <= 1);
+        let curve: Vec<u8> = [0.05, 0.18, 0.5, 1.0, 1.5].iter().map(|&v| at(v, true)).collect();
+        assert!(curve.windows(2).all(|p| p[0] < p[1]), "{curve:?}");
+        assert!(curve[4] < 255, "1.5 is still below white: {curve:?}");
+    }
+
+    #[test]
+    fn sixteen_bits_match_eight_and_keep_finer_steps() {
+        let Some(r) = renderer() else { return };
+        let src = r.upload(2, 1, 1, &[0.18, 0.18, 0.18, 0.181, 0.181, 0.181]);
+        let p8 = r.develop(&src, &Edits::default(), 2, 1).unwrap();
+        let p16 = r.develop16(&src, &Edits::default(), 2, 1).unwrap();
+        assert!(((p16[0] as f32 / 257.0) - p8[0] as f32).abs() <= 1.0);
+        assert!(p16[4] > p16[0], "16 bits tell 0.180 from 0.181: {p16:?}");
+    }
+
+    fn one(r: &Renderer, rgb: [f32; 3], edits: &Edits) -> [u8; 3] {
+        let src = r.upload(1, 1, 1, &rgb);
+        let px = r.develop(&src, edits, 1, 1).unwrap();
+        [px[0], px[1], px[2]]
+    }
+
+    #[test]
+    fn shadows_and_highlights_work_on_their_own_ends() {
+        let Some(r) = renderer() else { return };
+        let lift = Edits { shadows: 1.0, ..Default::default() };
+        assert!(one(&r, [0.02; 3], &lift)[0] > encode(0.02) + 10, "a dark grey is lifted");
+        assert!(one(&r, [0.9; 3], &lift)[0].abs_diff(encode(0.9)) <= 1, "a bright one is not");
+        let pull = Edits { highlights: -1.0, ..Default::default() };
+        assert!(one(&r, [0.8; 3], &pull)[0] + 10 < encode(0.8), "a bright grey is pulled down");
+        assert!(one(&r, [0.01; 3], &pull)[0].abs_diff(encode(0.01)) <= 1, "a dark one is not");
+        let blacks = Edits { blacks: -1.0, ..Default::default() };
+        assert!(one(&r, [0.005; 3], &blacks)[0] < encode(0.005));
+        let whites = Edits { whites: 1.0, ..Default::default() };
+        assert!(one(&r, [0.7; 3], &whites)[0] > encode(0.7));
+    }
+
+    #[test]
+    fn temperature_and_tint_turn_a_grey_without_changing_its_brightness_much() {
+        let Some(r) = renderer() else { return };
+        let warm = one(&r, [0.18; 3], &Edits { temperature: 1.0, ..Default::default() });
+        assert!(warm[0] > warm[1] && warm[1] > warm[2], "warmer: {warm:?}");
+        let magenta = one(&r, [0.18; 3], &Edits { tint: 1.0, ..Default::default() });
+        assert!(magenta[1] < magenta[0] && magenta[1] < magenta[2], "magenta: {magenta:?}");
+        // The luminance stays (sRGB weights, ITU-R BT.709), though each channel moves.
+        let decode = |v: u8| {
+            let e = v as f32 / 255.0;
+            if e <= 0.04045 { e / 12.92 } else { ((e + 0.055) / 1.055).powf(2.4) }
+        };
+        for c in [warm, magenta] {
+            let y = 0.2126 * decode(c[0]) + 0.7152 * decode(c[1]) + 0.0722 * decode(c[2]);
+            assert!((y - 0.18).abs() < 0.01, "luminance {y} of {c:?}");
+        }
+    }
+
+    #[test]
+    fn vibrance_lifts_dull_colours_more_than_strong_ones() {
+        let Some(r) = renderer() else { return };
+        let gap = |c: [u8; 3]| c[0] as i32 - c[2] as i32;
+        let v = Edits { vibrance: 1.0, ..Default::default() };
+        let dull = [0.20, 0.17, 0.15];
+        let strong = [0.30, 0.05, 0.02];
+        let dull_gain = gap(one(&r, dull, &v)) - gap(one(&r, dull, &Edits::default()));
+        let strong_gain = gap(one(&r, strong, &v)) - gap(one(&r, strong, &Edits::default()));
+        assert!(dull_gain > 0, "{dull_gain}");
+        assert!((dull_gain as f32 / gap(one(&r, dull, &Edits::default())) as f32) > (strong_gain as f32 / gap(one(&r, strong, &Edits::default())) as f32));
+    }
+
+    #[test]
+    fn vibrance_spares_skin_and_leaves_greys_and_strong_colours_alone() {
+        let Some(r) = renderer() else { return };
+        let spread = |c: [u8; 3]| *c.iter().max().unwrap() as f32 - *c.iter().min().unwrap() as f32;
+        let ratio = |rgb: [f32; 3], e: &Edits| spread(one(&r, rgb, e)) / spread(one(&r, rgb, &Edits::default()));
+        let v = Edits { vibrance: 1.0, ..Default::default() };
+        // Equally dull (same max and min channel), one in the skin hue range, one blue.
+        let skin = ratio([0.30, 0.20, 0.15], &v);
+        let blue = ratio([0.15, 0.20, 0.30], &v);
+        assert!(skin > 1.0 && skin - 1.0 < (blue - 1.0) * 0.5, "skin {skin}, blue {blue}");
+        // Negative Vibrance does not spare skin: it takes away as much as from the blue.
+        let down = Edits { vibrance: -1.0, ..Default::default() };
+        assert!((ratio([0.30, 0.20, 0.15], &down) - ratio([0.15, 0.20, 0.30], &down)).abs() < 0.1);
+        // A grey stays grey; a strong red (outside the skin chroma) gets no skin protection.
+        assert_eq!(one(&r, [0.18; 3], &v), one(&r, [0.18; 3], &Edits::default()));
+        let strong = [0.30, 0.02, 0.02];
+        let plain = Edits { saturation: 0.0, vibrance: 1.0, ..Default::default() };
+        assert_eq!(one(&r, strong, &v), one(&r, strong, &plain));
+    }
+
+    #[test]
+    fn a_curve_lifts_the_middle_and_a_red_curve_only_red() {
+        let Some(r) = renderer() else { return };
+        use revela_ajustes::{Curve, Curves};
+        let lift = Edits { curves: Curves { all: Curve(vec![[0.0, 0.0], [0.5, 0.65], [1.0, 1.0]]), ..Default::default() }, ..Default::default() };
+        let mid = one(&r, [0.18; 3], &lift);
+        assert!(mid[0] > encode(0.18) + 15 && mid[0] == mid[1], "{mid:?}");
+        assert!(one(&r, [1.0; 3], &lift)[0] >= 254, "white stays white");
+        let red = Edits { curves: Curves { red: Curve(vec![[0.0, 0.0], [0.5, 0.7], [1.0, 1.0]]), ..Default::default() }, ..Default::default() };
+        let px = one(&r, [0.18; 3], &red);
+        // The curves work in the Rec. 2020 primaries, so on screen (sRGB) the other channels
+        // move a little too; red is clearly ahead.
+        assert!(px[0] > px[1] + 40 && px[0] > px[2] + 40, "{px:?}");
+    }
+
+    #[test]
+    fn the_crop_turns_and_mirror_pick_the_right_pixels() {
+        let Some(r) = renderer() else { return };
+        use revela_ajustes::Crop;
+        // Stored 2 × 1: red then green.
+        let src = r.upload(2, 1, 1, &[0.5, 0.0, 0.0, 0.0, 0.5, 0.0]);
+        let red = |p: &[u8]| p[0] > p[1];
+        let with = |crop: Crop| {
+            let e = Edits { crop, ..Default::default() };
+            let (w, h) = src.fit_crop(&e.crop, 100, 100);
+            ((w, h), r.develop(&src, &e, w, h).unwrap())
+        };
+        // The left half only: one red pixel.
+        let (size, px) = with(Crop { rect: [0.0, 0.0, 0.5, 1.0], ..Default::default() });
+        assert_eq!(size, (1, 1));
+        assert!(red(&px));
+        // A quarter turn clockwise: the left goes to the top.
+        let (size, px) = with(Crop { turns: 1, ..Default::default() });
+        assert_eq!(size, (1, 2));
+        assert!(red(&px[..4]) && !red(&px[4..]));
+        // Mirrored: green comes first.
+        let (_, px) = with(Crop { mirror: true, ..Default::default() });
+        assert!(!red(&px[..4]) && red(&px[4..]));
+    }
+
+    #[test]
+    fn a_quarter_view_at_full_size_matches_that_part_of_the_whole_picture() {
+        let Some(r) = renderer() else { return };
+        use revela_ajustes::{Grain, Vignette};
+        let (w, h) = (64u32, 48u32);
+        let rgb: Vec<f32> = (0..w * h).flat_map(|i| [(i % w) as f32 / w as f32, (i / w) as f32 / h as f32, 0.3]).collect();
+        let src = r.upload(w, h, 1, &rgb);
+        let e = Edits {
+            exposure: 0.3,
+            vignette: Vignette { amount: -0.6, ..Default::default() },
+            grain: Grain { amount: 0.5, ..Default::default() },
+            ..Default::default()
+        };
+        let whole = r.develop(&src, &e, w, h).unwrap();
+        // The lower right quarter of the picture, one output pixel for each photo pixel.
+        let part = r.develop_region(&src, &e, [0.5, 0.5, 0.5, 0.5], w / 2, h / 2).unwrap();
+        for y in 0..h / 2 {
+            for x in 0..w / 2 {
+                let a = &part[((y * (w / 2) + x) * 4) as usize..][..4];
+                let b = &whole[(((y + h / 2) * w + x + w / 2) * 4) as usize..][..4];
+                assert!(a.iter().zip(b).all(|(p, q)| p.abs_diff(*q) <= 2), "({x},{y}): {a:?} against {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_straightened_crop_that_fits_shows_no_empty_corner() {
+        let Some(r) = renderer() else { return };
+        use revela_ajustes::Crop;
+        let src = r.upload(60, 40, 1, &vec![0.18; 60 * 40 * 3]);
+        let mut crop = Crop { angle: 7.0, ..Default::default() };
+        let whole = Edits { crop, ..Default::default() };
+        let px = r.develop(&src, &whole, 60, 40).unwrap();
+        assert_eq!(px[3], 0, "the whole canvas, turned, leaves a corner empty");
+        crop.fit_inside(60, 40);
+        let e = Edits { crop, ..Default::default() };
+        let (w, h) = src.fit_crop(&e.crop, 60, 40);
+        let px = r.develop(&src, &e, w, h).unwrap();
+        assert!(px.chunks(4).all(|p| p[3] == 255), "every pixel shows the photo");
+    }
+
+    #[test]
+    fn hsl_works_band_by_band_and_leaves_greys_alone() {
+        let Some(r) = renderer() else { return };
+        use revela_ajustes::Hsl;
+        let base = Edits::default();
+        let with = |hsl: Hsl| Edits { hsl, ..Default::default() };
+        let all = with(Hsl { hue: [1.0; 8], saturation: [1.0; 8], luminance: [1.0; 8] });
+        assert_eq!(grey(&r, 0.18, &all), grey(&r, 0.18, &base), "a grey has no band");
+        // The sRGB primaries, in Rec. 2020 (BT.2087): each sits at its band's centre.
+        let red = [0.2510, 0.0276, 0.0066];
+        let blue = [0.0173, 0.0046, 0.3582];
+        let green = [0.0988, 0.2759, 0.0264];
+        let close = |a: [u8; 3], b: [u8; 3]| (0..3).all(|i| a[i].abs_diff(b[i]) <= 1);
+
+        // Red without colour turns grey; blue does not notice.
+        let mut h = Hsl::default();
+        h.saturation[0] = -1.0;
+        let out = one(&r, red, &with(h));
+        assert!(out[0].abs_diff(out[1]) <= 2 && out[1].abs_diff(out[2]) <= 2, "{out:?}");
+        assert!(close(one(&r, blue, &with(h)), one(&r, blue, &base)));
+
+        // Blue brighter; red does not notice.
+        let mut h = Hsl::default();
+        h.luminance[5] = 1.0;
+        let sum = |c: [u8; 3]| c.iter().map(|&v| v as u32).sum::<u32>();
+        assert!(sum(one(&r, blue, &with(h))) > sum(one(&r, blue, &base)) + 20);
+        assert!(close(one(&r, red, &with(h)), one(&r, red, &base)));
+
+        // Green turned toward its next band (cyan): more blue in it.
+        let mut h = Hsl::default();
+        h.hue[3] = 1.0;
+        let (out, was) = (one(&r, green, &with(h)), one(&r, green, &base));
+        assert!(out[2] > was[2] + 10, "{out:?} {was:?}");
+    }
+
+    #[test]
+    fn grading_tints_each_range_of_tones_and_leaves_black_alone() {
+        let Some(r) = renderer() else { return };
+        use revela_ajustes::{Grading, Tint};
+        let blue = Tint { hue: 264.0, strength: 1.0 };
+        let orange = Tint { hue: 55.0, strength: 1.0 };
+        let with = |g: Grading| Edits { grading: g, ..Default::default() };
+        let cool_shadows = with(Grading { shadows: blue, ..Default::default() });
+        let warm_highlights = with(Grading { highlights: orange, ..Default::default() });
+        let (dark, light) = ([0.02f32; 3], [0.7f32; 3]);
+        let tilt = |c: [u8; 3]| c[2] as i32 - c[0] as i32;
+
+        assert!(tilt(one(&r, dark, &cool_shadows)) > 10, "{:?}", one(&r, dark, &cool_shadows));
+        assert!(tilt(one(&r, light, &cool_shadows)).abs() <= 2, "the highlights keep their grey");
+        assert!(tilt(one(&r, light, &warm_highlights)) < -10);
+        assert!(tilt(one(&r, dark, &warm_highlights)).abs() <= 2, "the shadows keep their grey");
+        assert_eq!(one(&r, [0.0; 3], &cool_shadows), [0, 0, 0], "black stays black");
+
+        // Balance toward the shadows: a middle grey counts more as shadow and turns bluer.
+        let mid = [0.12f32; 3];
+        let toward = |balance| tilt(one(&r, mid, &with(Grading { shadows: blue, balance, ..Default::default() })));
+        assert!(toward(-1.0) > toward(1.0) + 5, "{} {}", toward(-1.0), toward(1.0));
+    }
+
+    #[test]
+    fn the_vignette_darkens_the_corners_and_leaves_the_centre() {
+        let Some(r) = renderer() else { return };
+        use revela_ajustes::Vignette;
+        let src = r.upload(41, 41, 1, &vec![0.18; 41 * 41 * 3]);
+        let at = |px: &[u8], x: usize, y: usize| px[(y * 41 + x) * 4];
+        let plain = r.develop(&src, &Edits::default(), 41, 41).unwrap();
+        let dark = r.develop(&src, &Edits { vignette: Vignette { amount: -1.0, ..Default::default() }, ..Default::default() }, 41, 41).unwrap();
+        let light = r.develop(&src, &Edits { vignette: Vignette { amount: 1.0, ..Default::default() }, ..Default::default() }, 41, 41).unwrap();
+        assert_eq!(at(&dark, 20, 20), at(&plain, 20, 20), "the centre keeps its light");
+        assert!(at(&dark, 0, 0) + 30 < at(&plain, 0, 0), "{} {}", at(&dark, 0, 0), at(&plain, 0, 0));
+        assert!(at(&light, 0, 0) > at(&plain, 0, 0) + 30);
+    }
+
+    #[test]
+    fn grain_is_repeatable_keeps_the_average_and_grows_with_its_size() {
+        let Some(r) = renderer() else { return };
+        use revela_ajustes::Grain;
+        let n = 128;
+        let src = r.upload(n, n, 1, &vec![0.18; (n * n * 3) as usize]);
+        let plain = r.develop(&src, &Edits::default(), n, n).unwrap();
+        let with = |size| Edits { grain: Grain { amount: 1.0, size }, ..Default::default() };
+        let fine = r.develop(&src, &with(0.0), n, n).unwrap();
+        assert_eq!(fine, r.develop(&src, &with(0.0), n, n).unwrap(), "the same grain every time");
+        let mean = |px: &[u8]| px.chunks(4).map(|p| p[1] as f64).sum::<f64>() / (n * n) as f64;
+        let spread = |px: &[u8]| { let m = mean(px); (px.chunks(4).map(|p| (p[1] as f64 - m).powi(2)).sum::<f64>() / (n * n) as f64).sqrt() };
+        assert!(spread(&fine) > 3.0, "{}", spread(&fine));
+        assert!((mean(&fine) - mean(&plain)).abs() < 2.0, "{} {}", mean(&fine), mean(&plain));
+        // Neighbours look more alike when the grain is coarse.
+        let step = |px: &[u8]| px.chunks(4).collect::<Vec<_>>().windows(2).map(|w| (w[0][1] as f64 - w[1][1] as f64).abs()).sum::<f64>();
+        let coarse = r.develop(&src, &with(1.0), n, n).unwrap();
+        assert!(step(&coarse) / spread(&coarse) < step(&fine) / spread(&fine));
+    }
+
+    #[test]
+    fn a_small_view_averages_the_photo_instead_of_picking_pixels() {
+        let Some(r) = renderer() else { return };
+        // Stripes one pixel wide, two dark and one light (average 0.2), shown 15 times smaller.
+        let (w, h) = (60u32, 60u32);
+        let rgb: Vec<f32> = (0..w * h).flat_map(|i| [if i % w % 3 == 2 { 0.6 } else { 0.0 }; 3]).collect();
+        let src = r.upload(w, h, 1, &rgb);
+        let px = r.develop(&src, &Edits::default(), 4, 4).unwrap();
+        for p in px.chunks(4) {
+            assert!(p[0].abs_diff(encode(0.2)) <= 12, "{} against {}", p[0], encode(0.2));
+        }
+    }
+
+    #[test]
+    fn sharpening_and_clarity_grow_the_difference_at_an_edge_and_leave_flat_areas() {
+        let Some(r) = renderer() else { return };
+        use revela_ajustes::Detail;
+        let with = |sharpening, clarity| Edits { detail: Detail { sharpening, clarity, ..Default::default() }, ..Default::default() };
+        assert_eq!(grey(&r, 0.18, &with(1.0, 1.0)), grey(&r, 0.18, &Edits::default()), "nothing to sharpen");
+
+        // Dark on the left, light on the right.
+        let edge = |w: u32| r.upload(w, 8, 1, &(0..w * 8).flat_map(|i| [if i % w < w / 2 { 0.05 } else { 0.2 }; 3]).collect::<Vec<f32>>());
+        let at = |px: &[u8], w: u32, x: u32| px[((4 * w + x) * 4) as usize] as i32;
+
+        let src = edge(64);
+        let plain = r.develop(&src, &Edits::default(), 64, 8).unwrap();
+        let sharp = r.develop(&src, &with(1.0, 0.0), 64, 8).unwrap();
+        assert!(at(&sharp, 64, 32) > at(&plain, 64, 32) + 3 && at(&sharp, 64, 31) < at(&plain, 64, 31) - 1);
+        // No ring: the dark side stays within 10% of the darkest neighbour (SHARP_HALO).
+        assert!(at(&sharp, 64, 31) >= encode(0.05 / 1.1) as i32 - 1, "{}", at(&sharp, 64, 31));
+        assert!(at(&sharp, 64, 32) <= encode(0.2 * 1.1) as i32 + 1, "{}", at(&sharp, 64, 32));
+        assert_eq!(at(&sharp, 64, 5), at(&plain, 64, 5), "far from the edge nothing changes");
+        // A larger radius reaches further from the edge.
+        let wide = r.develop(&src, &Edits { detail: Detail { sharpening: 1.0, radius: 3.0, ..Default::default() }, ..Default::default() }, 64, 8).unwrap();
+        assert_eq!(at(&sharp, 64, 34), at(&plain, 64, 34));
+        assert!(at(&wide, 64, 34) > at(&plain, 64, 34), "{} {}", at(&wide, 64, 34), at(&plain, 64, 34));
+
+        let src = edge(400);
+        let plain = r.develop(&src, &Edits::default(), 400, 8).unwrap();
+        let more = r.develop(&src, &with(0.0, 1.0), 400, 8).unwrap();
+        let less = r.develop(&src, &with(0.0, -1.0), 400, 8).unwrap();
+        // Clarity reaches a few pixels from the edge (2% of 400), where sharpening does not.
+        let sharp = r.develop(&src, &with(1.0, 0.0), 400, 8).unwrap();
+        assert_eq!((at(&sharp, 400, 203), at(&sharp, 400, 197)), (at(&plain, 400, 203), at(&plain, 400, 197)));
+        assert!(at(&more, 400, 203) > at(&plain, 400, 203) + 2 && at(&more, 400, 197) < at(&plain, 400, 197) - 2,
+            "{:?}", [at(&plain, 400, 203), at(&more, 400, 203), at(&plain, 400, 197), at(&more, 400, 197)]);
+        assert!(at(&less, 400, 203) < at(&plain, 400, 203) && at(&less, 400, 197) > at(&plain, 400, 197));
+        assert_eq!(at(&more, 400, 230), at(&plain, 400, 230), "far from the edge nothing changes");
+    }
+
+    #[test]
+    fn noise_reduction_smooths_grain_keeps_edges_and_sharpening_leaves_grain_alone() {
+        let Some(r) = renderer() else { return };
+        use revela_ajustes::Detail;
+        let n = 96u32;
+        // A flat grey with grain of about ±8% (a fixed pseudo-random pattern), light on the right half.
+        let noise = |i: u32| ((i.wrapping_mul(2654435761) >> 16) % 1000) as f32 / 1000.0 - 0.5;
+        let rgb: Vec<f32> = (0..n * n)
+            .flat_map(|i| {
+                let base = if i % n < n / 2 { 0.05 } else { 0.2 };
+                let v = base * (1.0 + 0.16 * noise(i));
+                [v, v, v]
+            })
+            .collect();
+        let src = r.upload(n, n, 1, &rgb);
+        let with = |d: Detail| Edits { detail: d, ..Default::default() };
+        let spread = |px: &[u8], x0: u32, x1: u32| {
+            let v: Vec<f64> = (10..n - 10).flat_map(|y| (x0..x1).map(move |x| (y, x))).map(|(y, x)| px[((y * n + x) * 4) as usize] as f64).collect();
+            let m = v.iter().sum::<f64>() / v.len() as f64;
+            ((v.iter().map(|a| (a - m).powi(2)).sum::<f64>() / v.len() as f64).sqrt(), m)
+        };
+        let plain = r.develop(&src, &Edits::default(), n, n).unwrap();
+        let smooth = r.develop(&src, &with(Detail { noise: 1.0, ..Default::default() }), n, n).unwrap();
+        let sharp = r.develop(&src, &with(Detail { sharpening: 1.0, ..Default::default() }), n, n).unwrap();
+        let (s_plain, m_plain) = spread(&plain, 60, 90);
+        let (s_smooth, m_smooth) = spread(&smooth, 60, 90);
+        assert!(s_smooth < s_plain * 0.6, "{s_smooth} {s_plain}");
+        assert!((m_smooth - m_plain).abs() < 2.0, "the average light stays");
+        assert!(spread(&sharp, 60, 90).0 < s_plain * 1.15, "grain is not an edge: {} {s_plain}", spread(&sharp, 60, 90).0);
+        // The edge between the halves stays as sharp.
+        let row = |px: &[u8], x: u32| px[((48 * n + x) * 4) as usize] as i32;
+        let jump = |px: &[u8]| (row(px, 50) + row(px, 51)) - (row(px, 45) + row(px, 46));
+        assert!(jump(&smooth) as f64 > jump(&plain) as f64 * 0.85, "{} {}", jump(&smooth), jump(&plain));
+    }
+
+    #[test]
+    fn colour_noise_reduction_evens_the_colour_and_keeps_the_light() {
+        let Some(r) = renderer() else { return };
+        use revela_ajustes::Detail;
+        let n = 64u32;
+        // A grey whose pixels lean red or blue at random, each with the same luminance.
+        let rgb: Vec<f32> = (0..n * n)
+            .flat_map(|i| if (i.wrapping_mul(2654435761) >> 20) % 2 == 0 { [0.22, 0.17, 0.17] } else { [0.15, 0.185, 0.25] })
+            .collect();
+        let src = r.upload(n, n, 1, &rgb);
+        let tilt = |px: &[u8]| px.chunks(4).map(|p| (p[0] as f64 - p[2] as f64).abs()).sum::<f64>() / (n * n) as f64;
+        let plain = r.develop(&src, &Edits::default(), n, n).unwrap();
+        let even = r.develop(&src, &Edits { detail: Detail { colour_noise: 1.0, ..Default::default() }, ..Default::default() }, n, n).unwrap();
+        assert!(tilt(&even) < tilt(&plain) * 0.5, "{} {}", tilt(&even), tilt(&plain));
+    }
+
+    #[test]
+    fn texture_grows_middle_structure_and_leaves_flat_areas() {
+        let Some(r) = renderer() else { return };
+        use revela_ajustes::Detail;
+        // 1024 wide: the middle average reaches about 4 pixels. Waves 16 pixels long.
+        let (w, h) = (1024u32, 16u32);
+        let rgb: Vec<f32> = (0..w * h).flat_map(|i| { let x = (i % w) as f32; [0.18 * (1.0 + 0.2 * (x * std::f32::consts::TAU / 16.0).sin()); 3] }).collect();
+        let src = r.upload(w, h, 1, &rgb);
+        let with = |texture| Edits { detail: Detail { texture, ..Default::default() }, ..Default::default() };
+        let swing = |px: &[u8]| { let row: Vec<i32> = (400..432).map(|x| px[((8 * w + x) * 4) as usize] as i32).collect(); row.iter().max().unwrap() - row.iter().min().unwrap() };
+        let plain = r.develop(&src, &Edits::default(), w, h).unwrap();
+        assert!(swing(&r.develop(&src, &with(1.0), w, h).unwrap()) > swing(&plain) + 3);
+        assert!(swing(&r.develop(&src, &with(-1.0), w, h).unwrap()) < swing(&plain));
+        assert_eq!(grey(&r, 0.18, &with(1.0)), grey(&r, 0.18, &Edits::default()));
+    }
+
+    #[test]
+    fn haze_light_is_the_block_whose_darkest_channel_is_highest() {
+        let rgb: Vec<f32> = (0..128 * 64).flat_map(|i| if i % 128 < 64 { [0.1, 0.1, 0.6] } else { [0.5, 0.52, 0.55] }).collect();
+        assert_eq!(haze_light(128, 64, &rgb), [0.5, 0.52, 0.55]);
+    }
+
+    #[test]
+    fn dehaze_takes_the_veil_off_and_minus_lays_one_on() {
+        let Some(r) = renderer() else { return };
+        use revela_ajustes::Detail;
+        // A dark blue and a mid grey seen through haze: J t + (1 - t), t = 0.6.
+        let (w, h) = (64u32, 16u32);
+        let haze = |j: f32| j * 0.6 + 0.4;
+        let rgb: Vec<f32> = (0..w * h).flat_map(|i| if i % w < w / 2 { [haze(0.02), haze(0.03), haze(0.15)] } else { [haze(0.18); 3] }).collect();
+        let src = r.upload(w, h, 1, &rgb);
+        let with = |dehaze| Edits { detail: Detail { dehaze, ..Default::default() }, ..Default::default() };
+        let px = |e: &Edits, x: u32| { let p = r.develop(&src, e, w, h).unwrap(); let i = ((8 * w + x) * 4) as usize; [p[i] as i32, p[i + 1] as i32, p[i + 2] as i32] };
+        let (plain_l, plain_r) = (px(&Edits::default(), 10), px(&Edits::default(), 50));
+        let (clear_l, clear_r) = (px(&with(1.0), 10), px(&with(1.0), 50));
+        assert!(clear_l[0] < plain_l[0] - 12, "the veil comes off the dark side: {clear_l:?} {plain_l:?}");
+        assert!(clear_l[2] - clear_l[0] > plain_l[2] - plain_l[0], "and its colour comes back");
+        assert!(clear_r[1] - clear_l[1] > plain_r[1] - plain_l[1], "more contrast between the halves");
+        let hazier = px(&with(-1.0), 10);
+        assert!(hazier[0] > plain_l[0], "more haze lightens the dark side");
+        assert_eq!(grey(&r, 1.0, &with(1.0)), 255, "the haze's own white stays white");
+    }
+
+    #[test]
+    fn a_look_sits_under_the_controls_at_its_intensity() {
+        let Some(r) = renderer() else { return };
+        let red = r.upload(1, 1, 1, &[0.3, 0.05, 0.05]);
+        let px = |edits: &Edits, look: Option<(&Edits, f32)>| r.run(&red, edits, look, WHOLE, 1, 1, false).unwrap()[..3].to_vec();
+        let none = Edits::default();
+        let grey_look = Edits { saturation: -1.0, ..Default::default() };
+        let plain = px(&none, None);
+        let full = px(&none, Some((&grey_look, 1.0)));
+        let half = px(&none, Some((&grey_look, 0.5)));
+        assert!(full[0].abs_diff(full[1]) <= 1, "full strength is grey: {full:?}");
+        assert!(half[0] < plain[0] && half[0] > full[0], "half way: {plain:?} {half:?} {full:?}");
+        assert_eq!(px(&none, Some((&grey_look, 0.0))), plain);
+        // The person's controls work on top: exposure still brightens, saturation cannot bring
+        // back the colour the look took away.
+        let brighter = px(&Edits { exposure: 1.0, ..Default::default() }, Some((&grey_look, 1.0)));
+        assert!(brighter[1] > full[1] + 20, "{brighter:?} {full:?}");
+        let more = px(&Edits { saturation: 1.0, ..Default::default() }, Some((&grey_look, 1.0)));
+        assert!(more[0].abs_diff(more[1]) <= 1, "{more:?}");
+        // A look id this version does not know develops as none.
+        let unknown = Edits { look: Some(revela_ajustes::LookChoice::new("not-a-look")), ..Default::default() };
+        assert_eq!(r.develop(&red, &unknown, 1, 1).unwrap()[..3], plain[..]);
+    }
+
+    #[test]
+    fn a_look_has_its_own_curve_and_black_and_white_takes_hsl_as_filters() {
+        let Some(r) = renderer() else { return };
+        use revela_ajustes::{Curve, Curves, Hsl};
+        let none = Edits::default();
+        let lift = Edits { curves: Curves { all: Curve(vec![[0.0, 0.0], [0.5, 0.65], [1.0, 1.0]]), ..Default::default() }, ..Default::default() };
+        let grey = r.upload(1, 1, 1, &[0.18, 0.18, 0.18]);
+        let at = |src: &Source, e: &Edits, look: Option<(&Edits, f32)>| r.run(src, e, look, WHOLE, 1, 1, false).unwrap()[..3].to_vec();
+        assert!(at(&grey, &none, Some((&lift, 1.0)))[0] > at(&grey, &none, None)[0] + 20, "the look's curve, not the person's");
+        let red = r.upload(1, 1, 1, &[0.3, 0.05, 0.05]);
+        let mono = Edits { monochrome: 1.0, ..Default::default() };
+        let mut dark_red = mono.clone();
+        dark_red.hsl = Hsl { luminance: [-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], ..Default::default() };
+        let m = at(&red, &none, Some((&mono, 1.0)));
+        let f = at(&red, &none, Some((&dark_red, 1.0)));
+        assert!(m[0].abs_diff(m[2]) <= 1 && f[0].abs_diff(f[2]) <= 1, "both grey: {m:?} {f:?}");
+        assert!(f[0] + 15 < m[0], "a red filter darkens what was red: {f:?} {m:?}");
+    }
+}

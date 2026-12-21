@@ -1,0 +1,17 @@
+[package]
+name = "revela-render"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+revela-ajustes = { path = "../revela-ajustes" }
+wgpu = "30.0.2"
+pollster = "1.0.2"
+bytemuck = { version = "1.25.2", features = ["derive"] }
+half = { version = "2.7.1", features = ["bytemuck"] }
+
+[dev-dependencies]
+revela-abrir = { path = "../revela-abrir" }
+image = { version = "0.25.10", default-features = false, features = ["png"] }

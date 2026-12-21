@@ -1,0 +1,21 @@
+[package]
+name = "revela"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+revela-ajustes = { path = "../revela-ajustes" }
+revela-abrir = { path = "../revela-abrir" }
+revela-render = { path = "../revela-render" }
+gtk4 = { version = "0.11.5", features = ["v4_22"] }
+gettext-rs = { version = "0.8.0", features = ["gettext-system"] }
+async-channel = "2.5.0"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "tiff"] }
+moxcms = "0.8.1"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.2"
+
+[dev-dependencies]
+tempfile = "3.27.0"
