@@ -32,6 +32,13 @@
     <display_length compare="ge">768</display_length>
   </requires>
   <releases>
+    <release version="0.2.0" date="2026-12-21" type="development">
+      <description>
+        <p>A Biblioteca: as fotos das pastas em grade, com estrelas, Escolhida ou Rejeitada e etiquetas de cor, filtros e ordem pela data da captura. Em Revelar, uma faixa com as fotos da pasta embaixo da foto. O Cull mostra uma foto por vez, grande, e cada marca passa para a próxima. Os arquivos de ajustes vão para uma pasta oculta .revela dentro da pasta das fotos.</p>
+        <p xml:lang="en">The Library: the photos of the folders in a grid, with stars, Picked or Rejected and colour labels, filters and ordering by capture date. In Develop, a strip with the folder's photos under the photo. The Cull shows one photo at a time, large, and each mark moves on to the next. The edits files go into a hidden .revela folder inside the photos' folder.</p>
+        <p xml:lang="es">La Biblioteca: las fotos de las carpetas en una cuadrícula, con estrellas, Elegida o Rechazada y etiquetas de color, filtros y orden por fecha de captura. En Revelado, una tira con las fotos de la carpeta debajo de la foto. El Cull muestra una foto a la vez, grande, y cada marca pasa a la siguiente. Los archivos de ajustes van a una carpeta oculta .revela dentro de la carpeta de las fotos.</p>
+      </description>
+    </release>
     <release version="0.1.5" date="2026-12-21" type="development">
       <description>
         <p>Um menu na barra com a janela Sobre, que mostra a versão, a licença e o aviso do FlashRaw. As janelas Sobre e Exportar seguem o tema claro ou escuro e têm a mesma barra da janela principal.</p>

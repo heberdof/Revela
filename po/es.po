@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: revela\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-21 02:11-0300\n"
+"POT-Creation-Date: 2026-12-21 03:45-0300\n"
 "PO-Revision-Date: 2026-12-20 21:30-0300\n"
 "Last-Translator: Revela\n"
 "Language-Team: Revela\n"
@@ -12,19 +12,52 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
+#: crates/revela/src/cull.rs
+msgid "{n} de {total}"
+msgstr "{n} de {total}"
+
+#: crates/revela/src/cull.rs
+msgid "Escolhida"
+msgstr "Elegida"
+
+#: crates/revela/src/cull.rs
+msgid "Rejeitada"
+msgstr "Rechazada"
+
+#: crates/revela/src/cull.rs
+msgid "Não foi possível gravar a marca:"
+msgstr "No se pudo guardar la marca:"
+
+#: crates/revela/src/cull.rs
+msgid "Não foi possível ler esta foto."
+msgstr "No se pudo leer esta foto."
+
+#: crates/revela/src/cull.rs
+msgid "Preparando a foto…"
+msgstr "Preparando la foto…"
+
+#: crates/revela/src/cull.rs
+msgid ""
+"← → andam sem marcar. 0 a 5, P, X, U e 6 a 9 marcam e passam para a próxima. "
+"Esc ou C voltam."
+msgstr "← → avanzan sin marcar. 0 a 5, P, X, U y 6 a 9 marcan y pasan a la siguiente. Esc o C vuelven."
+
 #: crates/revela/src/curve_editor.rs
 msgid "RGB"
 msgstr "RGB"
 
-#: crates/revela/src/curve_editor.rs crates/revela/src/main.rs
+#: crates/revela/src/curve_editor.rs crates/revela/src/library_view.rs
+#: crates/revela/src/main.rs
 msgid "Vermelho"
 msgstr "Rojo"
 
-#: crates/revela/src/curve_editor.rs crates/revela/src/main.rs
+#: crates/revela/src/curve_editor.rs crates/revela/src/library_view.rs
+#: crates/revela/src/main.rs
 msgid "Verde"
 msgstr "Verde"
 
-#: crates/revela/src/curve_editor.rs crates/revela/src/main.rs
+#: crates/revela/src/curve_editor.rs crates/revela/src/library_view.rs
+#: crates/revela/src/main.rs
 msgid "Azul"
 msgstr "Azul"
 
@@ -35,6 +68,183 @@ msgstr "Canal de la curva"
 #: crates/revela/src/curve_editor.rs crates/revela/src/main.rs
 msgid "Curva"
 msgstr "Curva"
+
+#: crates/revela/src/library_view.rs
+msgid "Acrescentar pasta…"
+msgstr "Añadir carpeta…"
+
+#: crates/revela/src/library_view.rs
+msgid "Põe uma pasta de fotos na lista (nada é copiado)"
+msgstr "Pone una carpeta de fotos en la lista (no se copia nada)"
+
+#: crates/revela/src/library_view.rs
+msgid "Tirar da lista"
+msgstr "Quitar de la lista"
+
+#: crates/revela/src/library_view.rs
+msgid "Tira a pasta da lista; as fotos e os arquivos dela ficam onde estão"
+msgstr ""
+"Quita la carpeta de la lista; sus fotos y archivos se quedan donde están"
+
+#: crates/revela/src/library_view.rs
+msgid "Data da captura"
+msgstr "Fecha de captura"
+
+#: crates/revela/src/library_view.rs
+msgid "Nome"
+msgstr "Nombre"
+
+#: crates/revela/src/library_view.rs
+msgid "Ordem"
+msgstr "Orden"
+
+#: crates/revela/src/library_view.rs
+msgid "Com ou sem estrelas"
+msgstr "Con o sin estrellas"
+
+#: crates/revela/src/library_view.rs
+msgid "ou mais"
+msgstr "o más"
+
+#: crates/revela/src/library_view.rs
+msgid "Mínimo de estrelas"
+msgstr "Estrellas mínimas"
+
+#: crates/revela/src/library_view.rs
+msgid "Sem as rejeitadas"
+msgstr "Sin las rechazadas"
+
+#: crates/revela/src/library_view.rs
+msgid "Todas"
+msgstr "Todas"
+
+#: crates/revela/src/library_view.rs
+msgid "Escolhidas"
+msgstr "Elegidas"
+
+#: crates/revela/src/library_view.rs
+msgid "Rejeitadas"
+msgstr "Rechazadas"
+
+#: crates/revela/src/library_view.rs
+msgid "Sem marca"
+msgstr "Sin marca"
+
+#: crates/revela/src/library_view.rs
+msgid "Marca de escolha"
+msgstr "Marca de elección"
+
+#: crates/revela/src/library_view.rs
+msgid "Qualquer etiqueta"
+msgstr "Cualquier etiqueta"
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid "Amarelo"
+msgstr "Amarillo"
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid "Roxo"
+msgstr "Morado"
+
+#: crates/revela/src/library_view.rs
+msgid "Etiqueta de cor"
+msgstr "Etiqueta de color"
+
+#: crates/revela/src/library_view.rs
+msgid "RAW e comuns"
+msgstr "RAW y comunes"
+
+#: crates/revela/src/library_view.rs
+msgid "Só RAW"
+msgstr "Solo RAW"
+
+#: crates/revela/src/library_view.rs
+msgid "Só comuns"
+msgstr "Solo comunes"
+
+#: crates/revela/src/library_view.rs
+msgid "Tipo de arquivo"
+msgstr "Tipo de archivo"
+
+#: crates/revela/src/library_view.rs
+msgid "Tamanho das miniaturas"
+msgstr "Tamaño de las miniaturas"
+
+#: crates/revela/src/library_view.rs
+msgid "desconectada"
+msgstr "desconectada"
+
+#: crates/revela/src/library_view.rs
+msgid "Lendo a pasta…"
+msgstr "Leyendo la carpeta…"
+
+#: crates/revela/src/library_view.rs
+msgid "Acrescentar pasta"
+msgstr "Añadir carpeta"
+
+#: crates/revela/src/library_view.rs
+msgid "Não foi possível guardar a lista de pastas:"
+msgstr "No se pudo guardar la lista de carpetas:"
+
+#: crates/revela/src/library_view.rs
+msgid "Acrescente uma pasta para ver as fotos dela."
+msgstr "Añada una carpeta para ver sus fotos."
+
+#: crates/revela/src/library_view.rs
+msgid "Nenhuma foto nesta pasta."
+msgstr "No hay fotos en esta carpeta."
+
+#: crates/revela/src/library_view.rs
+msgid "Nenhuma foto passa pelos filtros."
+msgstr "Ninguna foto pasa los filtros."
+
+#: crates/revela/src/library_view.rs
+msgid "1 foto"
+msgstr "1 foto"
+
+#: crates/revela/src/library_view.rs
+msgid "{n} fotos"
+msgstr "{n} fotos"
+
+#: crates/revela/src/library_view.rs
+msgid "1 selecionada"
+msgstr "1 seleccionada"
+
+#: crates/revela/src/library_view.rs
+msgid "{n} selecionadas"
+msgstr "{n} seleccionadas"
+
+#: crates/revela/src/library_view.rs
+msgid "Não foi possível gravar as marcas de {n} foto(s)."
+msgstr "No se pudieron guardar las marcas de {n} foto(s)."
+
+#: crates/revela/src/library_view.rs
+msgid "Abrir em Revelar"
+msgstr "Abrir en Revelar"
+
+#: crates/revela/src/library_view.rs
+msgid "Sem estrelas"
+msgstr "Sin estrellas"
+
+#: crates/revela/src/library_view.rs
+msgid "Escolher"
+msgstr "Elegir"
+
+#: crates/revela/src/library_view.rs
+msgid "Rejeitar"
+msgstr "Rechazar"
+
+#: crates/revela/src/library_view.rs
+msgid "Tirar a marca"
+msgstr "Quitar la marca"
+
+#: crates/revela/src/library_view.rs
+msgid "Sem etiqueta"
+msgstr "Sin etiqueta"
+
+#: crates/revela/src/library_view.rs
+msgid "Estrelas"
+msgstr "Estrellas"
 
 #: crates/revela/src/looks_strip.rs
 msgid "a foto como está"
@@ -206,6 +416,22 @@ msgid "Refazer"
 msgstr "Rehacer"
 
 #: crates/revela/src/main.rs
+msgid "Biblioteca"
+msgstr "Biblioteca"
+
+#: crates/revela/src/main.rs
+msgid "Biblioteca: as fotos das pastas, em grade"
+msgstr "Biblioteca: las fotos de las carpetas, en cuadrícula"
+
+#: crates/revela/src/main.rs
+msgid "Revelar"
+msgstr "Revelar"
+
+#: crates/revela/src/main.rs
+msgid "Revelar: a foto aberta, para ajustar"
+msgstr "Revelar: la foto abierta, para ajustar"
+
+#: crates/revela/src/main.rs
 msgid "Exportar"
 msgstr "Exportar"
 
@@ -315,16 +541,8 @@ msgid "Laranja"
 msgstr "Naranja"
 
 #: crates/revela/src/main.rs
-msgid "Amarelo"
-msgstr "Amarillo"
-
-#: crates/revela/src/main.rs
 msgid "Ciano"
 msgstr "Cian"
-
-#: crates/revela/src/main.rs
-msgid "Roxo"
-msgstr "Morado"
 
 #: crates/revela/src/main.rs
 msgid "Magenta"
@@ -407,10 +625,6 @@ msgid "Suavidade"
 msgstr "Suavidad"
 
 #: crates/revela/src/main.rs
-msgid "Revelar"
-msgstr "Revelar"
-
-#: crates/revela/src/main.rs
 msgid "Recortar"
 msgstr "Recortar"
 
@@ -418,6 +632,10 @@ msgstr "Recortar"
 msgid "Cada look muda o tom e a cor da foto. A Intensidade decide quanto."
 msgstr ""
 "Cada look cambia el tono y el color de la foto. La Intensidad decide cuánto."
+
+#: crates/revela/src/main.rs
+msgid "As marcas não puderam ser guardadas."
+msgstr "No se pudieron guardar las marcas."
 
 #: crates/revela/src/main.rs
 msgid "Restaurar esta seção"
@@ -585,6 +803,10 @@ msgstr "Espejo"
 #: crates/revela/src/main.rs
 msgid "Aplicar"
 msgstr "Aplicar"
+
+#: crates/revela/src/strip.rs
+msgid "Miniaturas das fotos da sequência (T mostra ou esconde)"
+msgstr "Miniaturas de las fotos de la secuencia (T las muestra u oculta)"
 
 #: crates/revela-ajustes/looks-names.rs
 msgid "Natural"

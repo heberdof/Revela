@@ -25,7 +25,7 @@ Tudo o que foi feito numa foto: o look e a intensidade, cada controle, a curva, 
 _Avoid_: receita, edição (como nome do conjunto), configurações
 
 **Arquivo de ajustes**:
-O arquivo que guarda os Ajustes de uma foto, ao lado dela, com o nome da foto e a extensão `.revela`; quando a pasta não aceita escrita, fica na pasta de dados do Revela. O original nunca é alterado.
+O arquivo que guarda os Ajustes de uma foto, com o nome da foto e a extensão `.revela`, numa pasta oculta `.revela` dentro da pasta da foto; quando a pasta não aceita escrita, fica na pasta de dados do Revela. O original nunca é alterado.
 _Avoid_: sidecar, receita, projeto
 
 
@@ -40,6 +40,42 @@ _Avoid_: mágica, correção automática
 **Prévia embutida**:
 A imagem JPEG que a câmera grava dentro do arquivo RAW. O Revela a mostra só para ver quando não consegue revelar aquele RAW.
 _Avoid_: miniatura (é outra coisa), thumbnail
+
+**Biblioteca**:
+A vista do Revela que mostra as fotos das pastas escolhidas em grade, para ver, marcar e escolher quais revelar. Lê as pastas como estão; não importa nem copia fotos.
+_Avoid_: catálogo, galeria, coleção
+
+**Miniatura**:
+A imagem pequena de uma foto na grade da Biblioteca ou na faixa de Revelar.
+_Avoid_: thumbnail, prévia embutida (é outra coisa)
+
+**Faixa**:
+A fileira de miniaturas embaixo da foto em Revelar: as fotos da mesma sequência (a da Biblioteca, quando a foto veio de lá; senão as da pasta dela), com a foto aberta marcada.
+_Avoid_: tira
+
+**Estrelas**:
+A nota de 0 a 5 que a pessoa dá a uma foto.
+_Avoid_: nota, avaliação, rating
+
+**Escolhida / Rejeitada**:
+A marca de escolha de uma foto: Escolhida, Rejeitada ou sem marca. Rejeitar só marca; o Revela nunca apaga uma foto.
+_Avoid_: favorita, descartada, pick, reject (em português)
+
+**Etiqueta de cor**:
+Uma cor (vermelho, amarelo, verde, azul ou roxo) que a pessoa põe numa foto para agrupar como quiser.
+_Avoid_: tag, rótulo
+
+**Cull**:
+O modo de escolha: uma foto grande por vez, e cada marca avança para a próxima.
+_Avoid_: triagem, seleção
+
+**Compare**:
+Duas fotos lado a lado, com zoom e arraste juntos, para escolher a melhor.
+_Avoid_: comparar (como nome do modo)
+
+**Survey**:
+As fotos selecionadas todas juntas num mosaico, para ver a série de uma vez.
+_Avoid_: mosaico (como nome do modo), visão geral
 
 ## Termos nos três idiomas
 
@@ -97,6 +133,16 @@ _Avoid_: miniatura (é outra coisa), thumbnail
 | Efeitos | Effects | Efectos |
 | Proporção | Aspect ratio | Proporción |
 | Espelhar | Mirror | Espejo |
+| Biblioteca | Library | Biblioteca |
+| Miniatura | Thumbnail | Miniatura |
+| Faixa | Strip | Tira |
+| Estrelas | Stars | Estrellas |
+| Escolhida / Rejeitada | Picked / Rejected | Elegida / Rechazada |
+| Escolher / Rejeitar | Pick / Reject | Elegir / Rechazar |
+| Etiqueta de cor | Color label | Etiqueta de color |
+| Cull | Cull | Cull |
+| Compare | Compare | Compare |
+| Survey | Survey | Survey |
 
 Os nomes próprios dos 28 looks entram aqui quando cada família for aprovada pelo dono.
 

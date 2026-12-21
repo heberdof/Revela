@@ -159,6 +159,42 @@ pub fn rewrite(exif: &[u8], width: u32, height: u32, keep_gps: bool) -> Option<V
     Some(out)
 }
 
+/// The capture time of an EXIF block: DateTimeOriginal (EXIF 2.32, tag 0x9003, "YYYY:MM:DD
+/// HH:MM:SS"), as seconds since 1970-01-01 00:00 reading the clock as written (the camera's local
+/// time has no zone in this tag). Good for ordering photos, not for telling the time.
+pub fn capture_time(exif: &[u8]) -> Option<i64> {
+    let d = exif.strip_prefix(b"Exif\0\0").unwrap_or(exif);
+    let r = Reader { d, be: match d.get(..2)? { b"II" => false, b"MM" => true, _ => return None } };
+    if r.u16(2)? != 42 {
+        return None;
+    }
+    let ifd0 = r.ifd(r.u32(4)? as usize)?;
+    let sub = r.ifd(r.pointer(&ifd0, EXIF_POINTER)?)?;
+    let e = sub.iter().find(|e| e.tag == 0x9003 && e.typ == ASCII)?;
+    stamp_seconds(std::str::from_utf8(&e.data).ok()?)
+}
+
+/// "YYYY:MM:DD HH:MM:SS" (or "YYYY-MM-DDTHH:MM:SS…", as FlashRaw writes it) as seconds since
+/// 1970-01-01, the clock read as written. `None` for anything else.
+pub fn stamp_seconds(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    let num = |from: usize, len: usize| -> Option<i64> {
+        let part = b.get(from..from + len)?;
+        part.iter().all(u8::is_ascii_digit).then(|| part.iter().fold(0, |n, d| n * 10 + (d - b'0') as i64))
+    };
+    let (y, m, d, h, mi, sec) = (num(0, 4)?, num(5, 2)?, num(8, 2)?, num(11, 2)?, num(14, 2)?, num(17, 2)?);
+    if !(1..=12).contains(&m) || !(1..=31).contains(&d) || h > 23 || mi > 59 || sec > 60 || y < 1 {
+        return None;
+    }
+    // Days from the civil date (Howard Hinnant's algorithm, public domain).
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    Some((era * 146097 + doe - 719468) * 86400 + h * 3600 + mi * 60 + sec)
+}
+
 /// The EXIF block of a TIFF-structured file whole (a TIFF photo), made compact: the same
 /// rewrite, keeping the GPS, so the photo does not carry its file's strips around.
 pub fn from_tiff_file(file: &[u8]) -> Option<Vec<u8>> {
@@ -302,5 +338,29 @@ mod tests {
         let mut p = b"Exif\0\0".to_vec();
         p.extend(source(true, false));
         assert!(rewrite(&p, 1, 1, false).is_some());
+    }
+
+    #[test]
+    fn the_capture_time_comes_from_the_exif_ifd() {
+        // The test source has DateTimeOriginal "Date 0\0": not a date, so none.
+        assert_eq!(capture_time(&source(false, false)), None);
+        assert_eq!(capture_time(b"junk"), None);
+        // Header, IFD0 with the EXIF pointer (to 26), the EXIF IFD with DateTimeOriginal (string at 44).
+        let mut b = b"II".to_vec();
+        b.extend([42, 0, 8, 0, 0, 0, 1, 0]);
+        b.extend([0x69, 0x87, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0]);
+        b.extend([1, 0, 0x03, 0x90, 2, 0, 20, 0, 0, 0, 44, 0, 0, 0, 0, 0, 0, 0]);
+        b.extend(b"2026:12:21 10:30:00\0");
+        assert_eq!(capture_time(&b), Some(1_797_849_000));
+    }
+
+    #[test]
+    fn a_stamp_is_read_as_seconds_since_1970() {
+        assert_eq!(stamp_seconds("1970:01:01 00:00:00"), Some(0));
+        assert_eq!(stamp_seconds("2000-03-01T00:00:01.5+02:00"), Some(951_868_801));
+        assert_eq!(stamp_seconds("2026:12:21 10:30:00"), Some(1_797_849_000));
+        assert_eq!(stamp_seconds("2026:13:21 10:30:00"), None);
+        assert_eq!(stamp_seconds("    :  :     :  :  "), None);
+        assert_eq!(stamp_seconds("2026"), None);
     }
 }

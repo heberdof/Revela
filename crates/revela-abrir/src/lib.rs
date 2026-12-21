@@ -138,13 +138,94 @@ fn open_heif(path: &Path) -> Result<Photo, Error> {
     // shortcut: a file with only an nclx colour description (no ICC) is taken as sRGB; read the nclx primaries if such files show up.
     let icc = handle.color_profile_raw().map(|p| p.data);
     let rgb = to_linear_rec2020(rgb, icc.as_deref())?;
-    // The EXIF item starts with a 4-byte big-endian offset to the TIFF header (ISO 14496-12 / HEIF).
+    let exif = heif_exif(&handle);
+    Ok(Photo { width, height, rgb, orientation: 1, kind: Kind::Common, base_exposure: 0.0, exif })
+}
+
+/// The EXIF of a HEIC/HEIF image as a TIFF stream. The item starts with a 4-byte big-endian
+/// offset to the TIFF header (ISO 14496-12 / HEIF).
+fn heif_exif(handle: &libheif_rs::ImageHandle) -> Option<Vec<u8>> {
     let mut id = [0; 1];
-    let exif = (handle.metadata_block_ids(&mut id, b"Exif") == 1)
+    (handle.metadata_block_ids(&mut id, b"Exif") == 1)
         .then(|| handle.metadata(id[0]).ok())
         .flatten()
-        .and_then(|b| b.get(4..)?.get(u32::from_be_bytes(b[..4].try_into().ok()?) as usize..).map(<[u8]>::to_vec));
-    Ok(Photo { width, height, rgb, orientation: 1, kind: Kind::Common, base_exposure: 0.0, exif })
+        .and_then(|b| b.get(4..)?.get(u32::from_be_bytes(b[..4].try_into().ok()?) as usize..).map(<[u8]>::to_vec))
+}
+
+/// When a photo was taken (EXIF DateTimeOriginal, see [`exif::capture_time`]), without developing it.
+/// `None` when the file says nothing.
+// shortcut: a TIFF photo's EXIF is not read (it would take the whole file), so the Library
+// orders it by the file's date; read the first IFDs only if TIFF photos matter.
+pub fn capture_time(path: &Path) -> Option<i64> {
+    match kind_of(path)? {
+        Kind::Raw => exif::stamp_seconds(flashraw::FlashRaw::open_path(path).ok()?.metadata().capture_time.as_deref()?),
+        Kind::Common if is_heif(path) => {
+            let ctx = libheif_rs::HeifContext::read_from_file(path.to_str()?).ok()?;
+            exif::capture_time(&heif_exif(&ctx.primary_image_handle().ok()?)?)
+        }
+        Kind::Common => {
+            use image::ImageDecoder;
+            let mut decoder = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_decoder().ok()?;
+            exif::capture_time(&decoder.exif_metadata().ok()??)
+        }
+    }
+}
+
+fn is_heif(path: &Path) -> bool {
+    path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("heic") || e.eq_ignore_ascii_case("heif"))
+}
+
+/// A small picture of the photo upright, its longer side at most `edge` pixels, to show in a grid:
+/// the embedded preview of a RAW file (developed, when it has none), the decoded file for the
+/// rest. Not colour-managed: the thumbnail is a pointer to the photo, not a proof of it.
+pub fn thumbnail(path: &Path, edge: u32) -> Option<image::RgbImage> {
+    use image::ImageDecoder;
+    let (small, orientation) = match kind_of(path)? {
+        Kind::Raw => {
+            let raw = flashraw::FlashRaw::open_path(path).ok()?;
+            let preview = raw.preview().and_then(|p| raw.preview_bytes(p).ok()).and_then(|bytes| {
+                let mut d = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_decoder().ok()?;
+                let tag = d.orientation().map(|o| o.to_exif()).unwrap_or(1);
+                Some((image::DynamicImage::from_decoder(d).ok()?, tag))
+            });
+            match preview {
+                // The preview's own tag when it has one, else the RAW's. shortcut: a preview
+                // already turned upright with no tag, in a RAW that says it is on its side,
+                // would turn twice; compare the sizes if a camera does that.
+                Some((img, tag)) => (img, if tag > 1 { tag } else { raw.metadata().orientation as u8 }),
+                None => {
+                    let frame = raw.decode(flashraw::DecodeOptions::new(flashraw::OutputFormat::Rgba8)).ok()?;
+                    let img = image::RgbaImage::from_raw(frame.width(), frame.height(), frame.as_u8()?.to_vec())?;
+                    (image::DynamicImage::ImageRgba8(img), 1)
+                }
+            }
+        }
+        Kind::Common if is_heif(path) => return heif_thumbnail(path, edge),
+        Kind::Common => {
+            let mut d = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_decoder().ok()?;
+            let tag = d.orientation().map(|o| o.to_exif()).unwrap_or(1);
+            (image::DynamicImage::from_decoder(d).ok()?, tag)
+        }
+    };
+    let mut small = small.thumbnail(edge, edge);
+    small.apply_orientation(image::metadata::Orientation::from_exif(orientation).unwrap_or(image::metadata::Orientation::NoTransforms));
+    Some(small.into_rgb8())
+}
+
+/// libheif turns the picture upright while decoding.
+fn heif_thumbnail(path: &Path, edge: u32) -> Option<image::RgbImage> {
+    use libheif_rs::{ColorSpace, HeifContext, LibHeif, RgbChroma};
+    let ctx = HeifContext::read_from_file(path.to_str()?).ok()?;
+    let handle = ctx.primary_image_handle().ok()?;
+    let img = LibHeif::new().decode(&handle, ColorSpace::Rgb(RgbChroma::Rgb), None).ok()?;
+    let plane = img.planes().interleaved?;
+    let (w, h) = (plane.width as usize, plane.height as usize);
+    let mut rgb = Vec::with_capacity(w * h * 3);
+    for row in plane.data.chunks(plane.stride).take(h) {
+        rgb.extend_from_slice(&row[..w * 3]);
+    }
+    let full = image::RgbImage::from_raw(w as u32, h as u32, rgb)?;
+    Some(image::DynamicImage::ImageRgb8(full).thumbnail(edge, edge).into_rgb8())
 }
 
 /// Display-encoded RGB in its own profile (sRGB without one) to linear light in Rec. 2020
@@ -221,5 +302,17 @@ mod tests {
         assert_eq!(RAW_EXTENSIONS.len(), 26);
         assert_eq!(kind_of(Path::new("a.HEIC")), Some(Kind::Common));
         assert!(matches!(open(Path::new("a.txt")), Err(Error::NotAPhoto)));
+    }
+
+    #[test]
+    fn a_thumbnail_keeps_the_shape_and_fits_the_edge() {
+        let p = temp("wide.png");
+        image::RgbImage::from_pixel(400, 200, image::Rgb([200, 30, 30])).save(&p).unwrap();
+        let t = thumbnail(&p, 100).unwrap();
+        assert_eq!(t.dimensions(), (100, 50));
+        assert!(t.get_pixel(50, 25).0[0] > 150);
+        // a file that is not a photo has none; a photo without EXIF has no capture time
+        assert!(thumbnail(&temp("none.txt"), 100).is_none());
+        assert_eq!(capture_time(&p), None);
     }
 }

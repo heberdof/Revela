@@ -1,7 +1,7 @@
 # 0007 Os Ajustes num arquivo ao lado da foto
 
 Data: 2026-12-20
-Status: aceita (Q15)
+Status: aceita (Q15); o lugar do arquivo mudou na ADR 0012
 
 ## Contexto
 

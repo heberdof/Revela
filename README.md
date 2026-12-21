@@ -1,6 +1,6 @@
 # Revela
 
-Editor de fotos para arquivos RAW de câmera e para os formatos comuns de imagem. É o editor de fotos padrão do KoemaOS e roda em qualquer distribuição Linux com GTK 4 e Vulkan. O arquivo original nunca muda: os ajustes ficam guardados ao lado da foto.
+Editor de fotos para arquivos RAW de câmera e para os formatos comuns de imagem. É o editor de fotos padrão do KoemaOS e roda em qualquer distribuição Linux com GTK 4 e Vulkan. O arquivo original nunca muda: os ajustes ficam guardados numa pasta oculta `.revela`, dentro da pasta da foto.
 
 [English below](#english)
 
@@ -35,6 +35,26 @@ Os termos estão em [`GLOSSARY.md`](GLOSSARY.md) e as decisões de projeto em [`
 | Z | Ampliar ou caber na janela |
 | L | Ir aos looks (← → ↑ ↓ passam de um look a outro) |
 | H | Mostrar ou esconder o histograma |
+| G | Voltar à Biblioteca (a grade das fotos das pastas) |
+| ← → | A foto vizinha da faixa de miniaturas (um controle com o foco fica com as setas dele) |
+| 1 a 5, 0, P, X, U, 6 a 9 | Marcar a foto aberta, como na Biblioteca, sem passar para a próxima |
+| T | Mostrar ou esconder a faixa de miniaturas (o Revela lembra) |
+| C | O Cull sobre as fotos da faixa |
+
+Na Biblioteca (os atalhos da Revelar não valem ali):
+
+| Tecla | O que faz |
+|---|---|
+| Duplo clique, Enter | Abrir a foto em Revelar |
+| 1 a 5, 0 | Dar estrelas, tirar as estrelas |
+| P, X, U | Escolher, rejeitar, tirar a marca |
+| 6, 7, 8, 9 | Etiqueta vermelha, amarela, verde, azul (a roxa fica no menu da foto, botão direito) |
+| Ctrl A | Selecionar todas |
+| C | O Cull: as fotos selecionadas, uma por vez, grandes (com uma só ou nenhuma selecionada, todas as da grade, a partir dela) |
+
+No Cull, cada tecla de marcar grava e passa para a próxima foto (na última, grava e fica); ← → andam sem marcar; Esc ou C voltam. A foto rejeitada continua na sequência.
+
+As teclas valem para todas as fotos selecionadas (Ctrl ou Shift com o clique). O Revela guarda as marcas no arquivo de ajustes de cada foto, na pasta oculta `.revela`, e nunca apaga uma foto.
 
 Dê um duplo clique numa barra para ela voltar ao padrão.
 
@@ -79,7 +99,7 @@ A foto das capturas é *Ciucaș Peak, Romania*, de David Marcu, em domínio púb
 
 ## Revela
 
-A photo editor for camera RAW files and the common image formats. It is the default photo editor of KoemaOS and runs on any Linux distribution with GTK 4 and Vulkan. The original file never changes: the edits are kept beside the photo.
+A photo editor for camera RAW files and the common image formats. It is the default photo editor of KoemaOS and runs on any Linux distribution with GTK 4 and Vulkan. The original file never changes: the edits are kept in a hidden `.revela` folder, inside the photo's folder.
 
 ### What it does
 
@@ -108,6 +128,26 @@ The terms are in [`GLOSSARY.md`](GLOSSARY.md) and the design decisions in [`docs
 | Z | Zoom in or fit the window |
 | L | Go to the looks (← → ↑ ↓ move from one look to another) |
 | H | Show or hide the histogram |
+| G | Back to the Library (the grid of the photos in the folders) |
+| ← → | The neighbouring photo in the thumbnail strip (a focused control keeps its own arrows) |
+| 1 to 5, 0, P, X, U, 6 to 9 | Mark the open photo, as in the Library, without moving on |
+| T | Show or hide the thumbnail strip (Revela remembers) |
+| C | The Cull over the strip's photos |
+
+In the Library (the Develop shortcuts do not apply there):
+
+| Key | What it does |
+|---|---|
+| Double-click, Enter | Open the photo in Develop |
+| 1 to 5, 0 | Give stars, clear the stars |
+| P, X, U | Pick, reject, clear the mark |
+| 6, 7, 8, 9 | Red, yellow, green, blue label (purple is in the photo's menu, right button) |
+| Ctrl A | Select all |
+| C | The Cull: the selected photos, one at a time, large (with one or none selected, all the grid's, starting from it) |
+
+In the Cull each marking key writes the mark and moves on to the next photo (on the last one it writes and stays); ← → walk without marking; Esc or C go back. A rejected photo stays in the sequence.
+
+The keys apply to every selected photo (Ctrl or Shift with the click). Revela keeps the marks in each photo's edits file, in the hidden `.revela` folder, and never deletes a photo.
 
 Double-click a slider to put it back to its default.
 

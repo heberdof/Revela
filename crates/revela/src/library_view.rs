@@ -1,0 +1,1468 @@
+//! The Library view: the folders at the left, the photos in a grid in the middle, the filters above
+//! it and the size of the thumbnails below. The data and the cache are in [`crate::library`]; this file
+//! only shows them. Thumbnails are made on other threads, and only for the tiles the grid has made (the
+//! ones on the screen and the few around them).
+
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
+
+use gtk::{gdk, gio, glib, prelude::*};
+use gtk4 as gtk;
+use revela_abrir::Kind;
+use revela_ajustes::{EditsFile, Flag, Label, Marks};
+
+use crate::i18n::gettext;
+use crate::library::{self, Cache, Filter, FlagFilter, Item, Order, Thumb};
+
+/// The size of a tile, in logical pixels: from the smallest that still shows a photo to the thumbnail's
+/// own size ([`library::THUMB_EDGE`]). Our own design; 160 to begin with, a size that fits a few columns
+/// in the window.
+const TILE_MIN: f64 = 96.0;
+const TILE_START: f64 = 160.0;
+
+/// How long the folder is left alone after the last change before it is read again: a copy of many files
+/// makes many changes. Our own design: long enough for a camera card's burst of files to settle, short
+/// enough that a new photo shows at once.
+const QUIET: Duration = Duration::from_millis(600);
+
+/// The colour labels in the order of their keys and menu entries: name for the style and the menu.
+pub(crate) const LABELS: [(Label, &str); 5] =
+    [(Label::Red, "vermelho"), (Label::Yellow, "amarelo"), (Label::Green, "verde"), (Label::Blue, "azul"), (Label::Purple, "roxo")];
+
+/// The widgets of one tile.
+pub(crate) struct Tile {
+    pub(crate) root: gtk::Box,
+    frame: gtk::Overlay,
+    pub(crate) picture: gtk::Image,
+    stars: gtk::Label,
+    flag: gtk::Label,
+    label: gtk::Box,
+    pub(crate) name: gtk::Label,
+}
+
+impl Tile {
+    /// An empty tile: the picture with the marks over it, and the name under it.
+    pub(crate) fn new() -> Tile {
+        let picture = gtk::Image::new();
+        picture.add_css_class("miniatura-foto");
+        let stars = gtk::Label::new(None);
+        stars.add_css_class("estrelas");
+        stars.set_halign(gtk::Align::Start);
+        stars.set_valign(gtk::Align::End);
+        let flag = gtk::Label::new(None);
+        flag.add_css_class("marca-escolha");
+        let label = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        label.add_css_class("etiqueta-cor");
+        label.set_valign(gtk::Align::Center);
+        let marks = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        marks.set_halign(gtk::Align::End);
+        marks.set_valign(gtk::Align::End);
+        marks.append(&flag);
+        marks.append(&label);
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&picture));
+        overlay.add_overlay(&stars);
+        overlay.add_overlay(&marks);
+        let name = gtk::Label::new(None);
+        name.add_css_class("nome-foto");
+        name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
+        name.set_max_width_chars(14);
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        root.add_css_class("miniatura");
+        root.append(&overlay);
+        root.append(&name);
+        Tile { root, frame: overlay, picture, stars, flag, label, name }
+    }
+
+    /// Puts the photo's marks and name on the tile.
+    pub(crate) fn show(&self, item: &Item) {
+        let m = item.marks;
+        self.stars.set_text(&"★".repeat(m.stars as usize));
+        self.stars.set_visible(m.stars > 0);
+        self.flag.set_text(match m.flag {
+            Flag::Picked => "✓",
+            Flag::Rejected => "✕",
+            Flag::None => "",
+        });
+        self.flag.set_visible(m.flag != Flag::None);
+        self.root.remove_css_class("rejeitada");
+        self.root.remove_css_class("escolhida");
+        match m.flag {
+            Flag::Rejected => self.root.add_css_class("rejeitada"),
+            Flag::Picked => self.root.add_css_class("escolhida"),
+            Flag::None => {}
+        }
+        for (_, name) in LABELS {
+            self.label.remove_css_class(&format!("etq-{name}"));
+        }
+        self.label.set_visible(m.label.is_some());
+        if let Some((_, name)) = LABELS.iter().find(|(l, _)| Some(*l) == m.label) {
+            self.label.add_css_class(&format!("etq-{name}"));
+        }
+        let name = item.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        self.name.set_text(&name);
+        self.root.set_tooltip_text(Some(&name));
+    }
+
+    /// The picture's square. The frame holds the size before a thumbnail arrives, so that the grid knows how
+    /// many columns fit from the first tile (an empty image measures nothing, and the grid would make them all).
+    pub(crate) fn resize(&self, edge: i32) {
+        self.picture.set_pixel_size(edge);
+        self.frame.set_size_request(edge, edge);
+    }
+}
+
+/// A tile the grid has made, and the photo it shows now.
+struct Slot {
+    row: gtk::ListItem,
+    tile: Tile,
+    path: RefCell<Option<PathBuf>>,
+    /// True once the thumbnail is on the tile.
+    has_picture: Cell<bool>,
+}
+
+pub(crate) struct Job {
+    item: Item,
+    cancel: Arc<AtomicBool>,
+}
+
+/// The threads that make thumbnails: the newest request first (what has just come into view), and a
+/// request for a tile that has left the view is dropped.
+pub(crate) struct Loader {
+    queue: Arc<(Mutex<Vec<Job>>, Condvar)>,
+}
+
+impl Loader {
+    pub(crate) fn start(cache: Cache, done: async_channel::Sender<(PathBuf, Option<Thumb>)>) -> Loader {
+        let queue: Arc<(Mutex<Vec<Job>>, Condvar)> = Arc::default();
+        // Half the cores, at most four: the window keeps the rest. Our own design.
+        let workers = std::thread::available_parallelism().map_or(2, |n| (n.get() / 2).clamp(1, 4));
+        for _ in 0..workers {
+            let (queue, cache, done) = (queue.clone(), cache.clone(), done.clone());
+            std::thread::spawn(move || {
+                loop {
+                    let job = {
+                        let (lock, wake) = &*queue;
+                        let mut jobs = lock.lock().unwrap();
+                        loop {
+                            if let Some(job) = jobs.pop() {
+                                break job;
+                            }
+                            jobs = wake.wait(jobs).unwrap();
+                        }
+                    };
+                    if job.cancel.load(Ordering::Relaxed) {
+                        continue;
+                    }
+                    let thumb = library::thumb(&cache, &job.item);
+                    if done.send_blocking((job.item.path, thumb)).is_err() {
+                        return;
+                    }
+                }
+            });
+        }
+        Loader { queue }
+    }
+
+    pub(crate) fn ask(&self, item: Item, cancel: Arc<AtomicBool>) {
+        let (lock, wake) = &*self.queue;
+        lock.lock().unwrap().push(Job { item, cancel });
+        wake.notify_one();
+    }
+}
+
+/// What a window sets to hear of a photo opened from the grid.
+type Opener = Box<dyn Fn(PathBuf)>;
+
+/// What a menu action does, with the value it was given.
+type Handler = Box<dyn Fn(&Rc<Library>, Option<&glib::Variant>)>;
+
+pub struct Library {
+    pub root: gtk::Box,
+    window: gtk::Window,
+    cache: Cache,
+    data: PathBuf,
+    config: PathBuf,
+    /// The folders the person keeps in the Library.
+    roots: RefCell<Vec<PathBuf>>,
+    /// The folder shown: one of the roots or one under it.
+    current: RefCell<Option<PathBuf>>,
+    started: Cell<bool>,
+    /// What the folder holds, and which of it the filters let through, in order.
+    items: RefCell<Vec<Item>>,
+    /// Where each photo is in `items`.
+    by_path: RefCell<HashMap<PathBuf, usize>>,
+    shown: RefCell<Vec<usize>>,
+    order: Cell<Order>,
+    filter: Cell<Filter>,
+    store: gio::ListStore,
+    selection: gtk::MultiSelection,
+    grid: gtk::GridView,
+    pages: gtk::Stack,
+    scroll: gtk::ScrolledWindow,
+    /// True while a look at which tiles are in view is waiting, and how many times it has been put off.
+    pass: Cell<bool>,
+    pass_tries: Cell<u32>,
+    folder_list: gtk::ListBox,
+    /// The folder each row of the list stands for.
+    rows: RefCell<Vec<PathBuf>>,
+    remove_button: gtk::Button,
+    status: gtk::Label,
+    tile_size: Cell<i32>,
+    cells: RefCell<Vec<Rc<Slot>>>,
+    loader: Loader,
+    pending: RefCell<HashMap<PathBuf, Arc<AtomicBool>>>,
+    failed: RefCell<HashSet<PathBuf>>,
+    monitors: RefCell<Vec<gio::FileMonitor>>,
+    rescan: RefCell<Option<glib::SourceId>>,
+    /// Counts the reads of the folder: an answer from an older one is dropped.
+    generation: Cell<u64>,
+    /// True while the code changes the list of folders, so it does not count as the person's choice.
+    quiet: Cell<bool>,
+    on_open: RefCell<Option<Opener>>,
+    /// The photo to select when the folder is next laid out (see [`Library::focus_on`]).
+    want: RefCell<Option<PathBuf>>,
+}
+
+fn dropdown(options: &[String], tip: &str) -> gtk::DropDown {
+    let d = gtk::DropDown::from_strings(&options.iter().map(String::as_str).collect::<Vec<_>>());
+    d.set_tooltip_text(Some(tip));
+    d.update_property(&[gtk::accessible::Property::Label(tip)]);
+    d
+}
+
+/// The system's Pictures folder, unless it is the home folder itself (which the system answers when it
+/// has none set): the whole home is not a library.
+fn pictures() -> Option<PathBuf> {
+    glib::user_special_dir(glib::UserDirectory::Pictures).filter(|p| p != &glib::home_dir())
+}
+
+impl Library {
+    pub fn new(window: &impl IsA<gtk::Window>) -> Rc<Library> {
+        let cache = cache();
+        let (done_tx, done_rx) = async_channel::unbounded();
+        let loader = Loader::start(cache.clone(), done_tx);
+
+        // the folders, at the left
+        let folder_list = gtk::ListBox::new();
+        folder_list.set_selection_mode(gtk::SelectionMode::Single);
+        folder_list.add_css_class("lista-pastas");
+        let folders_scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(&folder_list).build();
+        let add_button = gtk::Button::with_label(&gettext("Acrescentar pasta…"));
+        add_button.set_tooltip_text(Some(&gettext("Põe uma pasta de fotos na lista (nada é copiado)")));
+        let remove_button = gtk::Button::with_label(&gettext("Tirar da lista"));
+        remove_button.set_tooltip_text(Some(&gettext("Tira a pasta da lista; as fotos e os arquivos dela ficam onde estão")));
+        let folder_buttons = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        folder_buttons.add_css_class("botoes-pastas");
+        folder_buttons.append(&add_button);
+        folder_buttons.append(&remove_button);
+        let side = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        side.add_css_class("coluna-pastas");
+        side.set_width_request(236);
+        side.append(&folders_scroll);
+        side.append(&folder_buttons);
+
+        // the filters, above the grid
+        let order = dropdown(&[gettext("Data da captura"), gettext("Nome")], &gettext("Ordem"));
+        let mut stars = vec![gettext("Com ou sem estrelas")];
+        stars.extend((1..=5).map(|n| format!("{} {}", "★".repeat(n), gettext("ou mais"))));
+        let stars = dropdown(&stars, &gettext("Mínimo de estrelas"));
+        let flag = dropdown(&[gettext("Sem as rejeitadas"), gettext("Todas"), gettext("Escolhidas"), gettext("Rejeitadas"), gettext("Sem marca")], &gettext("Marca de escolha"));
+        let mut labels = vec![gettext("Qualquer etiqueta")];
+        labels.extend([gettext("Vermelho"), gettext("Amarelo"), gettext("Verde"), gettext("Azul"), gettext("Roxo")]);
+        let label = dropdown(&labels, &gettext("Etiqueta de cor"));
+        let kind = dropdown(&[gettext("RAW e comuns"), gettext("Só RAW"), gettext("Só comuns")], &gettext("Tipo de arquivo"));
+        let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        bar.add_css_class("barra-filtros");
+        for d in [&order, &stars, &flag, &label, &kind] {
+            bar.append(d);
+        }
+
+        // the grid
+        let store = gio::ListStore::new::<gtk::StringObject>();
+        let selection = gtk::MultiSelection::new(Some(store.clone()));
+        let factory = gtk::SignalListItemFactory::new();
+        let grid = gtk::GridView::new(Some(selection.clone()), Some(factory.clone()));
+        grid.add_css_class("grade-fotos");
+        grid.set_enable_rubberband(true);
+        // Our own design: room for a wide window of small tiles. A much higher cap made the grid bind every
+        // tile of a folder at its first layout (it sizes the tiles before it has measured one), so it is kept low.
+        grid.set_max_columns(24);
+
+
+        let grid_scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).hexpand(true).child(&grid).build();
+        let empty = gtk::Label::new(None);
+        empty.add_css_class("vazio-grade");
+        empty.set_wrap(true);
+        empty.set_justify(gtk::Justification::Center);
+        let pages = gtk::Stack::new();
+        pages.add_named(&grid_scroll, Some("grade"));
+        pages.add_named(&empty, Some("vazio"));
+
+        // the foot: how many, and the size of the tiles
+        let status = gtk::Label::new(None);
+        status.add_css_class("dica");
+        status.set_xalign(0.0);
+        status.set_hexpand(true);
+        let size = gtk::Scale::with_range(gtk::Orientation::Horizontal, TILE_MIN, library::THUMB_EDGE as f64, 8.0);
+        size.set_value(TILE_START);
+        size.set_draw_value(false);
+        size.set_width_request(160);
+        size.set_tooltip_text(Some(&gettext("Tamanho das miniaturas")));
+        size.update_property(&[gtk::accessible::Property::Label(&gettext("Tamanho das miniaturas"))]);
+        let foot = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        foot.add_css_class("rodape-grade");
+        foot.append(&status);
+        foot.append(&size);
+
+        let middle = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        middle.set_hexpand(true);
+        middle.append(&bar);
+        middle.append(&pages);
+        middle.append(&foot);
+        let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        root.add_css_class("biblioteca");
+        root.append(&side);
+        root.append(&middle);
+
+        let lib = Rc::new(Library {
+            root,
+            window: window.clone().upcast(),
+            cache,
+            data: data_dir(),
+            config: glib::user_config_dir().join("revela").join("biblioteca.toml"),
+            roots: RefCell::default(),
+            current: RefCell::default(),
+            started: Cell::new(false),
+            items: RefCell::default(),
+            by_path: RefCell::default(),
+            shown: RefCell::default(),
+            order: Cell::new(Order::default()),
+            filter: Cell::new(Filter::default()),
+            store,
+            selection,
+            grid,
+            pages,
+            scroll: grid_scroll,
+            pass: Cell::new(false),
+            pass_tries: Cell::new(0),
+            folder_list,
+            rows: RefCell::default(),
+            remove_button,
+            status,
+            tile_size: Cell::new(TILE_START as i32),
+            cells: RefCell::default(),
+            loader,
+            pending: RefCell::default(),
+            failed: RefCell::default(),
+            monitors: RefCell::default(),
+            rescan: RefCell::default(),
+            generation: Cell::new(0),
+            quiet: Cell::new(false),
+            on_open: RefCell::default(),
+            want: RefCell::default(),
+        });
+
+        // what the grid makes for each photo
+        let weak = Rc::downgrade(&lib);
+        factory.connect_setup(move |_, obj| {
+            let (Some(lib), Some(row)) = (weak.upgrade(), obj.downcast_ref::<gtk::ListItem>()) else { return };
+            let tile = lib.make_tile(row);
+            row.set_child(Some(&tile.root));
+            lib.cells.borrow_mut().push(Rc::new(Slot { row: row.clone(), tile, path: RefCell::default(), has_picture: Cell::new(false) }));
+        });
+        let weak = Rc::downgrade(&lib);
+        factory.connect_bind(move |_, obj| {
+            let (Some(lib), Some(row)) = (weak.upgrade(), obj.downcast_ref::<gtk::ListItem>()) else { return };
+            let Some(cell) = lib.cell_of(row) else { return };
+            let path = row.item().and_downcast::<gtk::StringObject>().map(|s| PathBuf::from(s.string().as_str()));
+            *cell.path.borrow_mut() = path;
+            cell.has_picture.set(false);
+            lib.fill(&cell);
+            // Our own design: a little less than five frames, for the grid to lay its tiles out first
+            lib.schedule_pass(80);
+        });
+        let weak = Rc::downgrade(&lib);
+        factory.connect_unbind(move |_, obj| {
+            let (Some(lib), Some(row)) = (weak.upgrade(), obj.downcast_ref::<gtk::ListItem>()) else { return };
+            let Some(cell) = lib.cell_of(row) else { return };
+            if let Some(path) = cell.path.borrow_mut().take()
+                && let Some(cancel) = lib.pending.borrow_mut().remove(&path)
+            {
+                cancel.store(true, Ordering::Relaxed);
+            }
+            cell.has_picture.set(false);
+            cell.tile.picture.clear();
+        });
+        let weak = Rc::downgrade(&lib);
+        factory.connect_teardown(move |_, obj| {
+            let (Some(lib), Some(row)) = (weak.upgrade(), obj.downcast_ref::<gtk::ListItem>()) else { return };
+            lib.cells.borrow_mut().retain(|c| &c.row != row);
+        });
+
+        // the thumbnails that come back
+        let weak = Rc::downgrade(&lib);
+        glib::MainContext::default().spawn_local(async move {
+            while let Ok((path, thumb)) = done_rx.recv().await {
+                let Some(lib) = weak.upgrade() else { break };
+                lib.pending.borrow_mut().remove(&path);
+                match thumb {
+                    Some(t) => {
+                        let bytes = glib::Bytes::from_owned(t.rgba);
+                        let tex = gdk::MemoryTexture::new(t.width as i32, t.height as i32, gdk::MemoryFormat::R8g8b8a8, &bytes, t.width as usize * 4);
+                        let cells: Vec<Rc<Slot>> = lib.cells.borrow().clone();
+                        for cell in cells.iter().filter(|c| c.path.borrow().as_deref() == Some(path.as_path())) {
+                            cell.tile.picture.set_paintable(Some(&tex));
+                            cell.has_picture.set(true);
+                        }
+                    }
+                    None => {
+                        lib.failed.borrow_mut().insert(path);
+                    }
+                }
+            }
+        });
+
+        // the person's choices
+        let weak = Rc::downgrade(&lib);
+        lib.grid.connect_activate(move |_, pos| {
+            if let Some(lib) = weak.upgrade() {
+                lib.open_at(pos);
+            }
+        });
+        let weak = Rc::downgrade(&lib);
+        lib.selection.connect_selection_changed(move |_, _, _| {
+            if let Some(lib) = weak.upgrade() {
+                lib.update_status();
+            }
+        });
+        let weak = Rc::downgrade(&lib);
+        lib.folder_list.connect_row_selected(move |_, row| {
+            let Some(lib) = weak.upgrade() else { return };
+            if lib.quiet.get() {
+                return;
+            }
+            let dir = row.and_then(|r| lib.rows.borrow().get(r.index() as usize).cloned());
+            lib.show_folder(dir);
+        });
+        let weak = Rc::downgrade(&lib);
+        add_button.connect_clicked(move |_| {
+            if let Some(lib) = weak.upgrade() {
+                lib.add_folder();
+            }
+        });
+        let weak = Rc::downgrade(&lib);
+        lib.remove_button.connect_clicked(move |_| {
+            if let Some(lib) = weak.upgrade() {
+                lib.remove_folder();
+            }
+        });
+        let weak = Rc::downgrade(&lib);
+        size.connect_value_changed(move |s| {
+            let Some(lib) = weak.upgrade() else { return };
+            lib.tile_size.set(s.value() as i32);
+            for cell in lib.cells.borrow().iter() {
+                cell.tile.resize(lib.tile_size.get());
+            }
+            lib.schedule_pass(100);
+        });
+        let weak = Rc::downgrade(&lib);
+        let all = [order.clone(), stars.clone(), flag.clone(), label.clone(), kind.clone()];
+        let refilter = Rc::new(move || {
+            let Some(lib) = weak.upgrade() else { return };
+            lib.order.set(if order.selected() == 1 { Order::Name } else { Order::Date });
+            lib.filter.set(Filter {
+                min_stars: stars.selected() as u8,
+                flag: [FlagFilter::NotRejected, FlagFilter::All, FlagFilter::Picked, FlagFilter::Rejected, FlagFilter::Unmarked][(flag.selected() as usize).min(4)],
+                label: label.selected().checked_sub(1).and_then(|i| LABELS.get(i as usize)).map(|(l, _)| *l),
+                kind: [None, Some(Kind::Raw), Some(Kind::Common)][(kind.selected() as usize).min(2)],
+            });
+            lib.rebuild();
+        });
+        for d in all {
+            let r = refilter.clone();
+            d.connect_selected_notify(move |_| r());
+        }
+        // a scroll, or a change of the grid's length, brings other tiles into view
+        let adj = lib.scroll.vadjustment();
+        let weak = Rc::downgrade(&lib);
+        adj.connect_value_changed(move |_| {
+            if let Some(lib) = weak.upgrade() {
+                lib.pass_tries.set(0);
+                lib.schedule_pass(60);
+            }
+        });
+        let weak = Rc::downgrade(&lib);
+        adj.connect_changed(move |_| {
+            if let Some(lib) = weak.upgrade() {
+                lib.schedule_pass(60);
+            }
+        });
+        lib.install_menu();
+        lib
+    }
+}
+
+impl Library {
+    /// What the window does with a photo opened by a double click or Enter.
+    pub fn on_open(&self, f: impl Fn(PathBuf) + 'static) {
+        *self.on_open.borrow_mut() = Some(Box::new(f));
+    }
+
+    fn make_tile(self: &Rc<Self>, row: &gtk::ListItem) -> Tile {
+        let tile = Tile::new();
+        let root = tile.root.clone();
+        // the right button: the menu of the photo, over the photos selected (the one under the pointer
+        // joins them when it is not among them)
+        let click = gtk::GestureClick::builder().button(3).build();
+        let (weak, row, anchor) = (Rc::downgrade(self), row.clone(), root.downgrade());
+        click.connect_pressed(move |g, _, x, y| {
+            let (Some(lib), Some(tile)) = (weak.upgrade(), anchor.upgrade()) else { return };
+            g.set_state(gtk::EventSequenceState::Claimed);
+            let at = row.position();
+            if !lib.selection.is_selected(at) {
+                lib.selection.select_item(at, true);
+            }
+            let menu = gtk::PopoverMenu::from_model(Some(&context_menu()));
+            menu.set_parent(&tile);
+            menu.set_has_arrow(false);
+            menu.set_pointing_to(Some(&gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+            menu.connect_closed(|m| {
+                let m = m.clone();
+                glib::idle_add_local_once(move || m.unparent());
+            });
+            menu.popup();
+        });
+        root.add_controller(click);
+        tile.resize(self.tile_size.get());
+        tile
+    }
+
+    fn cell_of(&self, row: &gtk::ListItem) -> Option<Rc<Slot>> {
+        self.cells.borrow().iter().find(|c| &c.row == row).cloned()
+    }
+
+    fn item_at(&self, path: &Path) -> Option<Item> {
+        let at = *self.by_path.borrow().get(path)?;
+        self.items.borrow().get(at).cloned()
+    }
+
+    fn set_items(&self, items: Vec<Item>) {
+        *self.by_path.borrow_mut() = items.iter().enumerate().map(|(i, item)| (item.path.clone(), i)).collect();
+        *self.items.borrow_mut() = items;
+    }
+
+    /// Puts the photo's marks, name and size on its tile.
+    fn fill(&self, cell: &Slot) {
+        let tile = &cell.tile;
+        let path = cell.path.borrow();
+        let item = path.as_deref().and_then(|p| self.item_at(p));
+        let Some(item) = item else { return };
+        tile.resize(self.tile_size.get());
+        tile.show(&item);
+    }
+
+    fn refresh_cells(&self) {
+        let cells: Vec<Rc<Slot>> = self.cells.borrow().clone();
+        for cell in cells {
+            if cell.path.borrow().is_some() {
+                self.fill(&cell);
+            }
+        }
+    }
+
+    /// Looks, soon, at which tiles are in view and asks for the thumbnails they lack. The grid may make
+    /// many more tiles than are in view (it makes them before it knows how tall they are), and the
+    /// thumbnails are the costly part, so only the tiles in view or one screen from it are served.
+    fn schedule_pass(self: &Rc<Self>, after_ms: u64) {
+        if self.pass.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(Duration::from_millis(after_ms), move || {
+            let Some(lib) = weak.upgrade() else { return };
+            lib.pass.set(false);
+            lib.request_visible();
+        });
+    }
+
+    fn request_visible(self: &Rc<Self>) {
+        let screen = self.scroll.height() as f32;
+        let want = self.tile_size.get();
+        let mut waiting = false;
+        let cells: Vec<Rc<Slot>> = self.cells.borrow().clone();
+        for cell in cells {
+            if cell.path.borrow().is_none() || cell.has_picture.get() {
+                continue;
+            }
+            // a tile not yet at its own size has not been laid out: look again soon
+            let bounds = cell.tile.root.compute_bounds(&self.scroll).filter(|_| cell.tile.root.height() >= want);
+            let Some(b) = bounds else {
+                waiting = true;
+                continue;
+            };
+            if b.y() + b.height() > -screen && b.y() < 2.0 * screen {
+                self.ask_thumb(&cell);
+            }
+        }
+        // shortcut: gives up after 30 looks (3 s); a scroll or a resize starts them again
+        if waiting && self.pass_tries.get() < 30 {
+            self.pass_tries.set(self.pass_tries.get() + 1);
+            self.schedule_pass(100);
+        } else if !waiting {
+            self.pass_tries.set(0);
+        }
+    }
+
+    fn ask_thumb(&self, cell: &Slot) {
+        let Some(path) = cell.path.borrow().clone() else { return };
+        if self.pending.borrow().contains_key(&path) || self.failed.borrow().contains(&path) {
+            return;
+        }
+        let Some(item) = self.item_at(&path) else { return };
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.pending.borrow_mut().insert(path, cancel.clone());
+        self.loader.ask(item, cancel);
+    }
+
+    // ----- the folders ------------------------------------------------------------------------------
+
+    /// Called when the view comes on the screen: the first time it reads the list of folders; later it
+    /// reads the folder again, to show the marks and the edits made meanwhile.
+    pub fn show(self: &Rc<Self>) {
+        if !self.started.replace(true) {
+            *self.roots.borrow_mut() = library::load_folders(&self.config, pictures());
+            self.rebuild_rows(None);
+        } else if let Some(dir) = self.current.borrow().clone() {
+            self.load(dir);
+        }
+        self.grid.grab_focus();
+    }
+
+    /// The list of folders at the left: each root, and under it the folders it holds. `keep` is the folder
+    /// to leave selected, else the first.
+    fn rebuild_rows(self: &Rc<Self>, keep: Option<PathBuf>) {
+        self.quiet.set(true);
+        while let Some(row) = self.folder_list.first_child() {
+            self.folder_list.remove(&row);
+        }
+        let mut rows = vec![];
+        for root in self.roots.borrow().iter() {
+            let name = root.file_name().map_or_else(|| root.display().to_string(), |n| n.to_string_lossy().into_owned());
+            let mut dirs = if root.is_dir() { library::folders(root) } else { vec![root.clone()] };
+            if dirs.is_empty() {
+                dirs.push(root.clone());
+            }
+            for dir in dirs {
+                let depth = dir.strip_prefix(root).map_or(0, |r| r.components().count());
+                let text = if depth == 0 {
+                    if root.is_dir() { name.clone() } else { format!("{name} ({})", gettext("desconectada")) }
+                } else {
+                    dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+                };
+                let label = gtk::Label::new(Some(&text));
+                label.set_xalign(0.0);
+                label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                label.set_margin_start(12 + 16 * depth as i32);
+                label.add_css_class(if depth == 0 { "pasta-raiz" } else { "pasta" });
+                if depth == 0 && !root.is_dir() {
+                    label.add_css_class("desconectada");
+                }
+                let row = gtk::ListBoxRow::new();
+                row.set_child(Some(&label));
+                row.set_tooltip_text(Some(&dir.display().to_string()));
+                self.folder_list.append(&row);
+                rows.push(dir);
+            }
+        }
+        let at = keep.and_then(|k| rows.iter().position(|r| *r == k)).or(if rows.is_empty() { None } else { Some(0) });
+        *self.rows.borrow_mut() = rows;
+        self.quiet.set(false);
+        match at.and_then(|i| self.folder_list.row_at_index(i as i32)) {
+            Some(row) => self.folder_list.select_row(Some(&row)),
+            None => self.show_folder(None),
+        }
+    }
+
+    fn show_folder(self: &Rc<Self>, dir: Option<PathBuf>) {
+        *self.current.borrow_mut() = dir.clone();
+        let is_root = dir.as_ref().is_some_and(|d| self.roots.borrow().contains(d));
+        self.remove_button.set_sensitive(is_root);
+        match dir {
+            Some(dir) => self.load(dir),
+            None => {
+                self.generation.set(self.generation.get() + 1);
+                self.set_items(vec![]);
+                self.monitors.borrow_mut().clear();
+                self.rebuild();
+            }
+        }
+    }
+
+    /// Reads the folder on another thread, then shows it.
+    fn load(self: &Rc<Self>, dir: PathBuf) {
+        let generation = self.generation.get() + 1;
+        self.generation.set(generation);
+        if self.items.borrow().is_empty() {
+            self.status.set_text(&gettext("Lendo a pasta…"));
+        }
+        let (tx, rx) = async_channel::bounded(1);
+        let (cache, data, d) = (self.cache.clone(), self.data.clone(), dir.clone());
+        std::thread::spawn(move || {
+            let _ = tx.send_blocking(library::scan(&d, &cache, &data));
+        });
+        let weak = Rc::downgrade(self);
+        glib::MainContext::default().spawn_local(async move {
+            let Ok(items) = rx.recv().await else { return };
+            let Some(lib) = weak.upgrade() else { return };
+            if lib.generation.get() != generation {
+                return;
+            }
+            lib.set_items(items);
+            lib.watch(&dir);
+            lib.rebuild();
+        });
+    }
+
+    /// Watches the folder and the ones under it: a photo that comes or goes shows or leaves by itself.
+    fn watch(self: &Rc<Self>, root: &Path) {
+        let mut monitors = vec![];
+        for dir in library::folders(root) {
+            let Ok(monitor) = gio::File::for_path(&dir).monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE) else { continue };
+            let (weak, root) = (Rc::downgrade(self), root.to_path_buf());
+            monitor.connect_changed(move |_, file, other, event| {
+                use gio::FileMonitorEvent as E;
+                // a change that is still going on says nothing yet; ChangesDoneHint says it is over
+                if !matches!(event, E::Created | E::Deleted | E::ChangesDoneHint | E::Moved | E::Renamed | E::MovedIn | E::MovedOut) {
+                    return;
+                }
+                let touches = [Some(file), other].into_iter().flatten().filter_map(|f| f.path()).any(|p| library::concerns_photos(&root, &p));
+                if let (true, Some(lib)) = (touches, weak.upgrade()) {
+                    lib.schedule_rescan(root.clone());
+                }
+            });
+            monitors.push(monitor);
+        }
+        *self.monitors.borrow_mut() = monitors;
+    }
+
+    fn schedule_rescan(self: &Rc<Self>, dir: PathBuf) {
+        if let Some(id) = self.rescan.borrow_mut().take() {
+            id.remove();
+        }
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(QUIET, move || {
+            let Some(lib) = weak.upgrade() else { return };
+            lib.rescan.borrow_mut().take();
+            if lib.current.borrow().as_deref() == Some(dir.as_path()) {
+                // new folders get a row too
+                lib.rebuild_rows(Some(dir.clone()));
+            }
+        });
+        *self.rescan.borrow_mut() = Some(id);
+    }
+
+    fn add_folder(self: &Rc<Self>) {
+        let dialog = gtk::FileDialog::builder().title(gettext("Acrescentar pasta")).modal(true).build();
+        let weak = Rc::downgrade(self);
+        dialog.select_folder(Some(&self.window), gio::Cancellable::NONE, move |r| {
+            let (Some(lib), Ok(file)) = (weak.upgrade(), r) else { return };
+            let Some(path) = file.path() else { return };
+            if !lib.roots.borrow().contains(&path) {
+                lib.roots.borrow_mut().push(path.clone());
+                lib.save_roots();
+            }
+            lib.rebuild_rows(Some(path));
+        });
+    }
+
+    fn remove_folder(self: &Rc<Self>) {
+        let Some(dir) = self.current.borrow().clone() else { return };
+        self.roots.borrow_mut().retain(|r| *r != dir);
+        self.save_roots();
+        self.rebuild_rows(None);
+    }
+
+    fn save_roots(&self) {
+        if let Err(e) = library::save_folders(&self.config, &self.roots.borrow()) {
+            self.status.set_text(&format!("{} {e}", gettext("Não foi possível guardar a lista de pastas:")));
+        }
+    }
+
+    // ----- the grid -------------------------------------------------------------------------------
+
+    fn selected_paths(&self) -> Vec<PathBuf> {
+        let shown = self.shown.borrow();
+        let items = self.items.borrow();
+        (0..self.selection.n_items()).filter(|&i| self.selection.is_selected(i)).filter_map(|i| shown.get(i as usize).map(|&k| items[k].path.clone())).collect()
+    }
+
+    /// Lays the photos out again: the filters and the order applied to what the folder holds. The tiles
+    /// are left alone when the same photos are in the same places (the marks changed, not the list), and
+    /// the selection stays with the same photos when they are not.
+    fn rebuild(&self) {
+        let selected = self.selected_paths();
+        let shown = library::view(&self.items.borrow(), self.order.get(), &self.filter.get());
+        let paths: Vec<String> = {
+            let items = self.items.borrow();
+            shown.iter().map(|&i| items[i].path.to_string_lossy().into_owned()).collect()
+        };
+        let old: Vec<glib::GString> = (0..self.store.n_items()).filter_map(|i| self.store.item(i).and_downcast::<gtk::StringObject>().map(|s| s.string())).collect();
+        *self.shown.borrow_mut() = shown;
+        // Only the stretch that differs is replaced, so the grid keeps its place and its selection when a
+        // photo comes or goes.
+        let prefix = old.iter().zip(&paths).take_while(|(a, b)| a.as_str() == b.as_str()).count();
+        let suffix = old[prefix..].iter().rev().zip(paths[prefix..].iter().rev()).take_while(|(a, b)| a.as_str() == b.as_str()).count();
+        if prefix + suffix < old.len() || prefix + suffix < paths.len() {
+            let objects: Vec<gtk::StringObject> = paths[prefix..paths.len() - suffix].iter().map(|p| gtk::StringObject::new(p)).collect();
+            self.store.splice(prefix as u32, (old.len() - prefix - suffix) as u32, &objects);
+            let selected: HashSet<&std::ffi::OsStr> = selected.iter().map(|p| p.as_os_str()).collect();
+            for (i, p) in paths.iter().enumerate().take(paths.len() - suffix).skip(prefix) {
+                if selected.contains(std::ffi::OsStr::new(p)) {
+                    self.selection.select_item(i as u32, false);
+                }
+            }
+        }
+        // what a tile shows may have changed even when the list did not
+        self.refresh_cells();
+        let nothing = paths.is_empty();
+        let text = if self.current.borrow().is_none() {
+            Some(gettext("Acrescente uma pasta para ver as fotos dela."))
+        } else if nothing && self.items.borrow().is_empty() {
+            Some(gettext("Nenhuma foto nesta pasta."))
+        } else if nothing {
+            Some(gettext("Nenhuma foto passa pelos filtros."))
+        } else {
+            None
+        };
+        if let (Some(text), Some(label)) = (&text, self.pages.child_by_name("vazio").and_downcast::<gtk::Label>()) {
+            label.set_text(text);
+        }
+        self.pages.set_visible_child_name(if text.is_some() { "vazio" } else { "grade" });
+        self.apply_focus();
+        self.update_status();
+    }
+
+    fn update_status(&self) {
+        let n = self.shown.borrow().len();
+        let picked = (0..self.selection.n_items()).filter(|&i| self.selection.is_selected(i)).count();
+        let photos = if n == 1 { gettext("1 foto") } else { gettext("{n} fotos").replace("{n}", &n.to_string()) };
+        let text = match picked {
+            0 => photos,
+            1 => format!("{photos}, {}", gettext("1 selecionada")),
+            m => format!("{photos}, {}", gettext("{n} selecionadas").replace("{n}", &m.to_string())),
+        };
+        self.status.set_text(&text);
+    }
+
+    fn open_at(&self, pos: u32) {
+        let path = self.shown.borrow().get(pos as usize).map(|&i| self.items.borrow()[i].path.clone());
+        if let (Some(path), Some(f)) = (path, self.on_open.borrow().as_ref()) {
+            f(path);
+        }
+    }
+
+    // ----- the marks -------------------------------------------------------------------------------
+
+    /// Applies `change` to the marks of every selected photo and writes them at once.
+    // shortcut: the marks are written on the interface thread, about 3 ms a photo (1.3 s for 486 at once in a
+    // debug build); move the writes to a thread, with a note on the foot, if people select thousands.
+    fn mark(&self, change: impl Fn(&mut Marks)) {
+        let mut failed = 0;
+        for path in self.selected_paths() {
+            let Some(at) = self.by_path.borrow().get(&path).copied() else { continue };
+            let mut marks = self.items.borrow()[at].marks;
+            change(&mut marks);
+            if marks == self.items.borrow()[at].marks {
+                continue;
+            }
+            match EditsFile::new(&path, &self.data).save_marks(&marks) {
+                Ok(_) => self.items.borrow_mut()[at].marks = marks,
+                Err(_) => failed += 1,
+            }
+        }
+        // a photo that no longer passes the filters stays until the list is laid out again: it does not
+        // vanish under the hand that just marked it
+        self.refresh_cells();
+        if failed > 0 {
+            self.status.set_text(&gettext("Não foi possível gravar as marcas de {n} foto(s).").replace("{n}", &failed.to_string()));
+        }
+    }
+
+    /// The keys of the Library: 0 to 5 stars, P pick, X reject, U clear, 6 to 9 the colours, Ctrl+A all.
+    /// True when the key was one of them.
+    pub fn handle_key(&self, key: gdk::Key, mods: gdk::ModifierType) -> bool {
+        let only = mods.difference(gdk::ModifierType::LOCK_MASK);
+        if only == gdk::ModifierType::CONTROL_MASK && key.to_lower() == gdk::Key::a {
+            self.selection.select_all();
+            return true;
+        }
+        if !only.difference(gdk::ModifierType::SHIFT_MASK).is_empty() {
+            return false;
+        }
+        let Some(change) = key_change(key) else { return false };
+        self.mark(&*change);
+        true
+    }
+
+    /// The photos the grid shows, in order: what the strip of Revelar walks when a photo is opened from here.
+    pub fn sequence(&self) -> Vec<Item> {
+        let items = self.items.borrow();
+        self.shown.borrow().iter().map(|&i| items[i].clone()).collect()
+    }
+
+    /// What the Cull walks from here: the photos selected, else every photo the grid shows.
+    pub fn cull_items(&self) -> (Vec<Item>, Option<PathBuf>) {
+        crate::sequence::cull_choice(self.sequence(), &self.selected_paths())
+    }
+
+    /// Leaves the grid with `path` as the one selected (and in view) once the folder is laid out again.
+    /// shortcut: a photo the filters hide (a rejected one) cannot be selected, so the selection stays
+    /// as it was; point at the nearest shown one if that proves to matter.
+    pub fn focus_on(&self, path: PathBuf) {
+        *self.want.borrow_mut() = Some(path);
+    }
+
+    fn apply_focus(&self) {
+        let Some(path) = self.want.borrow_mut().take() else { return };
+        let shown = self.shown.borrow();
+        let items = self.items.borrow();
+        let Some(at) = shown.iter().position(|&i| items[i].path == path) else { return };
+        self.selection.unselect_all();
+        self.selection.select_item(at as u32, true);
+        self.grid.scroll_to(at as u32, gtk::ListScrollFlags::NONE, None);
+    }
+
+/// The actions of the menu of a photo (the right button).
+    fn install_menu(self: &Rc<Self>) {
+        let group = gio::SimpleActionGroup::new();
+        let add = |name: &str, ty: Option<&glib::VariantTy>, f: Handler| {
+            let a = gio::SimpleAction::new(name, ty);
+            let weak = Rc::downgrade(self);
+            a.connect_activate(move |_, p| {
+                if let Some(lib) = weak.upgrade() {
+                    f(&lib, p);
+                }
+            });
+            group.add_action(&a);
+        };
+        add("stars", Some(glib::VariantTy::INT32), Box::new(|l, p| {
+            let n = p.and_then(|v| v.get::<i32>()).unwrap_or(0).clamp(0, 5) as u8;
+            l.mark(|m| m.stars = n);
+        }));
+        add("flag", Some(glib::VariantTy::STRING), Box::new(|l, p| {
+            let flag = match p.and_then(|v| v.get::<String>()).as_deref() {
+                Some("picked") => Flag::Picked,
+                Some("rejected") => Flag::Rejected,
+                _ => Flag::None,
+            };
+            l.mark(|m| m.flag = flag);
+        }));
+        add("label", Some(glib::VariantTy::STRING), Box::new(|l, p| {
+            let name = p.and_then(|v| v.get::<String>()).unwrap_or_default();
+            let label = LABELS.iter().find(|(_, n)| *n == name).map(|(l, _)| *l);
+            l.mark(|m| m.label = label);
+        }));
+        add("open", None, Box::new(|l, _| {
+            if let (Some(path), Some(f)) = (l.selected_paths().first().cloned(), l.on_open.borrow().as_ref()) {
+                f(path);
+            }
+        }));
+        self.root.insert_action_group("lib", Some(&group));
+    }
+}
+
+/// What a marking key does to a photo's marks: 0 to 5 the stars, P pick, X reject, U clear, 6 to 9 the
+/// colours. The same keys in the Library, in Revelar and in the Cull.
+pub(crate) type Change = Box<dyn Fn(&mut Marks)>;
+
+pub(crate) fn key_change(key: gdk::Key) -> Option<Change> {
+    match key.to_unicode() {
+        Some(c @ '0'..='5') => Some(Box::new(move |m| m.stars = c as u8 - b'0')),
+        Some(c @ '6'..='9') => Some(Box::new(move |m| m.label = Some(LABELS[(c as u8 - b'6') as usize].0))),
+        _ => match key.to_lower() {
+            gdk::Key::p => Some(Box::new(|m| m.flag = Flag::Picked)),
+            gdk::Key::x => Some(Box::new(|m| m.flag = Flag::Rejected)),
+            gdk::Key::u => Some(Box::new(|m| m.flag = Flag::None)),
+            _ => None,
+        },
+    }
+}
+
+/// Revela's data folder (the marks and the edits of photos whose folder takes no writing).
+pub(crate) fn data_dir() -> PathBuf {
+    glib::user_data_dir().join("revela")
+}
+
+/// The files of Revela's cache folder that belong to the photos (the thumbnails and the indexes).
+pub(crate) fn cache() -> Cache {
+    Cache::new(glib::user_cache_dir().join("revela"))
+}
+
+/// The menu of a photo.
+pub fn context_menu() -> gio::Menu {
+    let menu = gio::Menu::new();
+    let open = gio::Menu::new();
+    open.append(Some(&gettext("Abrir em Revelar")), Some("lib.open"));
+    menu.append_section(None, &open);
+    let stars = gio::Menu::new();
+    stars.append(Some(&gettext("Sem estrelas")), Some("lib.stars(0)"));
+    for n in 1..=5 {
+        stars.append(Some(&"★".repeat(n)), Some(&format!("lib.stars({n})")));
+    }
+    let flags = gio::Menu::new();
+    flags.append(Some(&gettext("Escolher")), Some("lib.flag('picked')"));
+    flags.append(Some(&gettext("Rejeitar")), Some("lib.flag('rejected')"));
+    flags.append(Some(&gettext("Tirar a marca")), Some("lib.flag('none')"));
+    let labels = gio::Menu::new();
+    for (text, (_, name)) in [gettext("Vermelho"), gettext("Amarelo"), gettext("Verde"), gettext("Azul"), gettext("Roxo")].into_iter().zip(LABELS) {
+        labels.append(Some(&text), Some(&format!("lib.label('{name}')")));
+    }
+    labels.append(Some(&gettext("Sem etiqueta")), Some("lib.label('none')"));
+    let marks = gio::Menu::new();
+    marks.append_submenu(Some(&gettext("Estrelas")), &stars);
+    marks.append_section(None, &flags);
+    marks.append_submenu(Some(&gettext("Etiqueta de cor")), &labels);
+    menu.append_section(None, &marks);
+    menu
+}
+
+/// A proof, not a test: it builds the Library over 500 synthetic photos, times it, scrolls it, marks
+/// some and draws the window to a PNG, all on a display of its own (see the proof script). Run with
+/// `--ignored --test-threads=1` so that it runs on the main thread, as GTK asks.
+#[cfg(test)]
+mod probe {
+    use super::*;
+    use std::time::Instant;
+
+    /// `n` JPEGs of 1200 × 800 (some upright) in five folders, each with its own colours and a date.
+    fn make_photos(root: &Path, n: usize) {
+        if root.join("pasta-4").is_dir() {
+            return;
+        }
+        for i in 0..n {
+            let dir = root.join(format!("pasta-{}", i % 5));
+            std::fs::create_dir_all(&dir).unwrap();
+            let (w, h) = if i % 7 == 0 { (800, 1200) } else { (1200, 800) };
+            let hue = (i as f32 * 37.0) % 360.0;
+            let img = image::RgbImage::from_fn(w, h, |x, y| {
+                let t = (x as f32 / w as f32 + y as f32 / h as f32) / 2.0;
+                let (r, g, b) = hsv(hue + 60.0 * t, 0.55, 0.35 + 0.6 * t);
+                image::Rgb([r, g, b])
+            });
+            let mut bytes = vec![];
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut bytes, 90).encode_image(&img).unwrap();
+            let stamp = format!("2026:{:02}:{:02} 10:{:02}:00", 1 + i % 12, 1 + i % 28, i % 60);
+            let mut tiff = b"II".to_vec();
+            tiff.extend([42, 0, 8, 0, 0, 0, 1, 0, 0x69, 0x87, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0]);
+            tiff.extend([1, 0, 0x03, 0x90, 2, 0, 20, 0, 0, 0, 44, 0, 0, 0, 0, 0, 0, 0]);
+            tiff.extend(stamp.as_bytes());
+            tiff.push(0);
+            let mut app1 = b"\xff\xe1".to_vec();
+            app1.extend((tiff.len() as u16 + 8).to_be_bytes());
+            app1.extend(b"Exif\0\0");
+            app1.extend(tiff);
+            bytes.splice(2..2, app1);
+            std::fs::write(dir.join(format!("foto-{i:03}.jpg")), bytes).unwrap();
+        }
+        make_marks(root, n);
+    }
+
+    /// Some marks, to see on the tiles; the others have none.
+    fn make_marks(root: &Path, n: usize) {
+        let data = glib::user_data_dir().join("revela");
+        for i in 0..n {
+            let path = root.join(format!("pasta-{}", i % 5)).join(format!("foto-{i:03}.jpg"));
+            // a scramble of i, so that the photos in view (the first by date, all alike in i) differ
+            let h = (i as u64).wrapping_mul(2_654_435_761) >> 5;
+            let marks = if h.is_multiple_of(3) {
+                Marks::default()
+            } else {
+                Marks {
+                    stars: (h / 3 % 6) as u8,
+                    flag: [Flag::None, Flag::Picked, Flag::None, Flag::Rejected, Flag::None, Flag::Picked, Flag::None, Flag::None, Flag::None, Flag::None, Flag::None, Flag::None, Flag::None, Flag::None, Flag::None, Flag::None, Flag::None, Flag::None, Flag::None, Flag::None, Flag::None][(h / 18 % 21) as usize],
+                    label: [None, Some(Label::Red), Some(Label::Green), None, Some(Label::Blue), Some(Label::Purple), Some(Label::Yellow)][(h / 7 % 7) as usize],
+                }
+            };
+            EditsFile::new(&path, &data).save_marks(&marks).unwrap();
+        }
+    }
+
+    fn hsv(h: f32, s: f32, v: f32) -> (u8, u8, u8) {
+        let (h, c) = (h.rem_euclid(360.0) / 60.0, v * s);
+        let x = c * (1.0 - (h % 2.0 - 1.0).abs());
+        let (r, g, b) = match h as u32 { 0 => (c, x, 0.0), 1 => (x, c, 0.0), 2 => (0.0, c, x), 3 => (0.0, x, c), 4 => (x, 0.0, c), _ => (c, 0.0, x) };
+        let m = v - c;
+        (((r + m) * 255.0) as u8, ((g + m) * 255.0) as u8, ((b + m) * 255.0) as u8)
+    }
+
+    fn wait(what: &str, limit: Duration, mut done: impl FnMut() -> bool) -> Duration {
+        let (ctx, start) = (glib::MainContext::default(), Instant::now());
+        let mut said = 0;
+        while !done() {
+            assert!(start.elapsed() < limit, "timed out waiting for {what}");
+            if start.elapsed().as_secs() / 5 > said {
+                said += 1;
+                println!("PROOF ... still waiting for {what} ({:?})", start.elapsed());
+            }
+            ctx.iteration(false);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        start.elapsed()
+    }
+
+    /// Lets the window's loop run for `ms`.
+    fn settle(ms: u64) {
+        let (ctx, start) = (glib::MainContext::default(), Instant::now());
+        while start.elapsed() < Duration::from_millis(ms) {
+            ctx.iteration(false);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// The window drawn to a PNG (a menu or a popover is its own surface and is not in it).
+    fn picture(window: &impl IsA<gtk::Widget>, path: &std::ffi::OsStr) {
+        let paintable = gtk::WidgetPaintable::new(Some(window));
+        let snapshot = gtk::Snapshot::new();
+        paintable.snapshot(&snapshot, window.width() as f64, window.height() as f64);
+        let node = snapshot.to_node().expect("a picture of the window");
+        window.native().unwrap().renderer().unwrap().render_texture(&node, None).save_to_png(path).unwrap();
+    }
+
+    fn start(root: &Path) {
+        make_photos(root, 500);
+        gtk::init().unwrap();
+        crate::theme::start();
+        crate::i18n::init();
+    }
+
+    #[test]
+    #[ignore = "a proof for the script, needs a display of its own"]
+    fn library_over_500_photos() {
+        let root = PathBuf::from(std::env::var("REVELA_PROBE_PHOTOS").expect("REVELA_PROBE_PHOTOS"));
+        make_photos(&root, 500);
+        // the data alone, with no window: a folder read with an empty cache, then with the index it left
+        let scan_cache = Cache::new(root.with_file_name("scan-cache"));
+        let _ = std::fs::remove_dir_all(&scan_cache.dir);
+        let data = glib::user_data_dir().join("revela");
+        let started = Instant::now();
+        assert_eq!(library::scan(&root, &scan_cache, &data).len(), 500);
+        println!("PROOF scan of 500 photos, no index: {:?}", started.elapsed());
+        let started = Instant::now();
+        library::scan(&root, &scan_cache, &data);
+        println!("PROOF scan of 500 photos, with the index: {:?}", started.elapsed());
+        let _ = std::fs::remove_dir_all(&scan_cache.dir);
+
+        start(&root);
+        let window = gtk::Window::builder().default_width(1400).default_height(900).title("Revela").build();
+        window.add_css_class("revela");
+        crate::theme::dress(&window);
+        let lib = Library::new(&window);
+        window.set_child(Some(&lib.root));
+        window.present();
+        let t0 = Instant::now();
+        lib.show();
+        // the rejected photos are hidden at first
+        let not_rejected = |lib: &Library| lib.items.borrow().iter().filter(|i| i.marks.flag != Flag::Rejected).count();
+        let grid = wait("the grid", Duration::from_secs(60), || {
+            lib.items.borrow().len() == 500 && lib.shown.borrow().len() == not_rejected(&lib) && lib.store.n_items() as usize == lib.shown.borrow().len()
+        });
+        let count = lib.shown.borrow().len();
+        println!("PROOF {count} of 500 photos shown, {} rejected hidden", 500 - count);
+        // no key of Revelar is the Library's, nor the other way round
+        for key in [gdk::Key::y, gdk::Key::z, gdk::Key::a, gdk::Key::l, gdk::Key::h, gdk::Key::r, gdk::Key::g, gdk::Key::space] {
+            assert!(!lib.handle_key(key, gdk::ModifierType::empty()), "{key:?}");
+        }
+        println!("PROOF grid shown after {grid:?}");
+        let thumbs = wait("the thumbnails", Duration::from_secs(120), || lib.pending.borrow().is_empty() && lib.cells.borrow().iter().filter(|c| c.has_picture.get()).count() >= 10);
+        println!("PROOF first thumbnails painted after {:?} (and {:?} since the grid)", t0.elapsed(), thumbs);
+        let bound = lib.cells.borrow().iter().filter(|c| c.path.borrow().is_some()).count();
+        let pictured = lib.cells.borrow().iter().filter(|c| c.has_picture.get()).count();
+        let files = std::fs::read_dir(lib.cache.thumbs()).map_or(0, |d| d.count());
+        println!("PROOF tiles bound by the grid: {bound} of {count} shown; with a thumbnail: {pictured}; thumbnails in the cache: {files}");
+
+        // the folder is watched: a photo that comes shows, one that goes leaves, a temporary file is not heard
+        let newcomer = root.join("pasta-0").join("novo.jpg");
+        image::RgbImage::from_pixel(64, 64, image::Rgb([200, 80, 40])).save(&newcomer).unwrap();
+        let came = wait("a new photo", Duration::from_secs(10), || lib.items.borrow().len() == 501);
+        std::fs::remove_file(&newcomer).unwrap();
+        let went = wait("a deleted photo", Duration::from_secs(10), || lib.items.borrow().len() == 500);
+        println!("PROOF a photo written to the folder shows after {came:?}; deleted, it leaves after {went:?}");
+        settle(1500);
+        let reads = lib.generation.get();
+        std::fs::write(root.join("pasta-0").join("copiando.jpg.tmp"), b"x").unwrap();
+        std::fs::create_dir_all(root.join("pasta-0").join(".revela")).unwrap();
+        std::fs::write(root.join("pasta-0").join(".revela").join("x.revela"), b"x").unwrap();
+        settle(1800);
+        assert_eq!(lib.generation.get(), reads, "a temporary file or the hidden folder made the folder be read again");
+        std::fs::remove_file(root.join("pasta-0").join("copiando.jpg.tmp")).unwrap();
+        std::fs::remove_file(root.join("pasta-0").join(".revela").join("x.revela")).unwrap();
+        println!("PROOF a .tmp file and a write inside .revela did not make the folder be read again");
+        settle(1200);
+
+        // scroll top to bottom: the longest time the window's own loop was kept busy by one step
+        let adj = lib.scroll.vadjustment();
+        let (mut worst, steps) = (Duration::ZERO, 40);
+        let scrolled = Instant::now();
+        for i in 1..=steps {
+            adj.set_value((adj.upper() - adj.page_size()) * i as f64 / steps as f64);
+            let ctx = glib::MainContext::default();
+            for _ in 0..6 {
+                let it = Instant::now();
+                ctx.iteration(false);
+                worst = worst.max(it.elapsed());
+                std::thread::sleep(Duration::from_millis(8));
+            }
+        }
+        println!("PROOF scrolled the {count} photos in {:?}; the longest single turn of the loop: {worst:?}", scrolled.elapsed());
+        wait("the thumbnails after the scroll", Duration::from_secs(120), || lib.pending.borrow().is_empty());
+        adj.set_value(0.0);
+        settle(1000);
+
+        // the keys: all selected, three stars and the red label to the photos, one write each
+        assert!(lib.handle_key(gdk::Key::a, gdk::ModifierType::CONTROL_MASK));
+        assert_eq!(lib.selected_paths().len(), count);
+        let started = Instant::now();
+        assert!(lib.handle_key(gdk::Key::_3, gdk::ModifierType::empty()));
+        assert!(lib.handle_key(gdk::Key::_6, gdk::ModifierType::empty()));
+        println!("PROOF three stars and the red label on {count} photos, written one by one: {:?}", started.elapsed());
+        let first = lib.items.borrow()[0].path.clone();
+        let marks = EditsFile::new(&first, &lib.data).load_marks().unwrap();
+        assert_eq!((marks.stars, marks.label), (3, Some(Label::Red)));
+        // the menu's actions reach the selected photos (the window finds "lib." from any tile)
+        lib.selection.unselect_all();
+        lib.selection.select_item(0, false);
+        lib.selection.select_item(1, false);
+        let two = lib.selected_paths();
+        let tile = lib.cells.borrow()[0].tile.root.clone();
+        tile.activate_action("lib.stars", Some(&2i32.to_variant())).unwrap();
+        tile.activate_action("lib.label", Some(&"azul".to_variant())).unwrap();
+        tile.activate_action("lib.flag", Some(&"picked".to_variant())).unwrap();
+        for path in &two {
+            let marks = EditsFile::new(path, &lib.data).load_marks().unwrap();
+            assert_eq!((marks.stars, marks.label, marks.flag), (2, Some(Label::Blue), Flag::Picked), "{path:?}");
+        }
+        // the menu itself builds and opens without a word from GTK
+        let menu = gtk::PopoverMenu::from_model(Some(&context_menu()));
+        menu.set_parent(&tile);
+        menu.popup();
+        settle(500);
+        menu.popdown();
+        menu.unparent();
+        // back to what the picture should show: a few marks and a few selected
+        make_marks(&root, 500);
+        lib.show();
+        settle(1500);
+        lib.selection.unselect_all();
+        lib.selection.select_item(2, false);
+        lib.selection.select_item(3, false);
+        lib.selection.select_item(9, false);
+        settle(600);
+        if let Some(png) = std::env::var_os("REVELA_PROBE_PNG") {
+            picture(&window, &png);
+        }
+        // with the rejected shown too: they are faded
+        if let Some(png) = std::env::var_os("REVELA_PROBE_PNG_ALL") {
+            lib.selection.unselect_all();
+            lib.filter.set(Filter { flag: FlagFilter::All, ..Default::default() });
+            lib.rebuild();
+            settle(800);
+            let first = lib.shown.borrow().iter().position(|&i| lib.items.borrow()[i].marks.flag == Flag::Rejected).unwrap_or(0);
+            lib.grid.scroll_to(first as u32, gtk::ListScrollFlags::NONE, None);
+            settle(1500);
+            picture(&window, &png);
+        }
+    }
+
+    /// The real window: the Library comes first, a double click opens the photo in Revelar, G comes back,
+    /// and the shortcuts of Revelar are off while the grid is shown.
+    #[test]
+    #[ignore = "a proof for the script, needs a display of its own and a GPU"]
+    fn the_window_flow() {
+        let root = PathBuf::from(std::env::var("REVELA_PROBE_PHOTOS").expect("REVELA_PROBE_PHOTOS"));
+        start(&root);
+        let app = gtk::Application::builder().application_id("org.koema.Revela.Probe").flags(gio::ApplicationFlags::NON_UNIQUE).build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let ui = crate::build(&app);
+        crate::show_view(&ui, true);
+        assert!(crate::in_library(&ui));
+        wait("the grid", Duration::from_secs(60), || ui.library.store.n_items() > 100);
+        wait("the thumbnails", Duration::from_secs(60), || ui.library.cells.borrow().iter().filter(|c| c.has_picture.get()).count() >= 10);
+        let enabled = |name: &str| ui.window.lookup_action(name).and_downcast::<gio::SimpleAction>().unwrap().is_enabled();
+        for name in crate::DEVELOP_ACTIONS {
+            assert!(!enabled(name), "{name} works on the photo behind the grid");
+        }
+        assert!(enabled("open") && enabled("about"));
+        // Ctrl+Z in the Library: nothing to undo, and nothing runs
+        assert!(!ui.library.handle_key(gdk::Key::z, gdk::ModifierType::CONTROL_MASK));
+        if let Some(png) = std::env::var_os("REVELA_PROBE_PNG_WINDOW") {
+            wait("a window with a size", Duration::from_secs(30), || ui.window.width() > 0 && ui.window.height() > 0);
+            settle(1500);
+            picture(&ui.window, &png);
+        }
+        // a double click: the photo opens in Revelar
+        ui.library.open_at(0);
+        assert!(!crate::in_library(&ui));
+        wait("the photo", Duration::from_secs(60), || ui.state.borrow().photo.is_some());
+        for name in crate::DEVELOP_ACTIONS {
+            assert!(enabled(name), "{name} is off in Revelar");
+        }
+        wait("the picture", Duration::from_secs(60), || ui.stack.visible_child_name().as_deref() == Some("foto"));
+        settle(1500);
+        if let Some(png) = std::env::var_os("REVELA_PROBE_PNG_WINDOW") {
+            picture(&ui.window, &std::ffi::OsString::from(format!("{}-revelar.png", png.to_string_lossy().trim_end_matches(".png"))));
+        }
+        // G: back to the grid; the Library's keys work again and a Revelar key (Y) does nothing there
+        crate::show_view(&ui, true);
+        assert!(crate::in_library(&ui) && ui.view_buttons[0].is_active());
+        assert!(!enabled("undo"));
+        // the toggle buttons
+        ui.view_buttons[1].set_active(true);
+        assert!(!crate::in_library(&ui) && enabled("undo"));
+        ui.view_buttons[0].set_active(true);
+        assert!(crate::in_library(&ui));
+        println!("PROOF the window flow holds: Library first, a double click opens Revelar, the buttons and G switch, Revelar's actions are off in the grid");
+    }
+
+    /// `n` plain JPEGs of 480 × 320 in one folder (named in the order they are shown), with no marks.
+    fn make_plain(root: &Path, n: usize) {
+        let _ = std::fs::remove_dir_all(root);
+        std::fs::create_dir_all(root).unwrap();
+        for i in 0..n {
+            let hue = (i as f32 * 29.0) % 360.0;
+            let img = image::RgbImage::from_fn(480, 320, |x, y| {
+                let t = (x as f32 / 480.0 + y as f32 / 320.0) / 2.0;
+                let (r, g, b) = hsv(hue + 50.0 * t, 0.5, 0.4 + 0.5 * t);
+                image::Rgb([r, g, b])
+            });
+            img.save(root.join(format!("cull-{i:02}.jpg"))).unwrap();
+        }
+    }
+
+    /// The strip of Revelar and the Cull in the real window, with 50 synthetic photos and the keys only:
+    /// the 50 are chosen in the Cull and their marks read back from the files; the strip's arrows, marks
+    /// and key to hide it; the Cull from Revelar; a photo opened from outside the Library.
+    #[test]
+    #[ignore = "a proof for the script, needs a display of its own and a GPU"]
+    fn the_strip_and_cull_flow() {
+        let root = PathBuf::from(std::env::var("REVELA_PROBE_PHOTOS").expect("REVELA_PROBE_PHOTOS"));
+        make_plain(&root, 50);
+        gtk::init().unwrap();
+        crate::theme::start();
+        crate::i18n::init();
+        let app = gtk::Application::builder().application_id("org.koema.Revela.Probe").flags(gio::ApplicationFlags::NON_UNIQUE).build();
+        app.register(gio::Cancellable::NONE).unwrap();
+        let ui = crate::build(&app);
+        let no = gdk::ModifierType::empty();
+        let key = |k: gdk::Key| crate::on_key(&ui, k, no);
+        let photo = |i: usize| root.join(format!("cull-{i:02}.jpg"));
+        let marks_of = |i: usize| EditsFile::new(&photo(i), &data_dir()).load_marks().unwrap();
+        crate::show_view(&ui, true);
+        wait("the grid", Duration::from_secs(60), || ui.library.store.n_items() == 50);
+
+        // Library to Cull: nothing selected, so the whole grid; the arrows walk without marking
+        ui.library.selection.unselect_all();
+        assert_eq!(key(gdk::Key::c), glib::Propagation::Stop);
+        assert!(crate::in_cull(&ui));
+        assert_eq!(ui.cull.place(), Some((1, 50)));
+        wait("the first picture", Duration::from_secs(60), || ui.cull.picture_ready());
+        key(gdk::Key::Left);
+        assert_eq!(ui.cull.place(), Some((1, 50)), "no step back from the first");
+        key(gdk::Key::Right);
+        key(gdk::Key::Left);
+        assert_eq!(ui.cull.place(), Some((1, 50)));
+        assert_eq!(marks_of(0), Marks::default(), "walking marks nothing");
+        // the 50, by keys alone: stars 5, picked, rejected, green, stars 3, in turn
+        let keys = [gdk::Key::_5, gdk::Key::p, gdk::Key::x, gdk::Key::_8, gdk::Key::_3];
+        let started = Instant::now();
+        for i in 0..50 {
+            assert_eq!(ui.cull.place(), Some((i + 1, 50)));
+            assert_eq!(key(keys[i % 5]), glib::Propagation::Stop);
+            // on the last photo the mark is written and the Cull stays there
+            assert_eq!(ui.cull.place(), Some(((i + 2).min(50), 50)), "after the mark on photo {i}");
+        }
+        println!("PROOF 50 photos marked by keys in the Cull in {:?}", started.elapsed());
+        for i in 0..50 {
+            let expected = match i % 5 {
+                0 => Marks { stars: 5, ..Marks::default() },
+                1 => Marks { flag: Flag::Picked, ..Marks::default() },
+                2 => Marks { flag: Flag::Rejected, ..Marks::default() },
+                3 => Marks { label: Some(Label::Green), ..Marks::default() },
+                _ => Marks { stars: 3, ..Marks::default() },
+            };
+            assert_eq!(marks_of(i), expected, "photo {i}");
+        }
+        println!("PROOF the marks of the 50 photos read back from their files");
+        // Esc: back to the grid, with the last photo seen selected; the rejected 10 are hidden again
+        assert_eq!(key(gdk::Key::Escape), glib::Propagation::Stop);
+        assert!(crate::in_library(&ui) && !crate::in_cull(&ui));
+        wait("the grid again", Duration::from_secs(60), || ui.library.store.n_items() == 40 && ui.library.selected_paths() == [photo(49)]);
+        println!("PROOF Esc back to the Library: 40 shown (10 rejected hidden), the last photo seen selected");
+        // with a selection the Cull walks the selected only
+        ui.library.selection.unselect_all();
+        ui.library.selection.select_item(2, false);
+        ui.library.selection.select_item(5, false);
+        key(gdk::Key::c);
+        assert_eq!(ui.cull.place(), Some((1, 2)));
+        key(gdk::Key::c);
+        assert!(crate::in_library(&ui));
+
+        // Library to Revelar: the strip is the grid's 40
+        ui.library.open_at(0);
+        wait("the photo", Duration::from_secs(60), || ui.state.borrow().photo.as_deref() == Some(photo(0).as_path()));
+        assert!(!crate::in_library(&ui));
+        assert_eq!(ui.strip.items().len(), 40);
+        assert!(ui.strip.root.is_visible());
+        wait("the strip's thumbnails", Duration::from_secs(60), || ui.strip.pictured() >= 5);
+        let second = ui.strip.neighbour(1).unwrap();
+        assert_eq!(ui.strip.neighbour(-1), None);
+        key(gdk::Key::Left);
+        settle(300);
+        assert_eq!(ui.state.borrow().photo.as_deref(), Some(photo(0).as_path()), "no step back from the first");
+        key(gdk::Key::Right);
+        wait("the next photo", Duration::from_secs(60), || ui.state.borrow().photo.as_deref() == Some(second.as_path()));
+        key(gdk::Key::Left);
+        wait("the first photo again", Duration::from_secs(60), || ui.state.borrow().photo.as_deref() == Some(photo(0).as_path()));
+        // marks in Revelar: written, shown on the strip, no step
+        key(gdk::Key::_2);
+        assert_eq!(marks_of(0).stars, 2);
+        assert_eq!(ui.strip.items()[0].marks.stars, 2);
+        assert_eq!(ui.state.borrow().photo.as_deref(), Some(photo(0).as_path()));
+        // a slider with the focus keeps its arrows
+        let scale = ui.sliders[1].scale.clone();
+        scale.grab_focus();
+        assert_eq!(key(gdk::Key::Right), glib::Propagation::Proceed, "a focused slider keeps its arrows");
+        gtk::prelude::GtkWindowExt::set_focus(&ui.window, None::<&gtk::Widget>);
+        // the strip shown or hidden by T, and remembered
+        let config = glib::user_config_dir().join("revela").join("faixa.toml");
+        assert_eq!(key(gdk::Key::t), glib::Propagation::Stop);
+        assert!(!ui.strip.root.is_visible() && !crate::strip::load_shown(&config));
+        key(gdk::Key::t);
+        assert!(ui.strip.root.is_visible() && crate::strip::load_shown(&config));
+        // the Cull from Revelar, over the strip's photos: one mark and Esc, back at the photo it stopped on
+        key(gdk::Key::c);
+        assert!(crate::in_cull(&ui));
+        assert_eq!(ui.cull.place(), Some((1, 40)));
+        key(gdk::Key::p);
+        assert_eq!(ui.cull.place(), Some((2, 40)));
+        key(gdk::Key::Escape);
+        assert!(!crate::in_cull(&ui) && !crate::in_library(&ui));
+        wait("Revelar on the last photo seen", Duration::from_secs(60), || ui.state.borrow().photo.as_deref() == Some(second.as_path()));
+        assert_eq!(marks_of(0).flag, Flag::Picked);
+        assert_eq!(ui.strip.items()[0].marks.flag, Flag::Picked, "the strip learns what the Cull marked");
+
+        // a photo from outside the Library: the strip is its own folder (the rejected one kept in)
+        let rejected = photo(2);
+        crate::open(&ui, rejected.clone());
+        wait("the folder's strip", Duration::from_secs(60), || ui.strip.items().len() == 41);
+        assert!(ui.strip.items().iter().any(|i| i.path == rejected));
+        wait("the rejected photo", Duration::from_secs(60), || ui.state.borrow().photo.as_deref() == Some(rejected.as_path()));
+        println!("PROOF the strip and the Cull hold: Library sequence (40), arrows, marks, T, Cull from Revelar, folder strip (41)");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+}

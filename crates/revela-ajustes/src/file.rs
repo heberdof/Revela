@@ -1,20 +1,27 @@
-//! The edits file: beside the photo (`photo.ARW` → `photo.ARW.revela`), or, where the photo's
-//! folder cannot be written, in Revela's data folder. The photo itself is never written.
+//! The edits file: in a hidden `.revela` folder inside the photo's folder (`photo.ARW` →
+//! `.revela/photo.ARW.revela`), so the folder shows only the photos; where the photo's folder
+//! cannot be written, in Revela's data folder. The photo itself is never written. Files that
+//! Revela 0.1 left beside the photo are still read, and moved into the hidden folder on the
+//! next save.
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use crate::Edits;
+use crate::{Edits, Marks};
 
 /// The version of the file format this program writes. A file of a newer version is read
 /// by nobody here and never overwritten.
 pub const VERSION: u32 = 1;
 
-#[derive(serde::Serialize, serde::Deserialize)]
+/// One photo's record: its Edits and its Marks, always read and written together, so saving
+/// one never drops the other.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 struct OnDisk {
     version: u32,
     #[serde(default)]
     edits: Edits,
+    #[serde(default, skip_serializing_if = "Marks::is_empty")]
+    marks: Marks,
 }
 
 #[derive(Debug)]
@@ -51,62 +58,107 @@ impl std::fmt::Display for SaveError {
 
 /// Where one photo's edits live.
 pub struct EditsFile {
+    hidden: PathBuf,
     beside: PathBuf,
     fallback: PathBuf,
 }
+
+/// The hidden folder that holds the edits files of a folder of photos.
+pub const FOLDER: &str = ".revela";
 
 impl EditsFile {
     /// `data_dir` is Revela's data folder (e.g. `~/.local/share/revela`).
     pub fn new(photo: &Path, data_dir: &Path) -> Self {
         let mut beside = photo.as_os_str().to_owned();
         beside.push(".revela");
+        let file_name = PathBuf::from(&beside).file_name().map(|n| n.to_owned()).unwrap_or_default();
+        let hidden = photo.parent().unwrap_or(Path::new("")).join(FOLDER).join(file_name);
         let full = std::path::absolute(photo).unwrap_or_else(|_| photo.to_path_buf());
         let name = photo.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         // shortcut: the fallback is found by the photo's full path, so a moved photo loses it; add the photo's content to the key if that matters.
         let fallback = data_dir.join("edits").join(format!("{:016x}-{name}.revela", fnv1a(full.as_os_str().as_encoded_bytes())));
-        EditsFile { beside: PathBuf::from(beside), fallback }
+        EditsFile { hidden, beside: PathBuf::from(beside), fallback }
     }
 
-    /// The edits kept for the photo: beside it first, then in the data folder. `None` when
-    /// there are none.
+    /// The edits kept for the photo: in the hidden folder first, then beside the photo (where
+    /// Revela 0.1 put them), then in the data folder. `None` when there are none.
     pub fn load(&self) -> Result<Option<Edits>, LoadError> {
-        for path in [&self.beside, &self.fallback] {
-            if let Some(e) = read(path)? {
-                return Ok(Some(e));
+        Ok(self.record()?.map(|r| r.edits))
+    }
+
+    /// The photo's marks; none when there is no file.
+    pub fn load_marks(&self) -> Result<Marks, LoadError> {
+        Ok(self.record()?.map(|r| r.marks).unwrap_or_default())
+    }
+
+    /// The edits and the marks of the photo in one read (the defaults for what is not there): what the
+    /// Library asks of every photo of a folder.
+    pub fn load_all(&self) -> Result<(Edits, Marks), LoadError> {
+        Ok(self.record()?.map(|r| (r.edits, r.marks)).unwrap_or_default())
+    }
+
+    fn record(&self) -> Result<Option<OnDisk>, LoadError> {
+        for path in [&self.hidden, &self.beside, &self.fallback] {
+            if let Some(r) = read(path)? {
+                return Ok(Some(r));
             }
         }
         Ok(None)
     }
 
-    /// Writes the edits beside the photo, or in the data folder when that folder refuses.
+    /// Writes the marks, keeping the edits on disk.
+    pub fn save_marks(&self, marks: &Marks) -> Result<Option<PathBuf>, SaveError> {
+        self.store(|r| r.marks = *marks)
+    }
+
+    /// Writes the edits in the hidden folder, or in the data folder when the photo's folder
+    /// refuses.
     /// Returns where they went. Each write replaces the file whole, so a crash leaves the
     /// old file or the new one, never half of one.
-    pub fn save(&self, edits: &Edits) -> Result<PathBuf, SaveError> {
-        let text = toml::to_string(&OnDisk { version: VERSION, edits: edits.clone() }).expect("edits always serialise");
-        for path in [&self.beside, &self.fallback] {
+    /// Keeps the marks on disk. A photo left with neither edits nor marks has no file: the
+    /// result is then `None`.
+    pub fn save(&self, edits: &Edits) -> Result<Option<PathBuf>, SaveError> {
+        self.store(|r| r.edits = edits.clone())
+    }
+
+    fn store(&self, change: impl FnOnce(&mut OnDisk)) -> Result<Option<PathBuf>, SaveError> {
+        for path in [&self.hidden, &self.beside, &self.fallback] {
             if let Some(version) = newer_on_disk(path) {
                 return Err(SaveError::Newer { path: path.clone(), version });
             }
         }
-        match write_whole(&self.beside, &text) {
+        // shortcut: a file that cannot be read is replaced, losing what it held; keep it aside if that matters.
+        let mut record = self.record().ok().flatten().unwrap_or_default();
+        change(&mut record);
+        record.version = VERSION;
+        if record.edits == Edits::default() && record.marks.is_empty() {
+            for path in [&self.hidden, &self.beside, &self.fallback] {
+                let _ = std::fs::remove_file(path);
+            }
+            return Ok(None);
+        }
+        let text = toml::to_string(&record).expect("edits always serialise");
+        let in_hidden = self.hidden.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| write_whole(&self.hidden, &text));
+        match in_hidden {
             Ok(()) => {
-                // An older copy in the data folder would hide nothing (beside is read first),
-                // but it would be stale: drop it.
+                // The copies elsewhere are read later and would be stale: the one Revela 0.1
+                // left beside the photo moves here, the one in the data folder goes.
+                let _ = std::fs::remove_file(&self.beside);
                 let _ = std::fs::remove_file(&self.fallback);
-                Ok(self.beside.clone())
+                Ok(Some(self.hidden.clone()))
             }
             Err(_) => {
                 if let Some(dir) = self.fallback.parent() {
                     std::fs::create_dir_all(dir).map_err(|e| SaveError::Io { path: dir.to_path_buf(), reason: e.to_string() })?;
                 }
                 write_whole(&self.fallback, &text).map_err(|e| SaveError::Io { path: self.fallback.clone(), reason: e.to_string() })?;
-                Ok(self.fallback.clone())
+                Ok(Some(self.fallback.clone()))
             }
         }
     }
 }
 
-fn read(path: &Path) -> Result<Option<Edits>, LoadError> {
+fn read(path: &Path) -> Result<Option<OnDisk>, LoadError> {
     let text = match std::fs::read_to_string(path) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -118,8 +170,7 @@ fn read(path: &Path) -> Result<Option<Edits>, LoadError> {
     if version > VERSION as i64 {
         return Err(LoadError::Newer { path: path.into(), version: version as u32 });
     }
-    let on_disk: OnDisk = toml::from_str(&text).map_err(|e| unreadable(e.to_string()))?;
-    Ok(Some(on_disk.edits))
+    toml::from_str(&text).map(Some).map_err(|e| unreadable(e.to_string()))
 }
 
 fn newer_on_disk(path: &Path) -> Option<u32> {
@@ -145,7 +196,7 @@ fn write_whole(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 /// FNV-1a, 64 bits: a fixed hash, so the same path gives the same name in every build.
-fn fnv1a(bytes: &[u8]) -> u64 {
+pub fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf29ce484222325, |h, &b| (h ^ b as u64).wrapping_mul(0x100000001b3))
 }
 
@@ -159,16 +210,32 @@ mod tests {
     }
 
     #[test]
-    fn edits_go_beside_the_photo_and_come_back() {
+    fn edits_go_to_the_hidden_folder_and_come_back() {
         let d = tempfile::tempdir().unwrap();
         let photo = d.path().join("a.ARW");
         std::fs::write(&photo, b"raw").unwrap();
         let f = EditsFile::new(&photo, &d.path().join("data"));
         assert_eq!(f.load().unwrap(), None);
-        assert_eq!(f.save(&some()).unwrap(), d.path().join("a.ARW.revela"));
+        assert_eq!(f.save(&some()).unwrap(), Some(d.path().join(".revela").join("a.ARW.revela")));
         assert_eq!(f.load().unwrap(), Some(some()));
         assert_eq!(std::fs::read(&photo).unwrap(), b"raw", "the photo is never written");
-        assert!(!d.path().join("a.ARW.revela.tmp").exists());
+        let mut left: Vec<_> = std::fs::read_dir(d.path()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        left.sort();
+        assert_eq!(left, [".revela", "a.ARW"], "the folder shows only the photo");
+        assert!(!d.path().join(".revela").join("a.ARW.revela.tmp").exists());
+    }
+
+    #[test]
+    fn a_file_left_beside_the_photo_is_read_and_moved_on_save() {
+        let d = tempfile::tempdir().unwrap();
+        let photo = d.path().join("old.jpg");
+        let beside = d.path().join("old.jpg.revela");
+        std::fs::write(&beside, "version = 1\n[edits]\nexposure = 1.5\n").unwrap();
+        let f = EditsFile::new(&photo, &d.path().join("data"));
+        assert_eq!(f.load().unwrap(), Some(Edits { exposure: 1.5, ..Default::default() }));
+        f.save(&some()).unwrap();
+        assert!(!beside.exists(), "moved into the hidden folder");
+        assert_eq!(f.load().unwrap(), Some(some()));
     }
 
     #[test]
@@ -184,7 +251,7 @@ mod tests {
         }
         let data = d.path().join("data");
         let f = EditsFile::new(&photo, &data);
-        let went = f.save(&some()).unwrap();
+        let went = f.save(&some()).unwrap().unwrap();
         assert!(went.starts_with(data.join("edits")), "{}", went.display());
         assert_eq!(f.load().unwrap(), Some(some()));
         std::fs::set_permissions(&ro, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -196,10 +263,15 @@ mod tests {
         let photo = d.path().join("c.dng");
         let f = EditsFile::new(&photo, &d.path().join("data"));
         let newer = "version = 99\n[edits]\nexposure = 1.0\nsomething_new = true\n";
-        std::fs::write(d.path().join("c.dng.revela"), newer).unwrap();
-        assert!(matches!(f.load(), Err(LoadError::Newer { version: 99, .. })));
-        assert!(matches!(f.save(&some()), Err(SaveError::Newer { version: 99, .. })));
-        assert_eq!(std::fs::read_to_string(d.path().join("c.dng.revela")).unwrap(), newer);
+        for place in [d.path().join(".revela"), d.path().to_path_buf()] {
+            std::fs::create_dir_all(&place).unwrap();
+            let path = place.join("c.dng.revela");
+            std::fs::write(&path, newer).unwrap();
+            assert!(matches!(f.load(), Err(LoadError::Newer { version: 99, .. })));
+            assert!(matches!(f.save(&some()), Err(SaveError::Newer { version: 99, .. })));
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), newer);
+            std::fs::remove_file(&path).unwrap();
+        }
     }
 
     #[test]
@@ -207,10 +279,51 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         let photo = d.path().join("e.png");
         let f = EditsFile::new(&photo, &d.path().join("data"));
-        std::fs::write(d.path().join("e.png.revela"), "not toml [").unwrap();
+        std::fs::create_dir(d.path().join(".revela")).unwrap();
+        let path = d.path().join(".revela").join("e.png.revela");
+        std::fs::write(&path, "not toml [").unwrap();
         assert!(matches!(f.load(), Err(LoadError::Unreadable { .. })));
-        std::fs::write(d.path().join("e.png.revela"), "version = 1\n[edits]\nexposure = 2.0\n").unwrap();
+        std::fs::write(&path, "version = 1\n[edits]\nexposure = 2.0\n").unwrap();
         assert_eq!(f.load().unwrap(), Some(Edits { exposure: 2.0, ..Default::default() }));
+    }
+
+    #[test]
+    fn marks_and_edits_keep_each_other() {
+        use crate::{Flag, Label};
+        let d = tempfile::tempdir().unwrap();
+        let f = EditsFile::new(&d.path().join("m.ARW"), &d.path().join("data"));
+        let marks = Marks { stars: 4, flag: Flag::Picked, label: Some(Label::Green) };
+        f.save_marks(&marks).unwrap();
+        assert_eq!(f.load().unwrap(), Some(Edits::default()), "marks alone are no edits");
+        f.save(&some()).unwrap();
+        assert_eq!(f.load_marks().unwrap(), marks, "saving the edits keeps the marks");
+        f.save_marks(&Marks { flag: Flag::Rejected, ..marks }).unwrap();
+        assert_eq!(f.load().unwrap(), Some(some()), "saving the marks keeps the edits");
+        assert_eq!(f.load_marks().unwrap().flag, Flag::Rejected);
+        assert_eq!(f.load_all().unwrap(), (some(), Marks { flag: Flag::Rejected, ..marks }));
+        let none = EditsFile::new(&d.path().join("none.ARW"), &d.path().join("data"));
+        assert_eq!(none.load_all().unwrap(), (Edits::default(), Marks::default()));
+    }
+
+    #[test]
+    fn a_photo_with_nothing_has_no_file() {
+        let d = tempfile::tempdir().unwrap();
+        let f = EditsFile::new(&d.path().join("n.jpg"), &d.path().join("data"));
+        f.save_marks(&Marks { stars: 2, ..Default::default() }).unwrap();
+        assert!(d.path().join(".revela").join("n.jpg.revela").exists());
+        assert_eq!(f.save_marks(&Marks::default()).unwrap(), None);
+        assert!(!d.path().join(".revela").join("n.jpg.revela").exists());
+        assert_eq!(f.load().unwrap(), None);
+    }
+
+    #[test]
+    fn a_file_without_marks_reads_as_none_and_writes_none() {
+        let d = tempfile::tempdir().unwrap();
+        let f = EditsFile::new(&d.path().join("o.ARW"), &d.path().join("data"));
+        f.save(&some()).unwrap();
+        let text = std::fs::read_to_string(d.path().join(".revela").join("o.ARW.revela")).unwrap();
+        assert!(!text.contains("marks"), "{text}");
+        assert_eq!(f.load_marks().unwrap(), Marks::default());
     }
 
     #[test]

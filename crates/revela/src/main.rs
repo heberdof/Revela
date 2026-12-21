@@ -3,16 +3,21 @@
 
 mod cores;
 mod crop_tool;
+mod cull;
 mod curve_editor;
 mod double_click;
 mod export;
 mod i18n;
+mod library;
+mod library_view;
 mod look;
 mod looks_strip;
+mod sequence;
+mod strip;
 mod theme;
 mod view;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
@@ -105,6 +110,19 @@ struct Ui {
     auto_button: gtk::Button,
     swatches: Vec<gtk::DrawingArea>,
     crop: CropTools,
+    /// Biblioteca and Revelar, the two views of the window.
+    views: gtk::Stack,
+    library: Rc<library_view::Library>,
+    /// The thumbnails under the photo in Revelar, and the Cull over the window.
+    strip: Rc<strip::Strip>,
+    cull: Rc<cull::CullView>,
+    /// True when the Cull was started from the Library (and goes back to it).
+    cull_from_library: Cell<bool>,
+    /// Counts the photos asked to open: a photo that arrives after a newer one was asked for is dropped.
+    opening: Cell<u64>,
+    view_buttons: [gtk::ToggleButton; 2],
+    /// The tools of the bar that are about the open photo: the Library has no use for them.
+    develop_only: Vec<gtk::Widget>,
     state: RefCell<State>,
 }
 
@@ -133,7 +151,8 @@ fn main() -> glib::ExitCode {
         theme::start();
     });
     app.connect_activate(|app| {
-        build(app);
+        let ui = build(app);
+        show_view(&ui, true);
     });
     app.connect_open(|app, files, _| {
         let ui = build(app);
@@ -229,7 +248,18 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     auto_button.set_tooltip_text(Some(&gettext("Ajusta a luz e a cor pela foto (A)")));
     let undo = tool(Some("edit-undo-symbolic"), "win.undo", gettext("Desfazer"), "Ctrl+Z");
     let redo = tool(Some("edit-redo-symbolic"), "win.redo", gettext("Refazer"), "Ctrl+Shift+Z");
-    for w in [mark.upcast_ref::<gtk::Widget>(), open_button.upcast_ref(), tools_group.upcast_ref(), views_group.upcast_ref()] {
+    // the two views of the window, side by side in one group
+    let library_button = gtk::ToggleButton::with_label(&gettext("Biblioteca"));
+    library_button.set_tooltip_text(Some(&format!("{} (G)", gettext("Biblioteca: as fotos das pastas, em grade"))));
+    let develop_button = gtk::ToggleButton::with_label(&gettext("Revelar"));
+    develop_button.set_tooltip_text(Some(&gettext("Revelar: a foto aberta, para ajustar")));
+    develop_button.set_group(Some(&library_button));
+    develop_button.set_active(true);
+    let switch = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+    switch.add_css_class("grupo-barra");
+    switch.append(&library_button);
+    switch.append(&develop_button);
+    for w in [mark.upcast_ref::<gtk::Widget>(), open_button.upcast_ref(), switch.upcast_ref(), tools_group.upcast_ref(), views_group.upcast_ref()] {
         header.pack_start(w);
     }
     let export_button = gtk::Button::with_label(&gettext("Exportar"));
@@ -285,6 +315,8 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     surround.add_css_class("fundo");
     surround.set_hexpand(true);
     surround.append(&overlay);
+    let strip = strip::Strip::new(glib::user_config_dir().join("revela").join("faixa.toml"));
+    surround.append(&strip.root);
     let under = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     let tip = gtk::Label::new(Some(&gettext("Dê um duplo clique numa barra para voltá-la ao padrão.")));
     tip.add_css_class("info-foto");
@@ -552,9 +584,17 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     body.append(&left);
     body.append(&surround);
     body.append(&right);
+    let library = library_view::Library::new(&window);
+    let views = gtk::Stack::new();
+    views.set_vexpand(true);
+    views.add_named(&body, Some("revelar"));
+    views.add_named(&library.root, Some("biblioteca"));
+    let cull = cull::CullView::new(library_view::data_dir());
+    views.add_named(&cull.root, Some("cull"));
+    let develop_only: Vec<gtk::Widget> = [&tools_group, &views_group].map(|g| g.clone().upcast()).into_iter().chain([auto_button.clone().upcast(), undo.clone().upcast(), redo.clone().upcast(), export_button.clone().upcast()]).collect();
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.append(&header);
-    content.append(&body);
+    content.append(&views);
     window.set_child(Some(&content));
 
     let ui = Rc::new(Ui {
@@ -571,10 +611,40 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         auto_button,
         swatches,
         crop,
+        views,
+        library,
+        strip,
+        cull,
+        cull_from_library: Cell::new(false),
+        opening: Cell::new(0),
+        view_buttons: [library_button, develop_button],
+        develop_only,
         state: RefCell::new(State { worker, photo: None, exif: None, file: None, history: History::default(), settling_from: None, settle_timer: None, serial: 0, quiet: false, view: View::Edited, space_down: None, size: (1, 1), cropping: None, zoom: None, pointer: None, pan: None, panned: false }),
     });
 
     *late.borrow_mut() = Rc::downgrade(&ui);
+    for (i, b) in ui.view_buttons.iter().enumerate() {
+        let weak = Rc::downgrade(&ui);
+        b.connect_toggled(move |b| {
+            if let (true, Some(ui)) = (b.is_active(), weak.upgrade()) {
+                show_view(&ui, i == 0);
+            }
+        });
+    }
+    let weak = Rc::downgrade(&ui);
+    ui.library.on_open(move |path| {
+        if let Some(ui) = weak.upgrade() {
+            // the strip walks what the grid shows, in its order
+            ui.strip.set_items(ui.library.sequence(), &path);
+            open_photo(&ui, path);
+        }
+    });
+    let weak = Rc::downgrade(&ui);
+    ui.strip.on_pick(move |path| {
+        if let Some(ui) = weak.upgrade() {
+            open_photo(&ui, path);
+        }
+    });
     let weak = Rc::downgrade(&ui);
     ui.auto_button.connect_clicked(move |_| {
         if let Some(ui) = weak.upgrade() {
@@ -672,33 +742,9 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     let keys = gtk::EventControllerKey::new();
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
     let weak = Rc::downgrade(&ui);
-    keys.connect_key_pressed(move |_, key, _, mods| {
-        let Some(ui) = weak.upgrade() else { return glib::Propagation::Proceed };
-        if !mods.difference(gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::LOCK_MASK).is_empty() || ui.state.borrow().photo.is_none() {
-            return glib::Propagation::Proceed;
-        }
-        match key.to_lower() {
-            gdk::Key::space => {
-                let first = ui.state.borrow().space_down.is_none();
-                if first {
-                    ui.state.borrow_mut().space_down = Some(std::time::Instant::now());
-                    ui.state.borrow_mut().panned = false;
-                    request(&ui);
-                }
-            }
-            gdk::Key::y => toggle_view(&ui, View::Split),
-            gdk::Key::z => zoom_toggle(&ui),
-            gdk::Key::a => auto_apply(&ui),
-            gdk::Key::l => ui.looks.focus(),
-            gdk::Key::h => ui.histogram.set_visible(!ui.histogram.is_visible()),
-            gdk::Key::r => {
-                toggle_crop(&ui)
-            }
-            gdk::Key::Return | gdk::Key::KP_Enter if ui.state.borrow().cropping.is_some() => end_crop(&ui, true),
-            gdk::Key::Escape if ui.state.borrow().cropping.is_some() => end_crop(&ui, false),
-            _ => return glib::Propagation::Proceed,
-        }
-        glib::Propagation::Stop
+    keys.connect_key_pressed(move |_, key, _, mods| match weak.upgrade() {
+        Some(ui) => on_key(&ui, key, mods),
+        None => glib::Propagation::Proceed,
     });
     let weak = Rc::downgrade(&ui);
     keys.connect_key_released(move |_, key, _, _| {
@@ -728,6 +774,206 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     refresh_actions(&ui);
     window.present();
     ui
+}
+
+/// The window's keys, before the widget in focus sees them. In the Cull they mark and walk; in the
+/// Library they are the Library's; in Revelar they are the develop's, with the arrows and the marks of
+/// the strip.
+fn on_key(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagation {
+    use glib::Propagation::{Proceed, Stop};
+    let plain = mods.difference(gdk::ModifierType::SHIFT_MASK | gdk::ModifierType::LOCK_MASK).is_empty();
+    let lower = key.to_lower();
+    if in_cull(ui) {
+        if !plain {
+            return Proceed;
+        }
+        match (key, lower) {
+            (gdk::Key::Escape, _) | (_, gdk::Key::c) => end_cull(ui),
+            (gdk::Key::Left, _) => ui.cull.go(-1),
+            (gdk::Key::Right, _) => ui.cull.go(1),
+            _ => match library_view::key_change(key) {
+                Some(change) => ui.cull.mark_and_advance(&change),
+                None => return Proceed,
+            },
+        }
+        return Stop;
+    }
+    // in the Library the keys are the Library's, and the ones of Revelar do not count
+    if in_library(ui) {
+        if plain && lower == gdk::Key::c {
+            if let (items, Some(start)) = ui.library.cull_items() {
+                start_cull(ui, items, &start, true);
+            }
+            return Stop;
+        }
+        return if ui.library.handle_key(key, mods) { Stop } else { Proceed };
+    }
+    if !plain {
+        return Proceed;
+    }
+    if lower == gdk::Key::g {
+        show_view(ui, true);
+        return Stop;
+    }
+    if ui.state.borrow().photo.is_none() {
+        return Proceed;
+    }
+    let cropping = ui.state.borrow().cropping.is_some();
+    match lower {
+        gdk::Key::space => {
+            let first = ui.state.borrow().space_down.is_none();
+            if first {
+                ui.state.borrow_mut().space_down = Some(std::time::Instant::now());
+                ui.state.borrow_mut().panned = false;
+                request(ui);
+            }
+        }
+        gdk::Key::y => toggle_view(ui, View::Split),
+        gdk::Key::z => zoom_toggle(ui),
+        gdk::Key::a => auto_apply(ui),
+        gdk::Key::l => ui.looks.focus(),
+        gdk::Key::h => ui.histogram.set_visible(!ui.histogram.is_visible()),
+        gdk::Key::r => toggle_crop(ui),
+        gdk::Key::t => ui.strip.toggle(),
+        gdk::Key::c if !cropping => {
+            let (items, open) = (ui.strip.items(), ui.state.borrow().photo.clone());
+            if let Some(open) = open {
+                start_cull(ui, items, &open, false);
+            }
+        }
+        gdk::Key::Return | gdk::Key::KP_Enter if cropping => end_crop(ui, true),
+        gdk::Key::Escape if cropping => end_crop(ui, false),
+        // the strip's arrows, but not in the crop tool and not where the arrows are a control's own
+        gdk::Key::Left | gdk::Key::Right => {
+            if cropping || !arrows_are_ours(ui) {
+                return Proceed;
+            }
+            if let Some(next) = ui.strip.neighbour(if lower == gdk::Key::Left { -1 } else { 1 }) {
+                open_photo(ui, next);
+            }
+        }
+        _ => match library_view::key_change(key) {
+            Some(change) => mark_open(ui, &change),
+            None => return Proceed,
+        },
+    }
+    Stop
+}
+
+/// False when the widget in focus uses the arrows itself: a slider, a section's arrow, a list of choices,
+/// a text field, the looks, the curve. The photo's own area and the buttons (the tabs among them) leave them to the strip.
+fn arrows_are_ours(ui: &Rc<Ui>) -> bool {
+    let mut at = gtk::prelude::GtkWindowExt::focus(&ui.window);
+    while let Some(w) = at {
+        if w.is::<gtk::Range>() || w.is::<gtk::Expander>() || w.is::<gtk::DropDown>() || w.is::<gtk::Editable>() {
+            return false;
+        }
+        if w == *ui.looks.root.upcast_ref::<gtk::Widget>() || w == *ui.curve.root.upcast_ref::<gtk::Widget>() {
+            return false;
+        }
+        at = w.parent();
+    }
+    true
+}
+
+/// A marking key in Revelar: the open photo's marks change and are written; the strip shows them. The
+/// photo stays (no advance outside the Cull).
+fn mark_open(ui: &Rc<Ui>, change: &library_view::Change) {
+    let Some(path) = ui.state.borrow().photo.clone() else { return };
+    let done = ui.state.borrow().file.as_ref().map(|f| {
+        let before = f.load_marks().unwrap_or_default();
+        let mut marks = before;
+        change(&mut marks);
+        if marks != before { f.save_marks(&marks).map(|_| marks) } else { Ok(marks) }
+    });
+    match done {
+        Some(Ok(marks)) => ui.strip.update_marks(&path, marks),
+        Some(Err(e)) => show_notice(ui, &format!("{}\n{e}", gettext("As marcas não puderam ser guardadas."))),
+        None => {}
+    }
+}
+
+fn in_cull(ui: &Rc<Ui>) -> bool {
+    ui.views.visible_child_name().as_deref() == Some("cull")
+}
+
+/// Starts the Cull over `items` at `start`: over the window's work area, with the actions of Revelar off.
+fn start_cull(ui: &Rc<Ui>, items: Vec<library::Item>, start: &Path, from_library: bool) {
+    settle(ui);
+    let side = ui.window.width().max(ui.window.height()).max(0) as u32 * ui.window.scale_factor().max(1) as u32;
+    if !ui.cull.start(items, start, side) {
+        return;
+    }
+    ui.cull_from_library.set(from_library);
+    ui.views.set_visible_child_name("cull");
+    for w in &ui.develop_only {
+        w.set_visible(false);
+    }
+    for name in DEVELOP_ACTIONS {
+        if let Some(a) = ui.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+            a.set_enabled(false);
+        }
+    }
+    ui.window.set_title(Some("Revela"));
+}
+
+/// Ends the Cull without going anywhere: the marks given reach the strip. The last photo seen, if it was on.
+fn stop_cull(ui: &Rc<Ui>) -> Option<PathBuf> {
+    let (items, last) = ui.cull.stop()?;
+    ui.strip.sync(&items);
+    Some(last)
+}
+
+/// Esc or C: back to where the person was; in the Library with the last photo seen selected, in Revelar
+/// at that photo.
+fn end_cull(ui: &Rc<Ui>) {
+    let Some(last) = stop_cull(ui) else { return };
+    if ui.cull_from_library.get() {
+        ui.library.focus_on(last);
+        show_view(ui, true);
+    } else {
+        show_view(ui, false);
+        if ui.state.borrow().photo.as_deref() != Some(last.as_path()) {
+            open_photo(ui, last);
+        }
+    }
+}
+
+/// The window's actions that are about the open photo, off while the Library is shown.
+const DEVELOP_ACTIONS: [&str; 11] = ["undo", "redo", "export", "zoom-in", "zoom-out", "zoom-fit", "zoom-100", "zoom-toggle", "crop", "split", "compare"];
+
+fn in_library(ui: &Rc<Ui>) -> bool {
+    ui.views.visible_child_name().as_deref() == Some("biblioteca")
+}
+
+/// Shows the Library (`true`) or Revelar. Leaving Revelar settles the edits still waiting, so the Library
+/// reads them.
+fn show_view(ui: &Rc<Ui>, library: bool) {
+    let want = if library { "biblioteca" } else { "revelar" };
+    if ui.views.visible_child_name().as_deref() == Some(want) && ui.view_buttons[if library { 0 } else { 1 }].is_active() {
+        return;
+    }
+    stop_cull(ui);
+    if library {
+        settle(ui);
+    }
+    ui.views.set_visible_child_name(if library { "biblioteca" } else { "revelar" });
+    ui.view_buttons[if library { 0 } else { 1 }].set_active(true);
+    for w in &ui.develop_only {
+        w.set_visible(!library);
+    }
+    // the shortcuts of Revelar (Ctrl+Z, Ctrl+E, the zooms) must not work on the photo behind the grid
+    for name in DEVELOP_ACTIONS {
+        if let Some(a) = ui.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+            a.set_enabled(!library);
+        }
+    }
+    if library {
+        ui.window.set_title(Some("Revela"));
+        ui.library.show();
+    } else {
+        set_title(ui, false);
+    }
 }
 
 /// The view `to` (split, or the original), or back to the edited one when it is the view shown.
@@ -808,10 +1054,36 @@ fn choose(ui: &Rc<Ui>) {
     });
 }
 
+/// A photo from outside the Library (a file manager, the command line, Ctrl+O): it opens, and the strip
+/// is the photos of its own folder, by date, with the filters a Library starts with.
 fn open(ui: &Rc<Ui>, path: PathBuf) {
+    let path = std::path::absolute(&path).unwrap_or(path);
+    open_photo(ui, path.clone());
+    let serial = ui.opening.get();
+    let (tx, rx) = async_channel::bounded(1);
+    let p = path.clone();
+    std::thread::spawn(move || {
+        let _ = tx.send_blocking(library::folder_sequence(&p, &library_view::cache(), &library_view::data_dir()));
+    });
+    let ui = ui.clone();
+    glib::MainContext::default().spawn_local(async move {
+        let Ok(items) = rx.recv().await else { return };
+        // another photo asked for meanwhile has its own strip
+        if ui.opening.get() == serial {
+            ui.strip.set_items(items, &path);
+        }
+    });
+}
+
+/// Opens the photo in Revelar, after writing the edits of the one it leaves.
+fn open_photo(ui: &Rc<Ui>, path: PathBuf) {
+    show_view(ui, false);
     end_crop(ui, false);
     settle(ui);
     ui.notice.set_visible(false);
+    ui.strip.select(&path);
+    let serial = ui.opening.get() + 1;
+    ui.opening.set(serial);
     let (tx, rx) = async_channel::bounded(1);
     let p = path.clone();
     std::thread::spawn(move || {
@@ -820,6 +1092,9 @@ fn open(ui: &Rc<Ui>, path: PathBuf) {
     let ui = ui.clone();
     glib::MainContext::default().spawn_local(async move {
         let Ok(result) = rx.recv().await else { return };
+        if ui.opening.get() != serial {
+            return;
+        }
         match result {
             Ok(photo) => {
                 let data = glib::user_data_dir().join("revela");

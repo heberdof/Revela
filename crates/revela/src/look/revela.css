@@ -203,3 +203,61 @@
 /* The About window: the mark and the notices, centred, on the window's surface. */
 .revela .sobre-pagina { padding: 8px 32px 24px; }
 .revela .sobre-pagina .sobre { font-size: 12px; color: @koema_dimmed; }
+
+/* The Library: the folders at the left, the filters, the grid and its foot, on the same plain surface
+ * as the rest of the window, parted by hairlines. Nothing lies on a card or floats; what is laid over a
+ * photo (the stars, the mark, the colour) is a small label with a corner of 4, not a pill. */
+.revela .coluna-pastas { background: @koema_background; border-right: 1px solid @revela_linha; }
+.revela .lista-pastas { background: none; padding-top: 8px; }
+.revela .lista-pastas row { min-height: 28px; margin: 0 8px; padding: 0; border-radius: 4px; font-size: 13px; color: alpha(@koema_text, 0.82); }
+.revela .lista-pastas row:hover { background: alpha(@koema_text, 0.06); }
+.revela .lista-pastas row:selected { background: alpha(@koema_accent, 0.18); color: @koema_text; }
+.revela .pasta-raiz { font-weight: 600; color: @koema_text; }
+.revela .desconectada { color: @koema_dimmed; font-style: italic; font-weight: 400; }
+.revela .botoes-pastas { padding: 8px; border-top: 1px solid @revela_linha; }
+.revela .botoes-pastas button { min-height: 28px; font-size: 12px; background: alpha(@koema_text, 0.06); border-color: @revela_linha; }
+.revela .botoes-pastas button:hover { background: alpha(@koema_text, 0.12); }
+.revela .botoes-pastas button:disabled { opacity: 0.4; }
+.revela .barra-filtros { padding: 8px 12px; border-bottom: 1px solid @revela_linha; }
+.revela .rodape-grade { padding: 6px 12px; border-top: 1px solid @revela_linha; }
+.revela .rodape-grade .dica { margin: 0; }
+.revela .vazio-grade { color: @koema_dimmed; font-size: 14px; padding: 24px; }
+.revela gridview.grade-fotos { background: none; padding: 8px; }
+.revela gridview.grade-fotos > child { padding: 6px; margin: 2px; border-radius: 4px; }
+.revela gridview.grade-fotos > child:hover { background: alpha(@koema_text, 0.06); }
+.revela gridview.grade-fotos > child:selected { background: alpha(@koema_accent, 0.2); }
+.revela .miniatura-foto { background-color: alpha(@koema_text, 0.06); border-radius: 2px; }
+.revela .miniatura.rejeitada .miniatura-foto { opacity: 0.35; }
+.revela .miniatura.rejeitada .nome-foto { opacity: 0.5; }
+.revela .nome-foto { font-size: 11px; color: @koema_dimmed; }
+.revela .estrelas, .revela .marca-escolha { font-size: 11px; color: #f2f2f2; background: rgba(20, 20, 20, 0.72); border-radius: 4px; padding: 0 4px; margin: 0 0 4px 4px; }
+.revela .marca-escolha { margin: 0; }
+.revela .miniatura.escolhida .marca-escolha { background: @koema_accent; color: @koema_on_accent; }
+/* The colour labels: our own design, five hues that tell apart on the grey of a photo's edge and in
+ * both themes. */
+.revela .etiqueta-cor { min-width: 12px; min-height: 12px; border-radius: 4px; margin: 0 4px 4px 0; border: 1px solid rgba(0, 0, 0, 0.35); }
+.revela .etq-vermelho { background: #d6453d; }
+.revela .etq-amarelo { background: #e2b72c; }
+.revela .etq-verde { background: #43a653; }
+.revela .etq-azul { background: #3f86dc; }
+.revela .etq-roxo { background: #9560cf; }
+
+/* The strip under the photo in Revelar, and the Cull. They sit on the photo's own neutral surround (see
+ * .fundo), parted from the photo by a hairline; nothing floats and nothing casts a shadow. The lines
+ * are white at 12%, as the buttons of that surround are. */
+.revela .faixa-miniaturas { background: none; border-top: 1px solid rgba(255, 255, 255, 0.12); }
+.revela listview.faixa-fotos { background: none; padding: 4px 8px; }
+.revela listview.faixa-fotos > child { padding: 3px; margin: 0 1px; border-radius: 4px; }
+.revela listview.faixa-fotos > child:hover { background: rgba(255, 255, 255, 0.08); }
+.revela listview.faixa-fotos > child:selected { background: alpha(@koema_accent, 0.35); }
+.revela .faixa-miniaturas .miniatura-foto { background-color: rgba(255, 255, 255, 0.06); }
+.revela .faixa-miniaturas .estrelas { font-size: 9px; padding: 0 3px; margin: 0 0 3px 3px; }
+.revela .faixa-miniaturas .marca-escolha { font-size: 9px; padding: 0 3px; }
+.revela .faixa-miniaturas .etiqueta-cor { min-width: 10px; min-height: 10px; margin: 0 3px 3px 0; }
+.revela .cull-barra { padding: 8px 14px 10px; border-top: 1px solid rgba(255, 255, 255, 0.12); }
+.revela .cull-posicao { font-size: 14px; font-weight: 600; font-feature-settings: "tnum"; }
+.revela .cull-nome { font-size: 12px; color: #a8a8a8; }
+.revela .cull-estrelas { font-size: 14px; letter-spacing: 1px; }
+.revela .cull-marca { font-size: 13px; }
+.revela .cull-barra .etiqueta-cor { margin: 0; min-width: 14px; min-height: 14px; }
+.revela .cull-dica { font-size: 11px; color: #a8a8a8; }
