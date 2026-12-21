@@ -1,0 +1,89 @@
+# Revela as a Flatpak, for any distribution with Flatpak. Built from this checkout; the crates come from
+# cargo-sources.json (flatpak/cargo-fontes.py writes it from Cargo.lock), so cargo needs no network.
+#   flatpak-builder --user --install-deps-from=flathub --repo=repo build flatpak/org.koema.Revela.yml
+id: org.koema.Revela
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: revela
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  # the graphics card: Revela develops the photo on it (Vulkan)
+  - --device=dri
+  # the edits are kept in a file beside each photo, so the folders of the photos must be writable
+  - --filesystem=home
+  - --filesystem=/media
+  - --filesystem=/run/media
+  # on KoemaOS, its theme and accessibility options
+  - --filesystem=xdg-config/koema:ro
+  - --env=REVELA_LOCALEDIR=/app/share/locale
+cleanup:
+  - /include
+  - /lib/pkgconfig
+  - /lib/cmake
+  - /share/thumbnailers
+modules:
+  # The runtime's libheif reads AV1 (AVIF) only: HEIC, the photos of phones, needs the HEVC decoder,
+  # libde265, built into libheif here
+  - name: libde265
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DENABLE_SDL=OFF
+      - -DENABLE_DECODER=OFF
+      - -DENABLE_ENCODER=OFF
+    sources:
+      - type: archive
+        url: https://github.com/strukturag/libde265/releases/download/v1.0.16/libde265-1.0.16.tar.gz
+        sha256: b92beb6b53c346db9a8fae968d686ab706240099cdd5aff87777362d668b0de7
+  - name: libheif
+    buildsystem: cmake-ninja
+    config-opts:
+      - -DCMAKE_BUILD_TYPE=Release
+      - -DWITH_LIBDE265=ON
+      - -DWITH_LIBDE265_PLUGIN=OFF
+      - -DWITH_DAV1D=ON
+      - -DWITH_DAV1D_PLUGIN=OFF
+      - -DWITH_X265=OFF
+      - -DWITH_X264=OFF
+      - -DWITH_OpenH264_DECODER=OFF
+      - -DENABLE_PLUGIN_LOADING=OFF
+      - -DWITH_EXAMPLES=OFF
+      - -DWITH_GDK_PIXBUF=OFF
+      - -DBUILD_DOCUMENTATION=OFF
+      - -DBUILD_TESTING=OFF
+    sources:
+      - type: archive
+        url: https://github.com/strukturag/libheif/releases/download/v1.23.1/libheif-1.23.1.tar.gz
+        sha256: 0de0327f60fcd47de90d5654c6fe152232738d60d84fe084ec3e0f35e03b166a
+  - name: revela
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/rust-stable/bin
+      env:
+        CARGO_HOME: /run/build/revela/cargo
+        CARGO_NET_OFFLINE: 'true'
+    build-commands:
+      - cargo build --release --locked --offline -p revela
+      - install -Dm755 target/release/revela -t /app/bin
+      - install -Dm644 data/org.koema.Revela.desktop -t /app/share/applications
+      - install -Dm644 data/org.koema.Revela.metainfo.xml -t /app/share/metainfo
+      - install -Dm644 data/icons/hicolor/scalable/apps/org.koema.Revela.svg -t /app/share/icons/hicolor/scalable/apps
+      - install -Dm644 data/icons/hicolor/symbolic/apps/org.koema.Revela-symbolic.svg -t /app/share/icons/hicolor/symbolic/apps
+      - for po in po/*.po; do install -d /app/share/locale/$(basename $po .po)/LC_MESSAGES; msgfmt -o /app/share/locale/$(basename $po .po)/LC_MESSAGES/revela.mo $po; done
+      - install -Dm644 LICENSE -t /app/share/licenses/org.koema.Revela
+      # FlashRaw, which reads the RAW files, is built into the program: its licence goes with it
+      - install -Dm644 cargo/vendor/flashraw-[0-9]*/LICENSE-MIT cargo/vendor/flashraw-[0-9]*/LICENSE-APACHE -t /app/share/licenses/org.koema.Revela/flashraw
+    sources:
+      - type: dir
+        path: ..
+        skip:
+          - target
+          - flatpak/build
+          - flatpak/repo
+          - flatpak/.flatpak-builder
+      - cargo-sources.json

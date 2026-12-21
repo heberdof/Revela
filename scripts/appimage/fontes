@@ -1,0 +1,12 @@
+# What the AppImage's build base compiles or installs beyond Ubuntu 24.04's own packages: the file, its
+# sha256 (as each project publishes it) and where it comes from. scripts/appimage.sh downloads what is
+# missing and refuses a file whose checksum differs.
+7fd725deb2cb3f8dc218ad862c5056ff8548f49d3b0e4081796e444c22d19686 gtk-4.22.5.tar.xz https://download.gnome.org/sources/gtk/4.22/gtk-4.22.5.tar.xz
+25fd169f3b2f91fe2391ad297883ce0fcf30c69fc789ffd1c9672d1332b1c5a8 glib-2.88.4.tar.xz https://download.gnome.org/sources/glib/2.88/glib-2.88.4.tar.xz
+17065e2fcc5f5a5bdbffc884c956bfc7c451a96e8c4fb2f8ad837c6413cb5a01 pango-1.56.4.tar.xz https://download.gnome.org/sources/pango/1.56/pango-1.56.4.tar.xz
+e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb harfbuzz-15.2.0.tar.xz https://github.com/harfbuzz/harfbuzz/releases/download/15.2.0/harfbuzz-15.2.0.tar.xz
+1c767308174337a74694da0f3ec069c271452163a1ef4540964c50c301f157d4 cairo-1.18.6.tar.xz https://cairographics.org/releases/cairo-1.18.6.tar.xz
+64176eaa46e4969903e286f8e5ef8331affc17fdf03ac9b58381d2b23162b7a3 wayland-1.26.0.tar.xz https://gitlab.freedesktop.org/-/project/121/uploads/5f5d2e19a230e8b8250d9a7c2f280846/wayland-1.26.0.tar.xz
+4460c20cfcf68b994a5ee206ed15fc19ad312f16c96075186e83b0e3f4aa48a5 wayland-protocols-1.50.tar.xz https://gitlab.freedesktop.org/-/project/2891/uploads/b09ec29f7a671bffbfa8896065864a04/wayland-protocols-1.50.tar.xz
+930bc7542cbd9f57009e182fd014eba48cf1a0180a7b9006d2d32d8f168d8b02 meson-1.12.1-py3-none-any.whl https://files.pythonhosted.org/packages/py3/m/meson/meson-1.12.1-py3-none-any.whl
+cf0d1dc00dbccc0bc63ec0bdb3da8bafe3e969cb3fbfa36dc5e6205467a50fea rust-1.100.1-x86_64-unknown-linux-gnu.tar.xz https://static.rust-lang.org/dist/rust-1.100.1-x86_64-unknown-linux-gnu.tar.xz

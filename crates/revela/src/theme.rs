@@ -18,6 +18,13 @@ thread_local! {
 
 /// The folder of KoemaOS's own settings, which Revela only reads.
 fn koema_dir() -> PathBuf {
+    // In a Flatpak the config folder is the app's own; the computer's ~/.config/koema is shown read-only
+    // (xdg-config/koema in its finish-args).
+    // shortcut: a computer with its own XDG_CONFIG_HOME is not followed here; read the Flatpak's
+    // host-config variable if anyone uses one.
+    if std::env::var_os("FLATPAK_ID").is_some() {
+        return glib::home_dir().join(".config").join("koema");
+    }
     glib::user_config_dir().join("koema")
 }
 

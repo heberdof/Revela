@@ -32,6 +32,13 @@
     <display_length compare="ge">768</display_length>
   </requires>
   <releases>
+    <release version="0.1.2" date="2026-12-21" type="development">
+      <description>
+        <p>O Revela também sai em AppImage e em Flatpak, para outras distribuições. No Flatpak, ele abre fotos HEIC e segue o tema do KoemaOS.</p>
+        <p xml:lang="en">Revela also comes as an AppImage and as a Flatpak, for other distributions. In the Flatpak it opens HEIC photos and follows the KoemaOS theme.</p>
+        <p xml:lang="es">Revela también sale en AppImage y en Flatpak, para otras distribuciones. En el Flatpak abre fotos HEIC y sigue el tema de KoemaOS.</p>
+      </description>
+    </release>
     <release version="0.1.1" date="2026-12-21" type="development">
       <description>
         <p>O ícone do Revela. Sem Vulkan, o Revela diz que falta a placa de vídeo em vez de mostrar a foto preta.</p>

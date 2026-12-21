@@ -48,7 +48,10 @@ Dê um duplo clique numa barra para ela voltar ao padrão.
   makepkg -si
   ```
 
-- **Outras distribuições:** por enquanto, compile pelo código, como abaixo. Flatpak e AppImage vêm depois.
+- **Outras distribuições:** baixe o AppImage ou o Flatpak na [página de versões](../../releases). Os dois precisam de uma placa de vídeo com Vulkan.
+  - **AppImage:** confira a soma (`sha256sum -c Revela-<versão>-x86_64.AppImage.sha256`), dê permissão de execução (`chmod +x Revela-<versão>-x86_64.AppImage`) e abra. Ele pede a biblioteca C 2.39 ou mais nova (Ubuntu 24.04, Debian 13, Fedora 40 ou mais novos).
+  - **Flatpak:** `flatpak install --user Revela-<versão>-x86_64.flatpak`. O Flatpak busca no Flathub o GNOME 51, sobre o qual ele roda.
+- **Montar os pacotes:** o AppImage com `scripts/appimage.sh` e o Flatpak com a receita `flatpak/org.koema.Revela.yml`.
 
 ## Compilar e testar
 
@@ -118,7 +121,10 @@ Double-click a slider to put it back to its default.
   makepkg -si
   ```
 
-- **Other distributions:** for now, build from source, as below. Flatpak and AppImage come later.
+- **Other distributions:** download the AppImage or the Flatpak from the [releases page](../../releases). Both need a graphics card with Vulkan.
+  - **AppImage:** check the sum (`sha256sum -c Revela-<version>-x86_64.AppImage.sha256`), make it executable (`chmod +x Revela-<version>-x86_64.AppImage`) and open it. It asks for the C library 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40 or newer).
+  - **Flatpak:** `flatpak install --user Revela-<version>-x86_64.flatpak`. Flatpak fetches from Flathub GNOME 51, which it runs on.
+- **Building the packages:** the AppImage with `scripts/appimage.sh` and the Flatpak with the recipe `flatpak/org.koema.Revela.yml`.
 
 ### Build and test
 
