@@ -160,9 +160,15 @@ impl Source {
     }
 }
 
+/// Vulkan only (1.1 is the minimum): without it wgpu falls back to OpenGL, and on Mesa's software
+/// OpenGL (llvmpipe: a virtual machine, a container) the develop shader gives a black picture.
+fn instance_descriptor() -> wgpu::InstanceDescriptor {
+    wgpu::InstanceDescriptor { backends: wgpu::Backends::VULKAN, ..wgpu::InstanceDescriptor::new_without_display_handle() }
+}
+
 impl Renderer {
     pub fn new() -> Result<Self, Error> {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let instance = wgpu::Instance::new(instance_descriptor());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .map_err(|e| Error::NoGpu(e.to_string()))?;
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
@@ -413,6 +419,11 @@ mod tests {
     use super::*;
 
     /// The tests need a GPU; on a machine without one they say so and pass.
+    #[test]
+    fn only_vulkan_is_asked_for() {
+        assert_eq!(super::instance_descriptor().backends, wgpu::Backends::VULKAN);
+    }
+
     fn renderer() -> Option<Renderer> {
         match Renderer::new() {
             Ok(r) => Some(r),

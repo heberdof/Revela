@@ -32,6 +32,13 @@
     <display_length compare="ge">768</display_length>
   </requires>
   <releases>
+    <release version="0.1.1" date="2026-12-21" type="development">
+      <description>
+        <p>O ícone do Revela. Sem Vulkan, o Revela diz que falta a placa de vídeo em vez de mostrar a foto preta.</p>
+        <p xml:lang="en">Revela's icon. Without Vulkan, Revela says the graphics card is missing instead of showing a black photo.</p>
+        <p xml:lang="es">El icono de Revela. Sin Vulkan, Revela dice que falta la tarjeta gráfica en lugar de mostrar la foto negra.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-20" type="development">
       <description>
         <p>Primeira versão de desenvolvimento.</p>
