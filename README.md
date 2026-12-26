@@ -4,9 +4,21 @@ Editor de fotos para arquivos RAW de câmera e para os formatos comuns de imagem
 
 [English below](#english)
 
-![O Revela no tema escuro, com o look Vivo](data/capturas/revela-escuro.png)
+![O Revela no tema escuro, no modo Pro, com o look Mata](data/capturas/revela-escuro.png)
 
-![O Revela no tema claro, com o look Mel](data/capturas/revela-claro.png)
+![O Revela no tema claro, no modo Pro, com o look Mel](data/capturas/revela-claro.png)
+
+![A Biblioteca, com as fotos de uma pasta em grade, com estrelas e etiquetas de cor](data/capturas/revela-biblioteca.png)
+
+![A máscara Céu, encontrada automaticamente e mostrada em vermelho sobre a foto](data/capturas/revela-mascaras.png)
+
+![O modo Simples, com as famílias de looks e os quatro controles de luz e cor](data/capturas/revela-simples.png)
+
+![Recortar, com os controles de endireitar e de perspectiva](data/capturas/revela-recortar.png)
+
+![Comparar: duas fotos lado a lado](data/capturas/revela-comparar.png)
+
+![A janela Exportar, com formato, qualidade, tamanho e perfil de cor](data/capturas/revela-exportar.png)
 
 ## O que ele faz
 
@@ -123,7 +135,7 @@ GPL-3.0 ou posterior. O texto está em [`LICENSE`](LICENSE).
 
 Os arquivos RAW são lidos pelo FlashRaw (MIT ou Apache-2.0), uma dependência baixada pelo Cargo.
 
-A foto das capturas é *Ciucaș Peak, Romania*, de David Marcu, em domínio público (CC0), tirada do Wikimedia Commons.
+As fotos das capturas vieram do Wikimedia Commons: em CC0, de Romain Guy, Johannes Plenio e Jebulon; em domínio público, de Tony Grist, George Chernilevsky, Reggaeman, Alpsdake, Gorgo, Ciar, Adrian Pingstone, Abasaa e Komencanto, modificada por ArtMechanic.
 
 ---
 
@@ -133,6 +145,22 @@ A foto das capturas é *Ciucaș Peak, Romania*, de David Marcu, em domínio púb
 ## Revela
 
 A photo editor for camera RAW files and the common image formats. It is the default photo editor of KoemaOS and runs on any Linux distribution with GTK 4 and Vulkan. The original file never changes: the edits are kept in a hidden `.revela` folder, inside the photo's folder.
+
+![Revela in the dark theme, in Pro mode, with the Woods look](data/capturas/revela-escuro.png)
+
+![Revela in the light theme, in Pro mode, with the Honey look](data/capturas/revela-claro.png)
+
+![The Library, with the photos of a folder in a grid, with stars and colour labels](data/capturas/revela-biblioteca.png)
+
+![The Sky mask, found automatically and shown in red over the photo](data/capturas/revela-mascaras.png)
+
+![Simple mode, with the look families and the four light and colour controls](data/capturas/revela-simples.png)
+
+![Crop, with the straighten and perspective controls](data/capturas/revela-recortar.png)
+
+![Compare: two photos side by side](data/capturas/revela-comparar.png)
+
+![The Export window, with format, quality, size and colour profile](data/capturas/revela-exportar.png)
 
 ### What it does
 
@@ -249,6 +277,6 @@ GPL-3.0 or later. The text is in [`LICENSE`](LICENSE).
 
 RAW files are read by FlashRaw (MIT or Apache-2.0), a dependency fetched by Cargo.
 
-The photo in the screenshots is *Ciucaș Peak, Romania* by David Marcu, in the public domain (CC0), from Wikimedia Commons.
+The photos in the screenshots come from Wikimedia Commons: CC0, by Romain Guy, Johannes Plenio and Jebulon; public domain, by Tony Grist, George Chernilevsky, Reggaeman, Alpsdake, Gorgo, Ciar, Adrian Pingstone, Abasaa and Komencanto, modified by ArtMechanic.
 
 </details>
