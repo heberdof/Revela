@@ -10,6 +10,7 @@ mod curve_editor;
 mod double_click;
 mod batch_export;
 mod export;
+mod found;
 mod i18n;
 mod library;
 mod library_view;
@@ -26,18 +27,26 @@ mod simple;
 mod strip;
 mod survey;
 mod theme;
+mod tool_bar;
+mod told;
+mod under_photo;
+mod untold;
+mod reason;
 mod view;
 
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use gtk4 as gtk;
 use gtk::{gdk, gio, glib, prelude::*};
-use i18n::{gettext, pgettext};
+use i18n::{gettext, ngettext, pgettext};
 use crop_tool::Cropping;
-use revela_ajustes::{Crop, Edits, EditsFile, History};
+use sequence::Marked;
+use revela_ajustes::{Crop, Edits, EditsFile, History, SaveError};
 use revela_render::{Developed, Region, Request, View, Worker};
 
 const APP_ID: &str = "org.koema.Revela";
@@ -89,10 +98,20 @@ fn degrees(v: f32) -> String {
 struct State {
     worker: Worker,
     photo: Option<PathBuf>,
+    /// The photo asked for last, when it did not open: there is no other in its place.
+    not_opened: Option<PathBuf>,
     /// The open photo's EXIF block, for the export.
     exif: Option<Vec<u8>>,
     file: Option<EditsFile>,
     history: History,
+    /// The maps of the open photo's masks that could be had, with those of masks deleted since (for undo), and
+    /// the names of the ones the render thread was given.
+    maps: found::Maps,
+    maps_sent: Option<Vec<String>>,
+    /// When the card was last lost.
+    lost_at: Option<std::time::Instant>,
+    /// The card has nothing on it since: the photo goes to it again before the next picture.
+    lost: bool,
     /// The edits when the change still settling began.
     settling_from: Option<Edits>,
     settle_timer: Option<glib::SourceId>,
@@ -117,6 +136,8 @@ struct State {
     panned: bool,
     /// The open photo was developed with the camera's own lens correction.
     source_lens: bool,
+    /// The camera's lens correction moved the points of the photo that is open.
+    points_moved: bool,
     /// The open photo carries a lens calibration the camera's correction can use.
     lens_calibration: bool,
 }
@@ -165,12 +186,59 @@ struct Ui {
     compare_from_library: Cell<bool>,
     /// Counts the photos asked to open: a photo that arrives after a newer one was asked for is dropped.
     opening: Cell<u64>,
+    /// The last of them that ended: while it is behind, the photo on the card is about to be another.
+    arrived: Cell<u64>,
+    /// This photo's edits went to the data folder, and that was said.
+    told_elsewhere: Cell<bool>,
+    /// The opening (see `opening`) in which that was read.
+    edits_read: Cell<Option<u64>>,
+    /// The folder of photos of which it was said that the marks went to the data folder: once, and not at each star. Only
+    /// when the notice was there long enough to be read (see [`tell_marks`]).
+    marks_told: RefCell<Vec<PathBuf>>,
+    /// The folder the notice on the screen speaks of, until then, and the count of these notices.
+    marks_telling: RefCell<Option<PathBuf>>,
+    /// Of the edits too.
+    notices_told: Cell<u32>,
+    /// What the line under the views says of marks given out of Revelar, the last first (see [`tell_marks_below`]).
+    marks_below: RefCell<Vec<MarksBelow>>,
+    /// The line is being looked at, for what is to leave it.
+    marks_watched: Cell<bool>,
+    /// The copies of edits that could not be written, each with what they are of: said while they are the only place these
+    /// are (see [`say_kept`]).
+    copies: RefCell<Vec<(EditsFile, PathBuf)>>,
+    /// The notice on the screen about what the card could not do; empty when there is none.
+    card_told: RefCell<String>,
+    /// The exports of one photo not yet ended, each with what cancels it.
+    exporting: RefCell<Vec<Arc<AtomicBool>>>,
+    /// The question before closing with an export in progress.
+    asking: RefCell<Option<gtk::Window>>,
+    /// That question was answered: the window may go.
+    answered: Cell<bool>,
+    /// The window was closed: nothing of it writes edits or maps from here on.
+    closed: Cell<bool>,
+    /// The edits on their way to the disk, and that the window closes once they are there.
+    writing: Cell<usize>,
+    closing: Cell<bool>,
+    /// The edits that could not be written, one of each photo.
+    unsaved: RefCell<Vec<Unsaved>>,
+    /// How many times in a row the window stayed because of them, with nothing changed since.
+    stayed: Cell<u32>,
+    /// The place of the photo that the last picture was asked for, with the monitor's scale, and the wait for a new one to
+    /// stay as it is.
+    asked_for: Cell<(i32, i32, i32)>,
+    place_wait: RefCell<Option<glib::SourceId>>,
+    /// The edits that lost to newer ones and are in a copy, for as long as that is said: until it is closed, the window is
+    /// asked to close, or the same ones are changed and written, not those of the photo opened again. The window does not close by itself over it.
+    overtaken: RefCell<Vec<EditsFile>>,
+    /// Where it is said, under the views: in sight in all of them, and nothing else takes its place.
+    kept_bar: gtk::Box,
+    kept_text: gtk::Label,
     view_buttons: [gtk::ToggleButton; 2],
     /// The tools of the bar that are about the open photo: the Library has no use for them.
     develop_only: Vec<gtk::Widget>,
     /// The edits copied and the sections to paste; what each photo of the last batch had before it.
     copied: RefCell<Option<(Edits, Vec<revela_ajustes::Section>)>>,
-    undo_batch: RefCell<Vec<(PathBuf, Edits)>>,
+    undo_batch: RefCell<Vec<(EditsFile, Edits)>>,
     /// The notice of a batch, under the views, with its "Desfazer".
     bar: gtk::Box,
     bar_text: gtk::Label,
@@ -217,18 +285,24 @@ struct CropTools {
     tabs: gtk::Stack,
 }
 
-fn main() -> glib::ExitCode {
+fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("Revela {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     i18n::init();
+    // whose the notices of the system are said to be
+    glib::set_application_name("Revela");
     let app = gtk::Application::builder().application_id(APP_ID).flags(gio::ApplicationFlags::HANDLES_OPEN).build();
     app.connect_startup(|_| {
         theme::start();
     });
     app.connect_activate(|app| {
-        let ui = build(app);
+        let Some(ui) = start(app) else { return };
         show_view(&ui, true);
     });
     app.connect_open(|app, files, _| {
-        let ui = build(app);
+        let Some(ui) = start(app) else { return };
         if let Some(path) = files.first().and_then(|f| f.path()) {
             open(&ui, path);
         }
@@ -245,10 +319,46 @@ fn main() -> glib::ExitCode {
     app.set_accels_for_action("win.zoom-100", &["<Control>1", "<Control>KP_1"]);
     app.set_accels_for_action("win.palette", &["<Control>k"]);
     app.set_accels_for_action("window.close", &["<Control>q"]);
-    app.run()
+    leave(run(&app, &std::env::args().collect::<Vec<_>>()))
 }
 
+/// The program, from the first window to the last.
+fn run(app: &gtk::Application, args: &[String]) -> glib::ExitCode {
+    let code = app.run_with_args(args);
+    revela_ajustes::wait_for_writes();
+    let stuck = STUCK.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|t| !t.is_finished());
+    if stuck || !found::finish() {
+        eprintln!("revela: the graphics card was still busy after {} s; the program ends without waiting for it", revela_render::END_WAIT.as_secs());
+    }
+    code
+}
+
+/// Ends the process at once. The ordinary end would take the driver down under its own threads, which may still be
+/// compiling shaders some time after a mask is ready, or under a thread it never gave back: it crashes or hangs.
+fn leave(code: glib::ExitCode) -> ! {
+    unsafe extern "C" {
+        fn _exit(code: std::ffi::c_int) -> !;
+    }
+    // SAFETY: the C library's own, which std already links; it only ends the process.
+    unsafe { _exit(code.get().into()) }
+}
+
+/// The drawing threads of windows closed that the card had not given back by then; it may have since.
+static STUCK: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
+
+#[cfg(test)]
 fn build(app: &gtk::Application) -> Rc<Ui> {
+    start(app).expect("a card")
+}
+
+/// What the window says when there is no card to work with.
+fn no_card_text(e: &revela_render::Error) -> String {
+    let sentence = gettext("O Revela precisa de uma placa de vídeo com Vulkan e não encontrou nenhuma.");
+    reason::of_the_card(e).map_or(sentence.clone(), |why| format!("{sentence}\n{why}"))
+}
+
+/// A window of Revela; with no card there is only one that says so, and none to work in.
+fn start(app: &gtk::Application) -> Option<Rc<Ui>> {
     let (done_tx, done_rx) = async_channel::unbounded::<Result<Developed, revela_render::Error>>();
     let worker = match Worker::start(move |d| {
         let _ = done_tx.send_blocking(d);
@@ -259,7 +369,7 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
             let window = gtk::ApplicationWindow::builder().application(app).title("Revela").default_width(640).default_height(240).build();
             window.add_css_class("revela");
             theme::dress(&window);
-            let label = gtk::Label::new(Some(&format!("{}\n\n{e}", gettext("O Revela precisa de uma placa de vídeo com Vulkan e não encontrou nenhuma."))));
+            let label = gtk::Label::new(Some(&no_card_text(&e)));
             label.set_wrap(true);
             label.set_margin_top(24);
             label.set_margin_bottom(24);
@@ -267,7 +377,7 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
             label.set_margin_end(24);
             window.set_child(Some(&label));
             window.present();
-            panic!("no GPU: {e}");
+            return None;
         }
     };
 
@@ -282,12 +392,9 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     window.set_titlebar(Some(&no_strip));
     let header = gtk::HeaderBar::new();
     header.add_css_class("moldura");
-    header.set_decoration_layout(theme::window_buttons().as_deref());
-    // GTK stretches the window's own buttons to the bar's height; centred, they keep the size of a control
-    header.connect_map(|h| center_window_controls(h.upcast_ref()));
     // On the left the mark and Open; then the tools and the views, each group set apart by a space; on
-    // the right Auto, undo and redo, and Export as the main button. The window's own buttons end it.
-    header.set_title_widget(Some(&gtk::Box::new(gtk::Orientation::Horizontal, 0)));
+    // the right Auto, undo and redo, and Export as the main button. The window's own buttons end it. Where that does not fit
+    // the tools go to a second row (see [`tool_bar`]).
     let mark = gtk::Label::new(Some("Revela"));
     mark.add_css_class("marca-nome");
     let open_button = gtk::Button::with_label(&gettext("Abrir"));
@@ -342,12 +449,11 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     pro_button.set_tooltip_text(Some(&gettext("Pro: todos os controles")));
     pro_button.set_group(Some(&simple_button));
     let mode_switch = gtk::Box::new(gtk::Orientation::Horizontal, 2);
-    mode_switch.add_css_class("grupo-barra");
+    // as in the groups with a hairline
+    mode_switch.set_margin_top(8);
+    mode_switch.set_margin_bottom(8);
     mode_switch.append(&simple_button);
     mode_switch.append(&pro_button);
-    for w in [mark.upcast_ref::<gtk::Widget>(), open_button.upcast_ref(), switch.upcast_ref(), mode_switch.upcast_ref(), tools_group.upcast_ref(), views_group.upcast_ref()] {
-        header.pack_start(w);
-    }
     let export_button = gtk::Button::with_label(&gettext("Exportar"));
     export_button.set_action_name(Some("win.export"));
     export_button.set_tooltip_text(Some(&format!("{} (Ctrl+E)", gettext("Exportar"))));
@@ -363,13 +469,23 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     proof_menu.append(Some(&gettext("Prova de papel…")), Some("win.proof-window"));
     proof_menu.append(Some(&gettext("Prova de papel")), Some("win.proof"));
     menu.append_section(None, &proof_menu);
+    let masks_menu = gio::Menu::new();
+    masks_menu.append(Some(&gettext("Máscara Assunto")), Some("win.subject-mask"));
+    menu.append_section(None, &masks_menu);
     menu.append(Some(&gettext("Sobre o Revela")), Some("win.about"));
     let menu_button = gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).tooltip_text(gettext("Menu")).build();
     menu_button.add_css_class("flat");
-    // packed from the right: the menu, then Export, then the rest
-    for w in [menu_button.upcast_ref::<gtk::Widget>(), export_button.upcast_ref(), redo.upcast_ref(), undo.upcast_ref(), auto_button.upcast_ref()] {
-        header.pack_end(w);
+    if let Some(items) = menu_button.popover() {
+        told::name_items(&items);
     }
+    tool_bar::fill(
+        &header,
+        theme::window_buttons().as_deref(),
+        &[mark.upcast_ref(), open_button.upcast_ref(), switch.upcast_ref()],
+        &[mode_switch.upcast_ref(), tools_group.upcast_ref(), views_group.upcast_ref()],
+        &[auto_button.upcast_ref(), undo.upcast_ref(), redo.upcast_ref()],
+        &[export_button.upcast_ref(), menu_button.upcast_ref()],
+    );
 
     let picture = gtk::Picture::new();
     picture.set_content_fit(gtk::ContentFit::Contain);
@@ -379,6 +495,9 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     empty.set_valign(gtk::Align::Center);
     let empty_label = gtk::Label::new(Some(&gettext("Abra uma foto para começar")));
     empty_label.add_css_class("vazio");
+    // or a large text would make the window wider
+    empty_label.set_wrap(true);
+    empty_label.set_justify(gtk::Justification::Center);
     let empty_button = gtk::Button::with_label(&gettext("Abrir foto…"));
     empty_button.set_action_name(Some("win.open"));
     empty_button.set_halign(gtk::Align::Center);
@@ -390,6 +509,11 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     let notice = gtk::Label::new(None);
     notice.add_css_class("aviso");
     notice.set_wrap(true);
+    // a path has no spaces to break it at, and a hyphen there would be read as part of it
+    notice.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    let plain = gtk::pango::AttrList::new();
+    plain.insert(gtk::pango::AttrInt::new_insert_hyphens(false));
+    notice.set_attributes(Some(&plain));
     notice.set_valign(gtk::Align::End);
     notice.set_halign(gtk::Align::Center);
     notice.set_visible(false);
@@ -420,17 +544,19 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     surround.append(&overlay);
     let strip = strip::Strip::new(glib::user_config_dir().join("revela").join("faixa.toml"));
     surround.append(&strip.root);
-    let under = gtk::Box::new(gtk::Orientation::Horizontal, 12);
     let tip = gtk::Label::new(Some(&gettext("Dê um duplo clique numa barra para voltá-la ao padrão.")));
     tip.add_css_class("info-foto");
     tip.set_xalign(0.0);
     tip.set_hexpand(true);
-    tip.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    tip.set_wrap(true);
+    // it asks for this much and takes what is left: the name of the photo comes first (our own design)
+    tip.set_max_width_chars(20);
     let proof = proof_window::Proof::new(glib::user_config_dir().join("revela").join("prova.toml"));
-    under.append(&tip);
-    under.append(&proof.note);
-    under.append(&info);
-    surround.append(&under);
+    let of_the_photo = gtk::Box::new(gtk::Orientation::Horizontal, under_photo::GAP);
+    of_the_photo.set_halign(gtk::Align::End);
+    of_the_photo.append(&proof.note);
+    of_the_photo.append(&info);
+    surround.append(&under_photo::new(&tip, &of_the_photo));
 
     // The right column: the histogram, fixed at the top, then the tabs Revelar and Recortar.
     let panel = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -658,7 +784,7 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     panel.append(&lens_open);
     let lens_names = [gettext("Usar a correção da câmera"), gettext("Distorção"), gettext("Vinheta da lente"), gettext("Quantidade"), gettext("Ponto médio"), gettext("Franjas"), gettext("Roxo"), gettext("Verde"), gettext("Automático")];
     add_target(&mut targets, &lens_open, &gettext("Lente"), None, lens_open.upcast_ref(), &lens_names.join(" "));
-    let camera = gtk::CheckButton::with_label(&gettext("Usar a correção da câmera"));
+    let camera = check_in_a_column(&gettext("Usar a correção da câmera"));
     camera.add_css_class("controle");
     lens_body.append(&camera);
     add_target(&mut targets, &lens_open, &gettext("Lente"), Some(gettext("Usar a correção da câmera").as_str()), camera.upcast_ref(), &gettext("Correção da lente"));
@@ -749,7 +875,7 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         (gettext("Saturação"), -1.0, 1.0, |e| e.saturation, |e, v| e.saturation = v),
     ];
     for (n, (name, lo, hi, get, set)) in bars.into_iter().enumerate() {
-        let (scale, value) = slider_row(&simple.bars, &name, lo, hi);
+        let (scale, value) = slider_row(&simple.bars[n / 2], &name, lo, hi);
         if n == 2 {
             scale.add_css_class("cor-temperatura");
         }
@@ -807,6 +933,21 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
     content.append(&header);
     content.append(&views);
+    // the edits that are in a copy, until it is read
+    let kept_text = gtk::Label::new(None);
+    kept_text.set_hexpand(true);
+    kept_text.set_xalign(0.0);
+    kept_text.set_wrap(true);
+    kept_text.set_wrap_mode(gtk::pango::WrapMode::WordChar);
+    kept_text.set_attributes(Some(&plain));
+    let kept_close = close_button();
+    let kept_bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    kept_bar.add_css_class("rodape-grade");
+    kept_bar.set_visible(false);
+    // some six lines of it at once (our own design): a path may be long
+    kept_bar.append(&gtk::ScrolledWindow::builder().child(&kept_text).hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(120).build());
+    kept_bar.append(&kept_close);
+    content.append(&kept_bar);
     // the notice of a batch paste: what was done, and the way back
     let bar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     bar.add_css_class("rodape-grade");
@@ -814,10 +955,9 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     let bar_text = gtk::Label::new(None);
     bar_text.set_hexpand(true);
     bar_text.set_xalign(0.0);
+    bar_text.set_wrap(true);
     let bar_undo = gtk::Button::with_label(&gettext("Desfazer"));
-    let bar_close = gtk::Button::from_icon_name("window-close-symbolic");
-    bar_close.set_tooltip_text(Some(&gettext("Fechar")));
-    bar_close.update_property(&[gtk::accessible::Property::Label(&gettext("Fechar"))]);
+    let bar_close = close_button();
     let export_bar = batch_export::Bar::new();
     bar.append(&bar_text);
     for w in export_bar.widgets() {
@@ -825,6 +965,10 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     }
     for w in [bar_undo.upcast_ref::<gtk::Widget>(), bar_close.upcast_ref()] {
         bar.append(w);
+    }
+    // beside a text of many lines
+    for w in export_bar.widgets().iter().chain([bar_undo.upcast_ref(), bar_close.upcast_ref(), kept_close.upcast_ref()]) {
+        w.set_valign(gtk::Align::Center);
     }
     content.append(&bar);
     // the command palette lies over the top of the window
@@ -866,6 +1010,27 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         cull_from_library: Cell::new(false),
         compare_from_library: Cell::new(false),
         opening: Cell::new(0),
+        exporting: Default::default(),
+        asking: Default::default(),
+        answered: Default::default(),
+        closed: Default::default(),
+        writing: Default::default(),
+        closing: Default::default(),
+        unsaved: Default::default(),
+        stayed: Default::default(), asked_for: Cell::default(), place_wait: RefCell::default(),
+        overtaken: Default::default(),
+        kept_bar: kept_bar.clone(),
+        kept_text,
+        card_told: Default::default(),
+        told_elsewhere: Cell::new(false),
+        edits_read: Cell::new(None),
+        marks_told: Default::default(),
+        marks_telling: Default::default(),
+        notices_told: Default::default(),
+        marks_below: Default::default(),
+        marks_watched: Default::default(),
+        copies: Default::default(),
+        arrived: Cell::new(0),
         view_buttons: [library_button, develop_button],
         develop_only,
         copied: RefCell::new(None),
@@ -877,10 +1042,22 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         export_button: export_button.clone(),
         proof,
         presets: RefCell::new(Vec::new()),
-        state: RefCell::new(State { worker, photo: None, exif: None, file: None, history: History::default(), settling_from: None, settle_timer: None, serial: 0, quiet: false, view: View::Edited, space_down: None, size: (1, 1), cropping: None, zoom: None, source_lens: false, lens_calibration: false, pointer: None, pan: None, panned: false }),
+        state: RefCell::new(State { worker, photo: None, not_opened: None, exif: None, file: None, history: History::default(), maps: vec![], lost_at: None, lost: false, maps_sent: Some(vec![]), settling_from: None, settle_timer: None, serial: 0, quiet: false, view: View::Edited, space_down: None, size: (1, 1), cropping: None, zoom: None, source_lens: false, points_moved: false, lens_calibration: false, pointer: None, pan: None, panned: false }),
     });
 
     *late.borrow_mut() = Rc::downgrade(&ui);
+    let weak = Rc::downgrade(&ui);
+    kept_close.connect_clicked(move |_| {
+        if let Some(ui) = weak.upgrade() {
+            ui.overtaken.take();
+            // closed, it was read
+            ui.copies.borrow_mut().retain(|(_, kept)| in_notice(&ui, kept));
+            for m in ui.marks_below.take() {
+                marks_read(&ui, &m.refused);
+            }
+            say_kept(&ui);
+        }
+    });
     let weak = Rc::downgrade(&ui);
     bar_undo.connect_clicked(move |_| {
         if let Some(ui) = weak.upgrade() {
@@ -898,6 +1075,22 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
             }
         });
     }
+    let weak = Rc::downgrade(&ui);
+    ui.library.on_marked(move |marked| {
+        if let Some(ui) = weak.upgrade() {
+            tell_marks_below(&ui, marked);
+        }
+    });
+    // what the notice says no more, or not where the person is, goes to the line
+    let weak = Rc::downgrade(&ui);
+    let say = move || {
+        if let Some(ui) = weak.upgrade() {
+            say_kept(&ui);
+        }
+    };
+    ui.notice.connect_label_notify(glib::clone!(#[strong] say, move |_| say()));
+    ui.notice.connect_map(glib::clone!(#[strong] say, move |_| say()));
+    ui.notice.connect_unmap(move |_| say());
     let weak = Rc::downgrade(&ui);
     ui.library.on_open(move |path| {
         if let Some(ui) = weak.upgrade() {
@@ -1005,6 +1198,9 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
         ("mask-linear", Box::new(|ui: &Rc<Ui>| masks_tool::add_action(ui, masks_tool::Kind::Linear))),
         ("mask-radial", Box::new(|ui: &Rc<Ui>| masks_tool::add_action(ui, masks_tool::Kind::Radial))),
         ("mask-brush", Box::new(|ui: &Rc<Ui>| masks_tool::add_action(ui, masks_tool::Kind::Brush))),
+        ("mask-sky", Box::new(|ui: &Rc<Ui>| masks_tool::add_action(ui, masks_tool::Kind::Found(revela_ajustes::Found::Sky)))),
+        ("mask-person", Box::new(|ui: &Rc<Ui>| masks_tool::add_action(ui, masks_tool::Kind::Found(revela_ajustes::Found::Person)))),
+        ("mask-subject", Box::new(|ui: &Rc<Ui>| masks_tool::add_action(ui, masks_tool::Kind::Found(revela_ajustes::Found::Subject)))),
         ("upright-level", Box::new(|ui: &Rc<Ui>| auto_perspective(ui, revela_ajustes::Perspective::Level))),
         ("upright-vertical", Box::new(|ui: &Rc<Ui>| auto_perspective(ui, revela_ajustes::Perspective::Vertical))),
         ("upright-full", Box::new(|ui: &Rc<Ui>| auto_perspective(ui, revela_ajustes::Perspective::Full))),
@@ -1021,16 +1217,25 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     }
 
     proof_window::add_actions(&ui);
+    found::add_actions(&ui);
 
-    // The window's size decides the size developed.
-    for prop in ["default-width", "default-height", "maximized", "fullscreened"] {
-        let weak = Rc::downgrade(&ui);
-        window.connect_notify_local(Some(prop), move |_, _| {
-            if let Some(ui) = weak.upgrade() {
-                request(&ui);
-            }
-        });
-    }
+    // The photo's place decides the size developed. The window's own size is told before the place has the new one, and
+    // the place changes by more than the window. This layer lies over the whole of it, also before the first photo.
+    let weak = Rc::downgrade(&ui);
+    ui.masks.frame.connect_resize(move |_, _, _| {
+        if let Some(ui) = weak.upgrade() {
+            place_changed(&ui);
+        }
+    });
+    // on a monitor of another scale the same place has other pixels
+    let weak = Rc::downgrade(&ui);
+    window.connect_scale_factor_notify(move |_| {
+        if let Some(ui) = weak.upgrade() {
+            place_changed(&ui);
+            // the looks' pictures too
+            thumbnails(&ui);
+        }
+    });
 
     let weak = Rc::downgrade(&ui);
     glib::MainContext::default().spawn_local(async move {
@@ -1045,16 +1250,43 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
                     ui.picture.set_paintable(Some(&tex));
                     ui.stack.set_visible_child_name("foto");
                     ui.scopes.set_data(d.histogram, d.waveform, d.clipped);
+                    // the card has all it was given: what was said of it is no longer so
+                    let told = if d.whole { ui.card_told.take() } else { String::new() };
+                    if !told.is_empty() {
+                        unsay(&ui, &told);
+                    }
                 }
                 Ok(_) => {}
-                Err(e) => show_notice(&ui, &e.to_string()),
+                Err(revela_render::Error::Lost) => card_lost(&ui),
+                Err(e) => {
+                    // the maps may be what did not fit: they are sent again with the next picture
+                    ui.state.borrow_mut().maps_sent = None;
+                    tell_card(&ui, &e);
+                }
             }
         }
     });
 
     palette::wire(&ui);
     window.connect_close_request(glib::clone!(#[weak] ui, #[upgrade_or] glib::Propagation::Proceed, move |_| {
+        if batch_export::ask_before_closing(&ui) {
+            // gone back from, it is no longer closing
+            ui.closing.set(false);
+            ui.stayed.set(0);
+            return glib::Propagation::Stop;
+        }
         settle(&ui);
+        ui.overtaken.take();
+        say_kept(&ui);
+        if !ui.closing.get() {
+            write_again(&ui, None);
+        }
+        // edits that cannot be kept are told while there is a window to tell it; asked again meanwhile, it goes at once,
+        // and so it does when it stayed twice: a disk that never takes them does not hold it
+        if ui.writing.get() > 0 && ui.stayed.get() < 2 && !ui.closing.replace(true) {
+            return glib::Propagation::Stop;
+        }
+        close(&ui);
         glib::Propagation::Proceed
     }));
 
@@ -1096,7 +1328,7 @@ fn build(app: &gtk::Application) -> Rc<Ui> {
     refresh_actions(&ui);
     proof_window::apply(&ui);
     window.present();
-    ui
+    Some(ui)
 }
 
 /// The window's keys, before the widget in focus sees them. In the Cull they mark and walk; in the
@@ -1124,7 +1356,7 @@ fn on_key(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagat
             (_, gdk::Key::s) => ui.compare.swap(),
             (_, gdk::Key::z) => ui.compare.zoom_toggle(),
             _ => match library_view::key_change(key) {
-                Some(change) => ui.compare.mark(&change),
+                Some(change) => tell_marks_below(ui, ui.compare.mark(&change)),
                 None => return Proceed,
             },
         }
@@ -1142,7 +1374,7 @@ fn on_key(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagat
             (gdk::Key::Down, _) => ui.survey.go(survey::Dir::Down),
             (gdk::Key::Delete | gdk::Key::BackSpace, _) => ui.survey.take_out(),
             _ => match library_view::key_change(key) {
-                Some(change) => ui.survey.mark(&change),
+                Some(change) => tell_marks_below(ui, ui.survey.mark(&change)),
                 None => return Proceed,
             },
         }
@@ -1157,7 +1389,7 @@ fn on_key(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagat
             (gdk::Key::Left, _) => ui.cull.go(-1),
             (gdk::Key::Right, _) => ui.cull.go(1),
             _ => match library_view::key_change(key) {
-                Some(change) => ui.cull.mark_and_advance(&change),
+                Some(change) => tell_marks_below(ui, ui.cull.mark_and_advance(&change)),
                 None => return Proceed,
             },
         }
@@ -1183,7 +1415,8 @@ fn on_key(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagat
             }
             return Stop;
         }
-        return if ui.library.handle_key(key, mods) { Stop } else { Proceed };
+        let ours = ui.library.handle_key(key, mods);
+        return if ours { Stop } else { Proceed };
     }
     // a name being typed in the list of masks takes its letters
     if masks_tool::typing(ui) {
@@ -1193,14 +1426,22 @@ fn on_key(ui: &Rc<Ui>, key: gdk::Key, mods: gdk::ModifierType) -> glib::Propagat
         return Proceed;
     }
     if lower == gdk::Key::n && ui.state.borrow().cropping.is_none() {
-        show_notice(ui, &gettext("O Survey junta as fotos selecionadas na grade da Biblioteca: volte a ela (G) e selecione duas ou mais."));
+        tell(
+            ui,
+            &gettext(
+                "O Survey junta as fotos selecionadas na grade da Biblioteca: volte a ela (G) e selecione duas ou mais.",
+            ),
+        );
         return Stop;
     }
     if lower == gdk::Key::g {
         show_view(ui, true);
         return Stop;
     }
-    if ui.state.borrow().photo.is_none() {
+    // from a photo that did not open, only the strip goes on
+    let strip = matches!(lower, gdk::Key::Left | gdk::Key::Right | gdk::Key::t)
+        && ui.state.borrow().not_opened.is_some();
+    if ui.state.borrow().photo.is_none() && !strip {
         return Proceed;
     }
     let cropping = ui.state.borrow().cropping.is_some();
@@ -1289,17 +1530,33 @@ fn arrows_are_ours(ui: &Rc<Ui>) -> bool {
 
 /// A marking key in Revelar: the open photo's marks change and are written; the strip shows them. The
 /// photo stays (no advance outside the Cull).
+// shortcut: a mark waits for the disk, as it does in the Library and the Cull; send it as the edits go if that is felt.
 fn mark_open(ui: &Rc<Ui>, change: &library_view::Change) {
     let Some(path) = ui.state.borrow().photo.clone() else { return };
-    let done = ui.state.borrow().file.as_ref().map(|f| {
-        let before = f.load_marks().unwrap_or_default();
-        let mut marks = before;
-        change(&mut marks);
-        if marks != before { f.save_marks(&marks).map(|_| marks) } else { Ok(marks) }
-    });
+    let done = ui.state.borrow().file.as_ref().map(|f| f.mark_somewhere(change));
     match done {
-        Some(Ok(marks)) => ui.strip.update_marks(&path, marks),
-        Some(Err(e)) => show_notice(ui, &format!("{}\n{e}", gettext("As marcas não puderam ser guardadas."))),
+        Some(Ok((marks, went))) => {
+            ui.strip.update_marks(&path, marks);
+            if went == Some(false) {
+                // no longer true
+                unsay(ui, &marks_elsewhere());
+                if let Some(folder) = path.parent() {
+                    ui.marks_below.borrow_mut().retain(|m| !m.is_of(folder));
+                    say_kept(ui);
+                }
+            }
+            // that the edits went there was read in this opening
+            if let Some(folder) = path.parent().filter(|_| went == Some(true) && ui.edits_read.get() != Some(ui.opening.get())) {
+                if !ui.marks_told.borrow().iter().any(|f| f == folder) {
+                    untold::note(untold::What::Marks, &path);
+                }
+                // the edits say it for both, or it is about to be another
+                if ui.arrived.get() == ui.opening.get() && !ui.told_elsewhere.get() {
+                    tell_marks(ui, Some(folder.to_owned()));
+                }
+            }
+        }
+        Some(Err(e)) => show_notice(ui, &format!("{}\n{}", gettext("As marcas não puderam ser guardadas."), reason::of_a_write(&e))),
         None => {}
     }
 }
@@ -1335,11 +1592,7 @@ fn enter_mode(ui: &Rc<Ui>, page: &str) {
     for w in &ui.develop_only {
         w.set_visible(false);
     }
-    for name in DEVELOP_ACTIONS {
-        if let Some(a) = ui.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
-            a.set_enabled(false);
-        }
-    }
+    refresh_actions(ui);
     set_palette_enabled(ui, false);
     ui.window.set_title(Some("Revela"));
 }
@@ -1444,7 +1697,7 @@ fn end_cull(ui: &Rc<Ui>) {
     }
 }
 
-/// The window's actions that are about the open photo, off while the Library is shown.
+/// The window's actions that are about the open photo: see [`refresh_actions`].
 const DEVELOP_ACTIONS: [&str; 16] = ["undo", "redo", "export", "zoom-in", "zoom-out", "zoom-fit", "zoom-100", "zoom-toggle", "crop", "split", "compare", "clipping", "waveform", "upright-level", "upright-vertical", "upright-full"];
 
 fn in_library(ui: &Rc<Ui>) -> bool {
@@ -1470,12 +1723,7 @@ fn show_view(ui: &Rc<Ui>, library: bool) {
         w.set_visible(!library);
     }
     // the shortcuts of Revelar (Ctrl+Z, Ctrl+E, the zooms) must not work on the photo behind the grid
-    for name in DEVELOP_ACTIONS {
-        if let Some(a) = ui.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
-            // Ctrl+E in the Library exports the photos selected
-            a.set_enabled(!library || name == "export");
-        }
-    }
+    refresh_actions(ui);
     set_palette_enabled(ui, true);
     if library {
         ui.export_button.set_visible(true);
@@ -1504,7 +1752,7 @@ fn set_mode(ui: &Rc<Ui>, mode: simple::Mode) {
     }
     ui.mode.set(mode);
     if let Err(e) = simple::save_mode(&mode_file(), mode) {
-        show_notice(ui, &format!("{}\n{e}", gettext("O modo escolhido não pôde ser guardado.")));
+        show_notice(ui, &format!("{}\n{}", gettext("O modo escolhido não pôde ser guardado."), reason::of_the_system(&e)));
     }
     apply_mode(ui);
 }
@@ -1647,9 +1895,49 @@ fn open(ui: &Rc<Ui>, path: PathBuf) {
 /// Opens the photo in Revelar, after writing the edits of the one it leaves.
 fn open_photo(ui: &Rc<Ui>, path: PathBuf) {
     show_view(ui, false);
+    bring(ui, path);
+}
+
+/// Reads the photo from its file, as `revela_abrir::open_with`: a library that panics on a damaged file is one more that
+/// did not open. What it said also goes to the program's output, as any panic does.
+fn read_photo(path: &Path, lens: bool) -> Result<revela_abrir::Photo, revela_abrir::Error> {
+    let read = || {
+        #[cfg(test)]
+        if path.ends_with("panics.jpg") {
+            // without the line of a panic, which the script of the flows takes for a thread that died
+            std::panic::resume_unwind(Box::new("the reader panicked"));
+        }
+        revela_abrir::open_with(path, lens)
+    };
+    std::panic::catch_unwind(read).unwrap_or_else(|panic| {
+        let said = panic
+            .downcast_ref::<String>()
+            .cloned()
+            .or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_owned()));
+        Err(revela_abrir::Error::Common(
+            said.unwrap_or_else(|| "the reader stopped".into()),
+        ))
+    })
+}
+
+/// Brings the photo from its file, whichever view is shown.
+fn bring(ui: &Rc<Ui>, path: PathBuf) {
     end_crop(ui, false);
+    if ui.closed.get() {
+        return;
+    }
     settle(ui);
-    ui.notice.set_visible(false);
+    // before they are read below, which waits for it
+    write_again(ui, Some(&path));
+    ui.stayed.set(0);
+    found::forget(ui);
+    ui.told_elsewhere.set(false);
+    // marks are given one photo after the other: what is said of the folder waits to be read
+    if ui.marks_telling.borrow().as_deref() == path.parent() && says(ui, &marks_elsewhere()) {
+        ui.notice.set_text(&marks_elsewhere());
+    } else {
+        ui.notice.set_visible(false);
+    }
     ui.strip.select(&path);
     let serial = ui.opening.get() + 1;
     ui.opening.set(serial);
@@ -1658,35 +1946,80 @@ fn open_photo(ui: &Rc<Ui>, path: PathBuf) {
     let data = glib::user_data_dir().join("revela");
     let file = EditsFile::new(&path, &data);
     let loaded = file.load();
+    file.clean(&loaded);
     // the camera's lens correction is a choice of the saved edits that changes how the file is opened
-    let camera = matches!(&loaded, Ok(Some(e)) if e.lens.camera);
+    let by_camera = |loaded: &Result<Option<Edits>, _>| matches!(loaded, Ok(Some(e)) if e.lens.camera);
+    let camera = by_camera(&loaded);
     std::thread::spawn(move || {
-        let _ = tx.send_blocking(revela_abrir::open_with(&p, camera));
+        let _ = tx.send_blocking(read_photo(&p, camera));
     });
     let ui = ui.clone();
     glib::MainContext::default().spawn_local(async move {
-        let Ok(result) = rx.recv().await else { return };
+        let came = rx.recv().await;
         if ui.opening.get() != serial {
             return;
         }
+        let Ok(result) = came else { return ui.arrived.set(serial) };
+        // the edits as they are now: the photo may have been the open one, or in a paste, and changed or undone meanwhile
+        let mut read = (file, loaded, vec![]);
+        if let Ok(photo) = &result {
+            let (size, moved) = (photo.upright(), photo.points_moved());
+            loop {
+                settle(&ui);
+                let changes = revela_ajustes::changes();
+                let file = EditsFile::new(&path, &data);
+                let fresh = gio::spawn_blocking(move || {
+                    let loaded = file.load();
+                    let maps = loaded.as_ref().ok().and_then(Option::as_ref).map_or(vec![], |edits| found::maps_of(&file, edits, size, moved));
+                    (file, loaded, maps)
+                });
+                let Ok(fresh) = fresh.await else { break };
+                if ui.opening.get() != serial {
+                    return;
+                }
+                read = fresh;
+                if changes == revela_ajustes::changes() && ui.state.borrow().settling_from.is_none() {
+                    break;
+                }
+            }
+            if by_camera(&read.1) != camera {
+                return bring(&ui, path);
+            }
+        }
+        // begun on the photo before while this one was on its way: it goes with it
+        end_crop(&ui, false);
+        settle(&ui);
+        ui.arrived.set(serial);
+        let (file, loaded, maps) = read;
         match result {
             Ok(photo) => {
                 let edits = match loaded {
-                    Ok(e) => e.unwrap_or_default(),
+                    Ok(e) => {
+                        if file.edits_kept_aside() {
+                            show_notice(&ui, &gettext("Os ajustes guardados desta foto não puderam ser lidos, e ela abre sem eles. O arquivo antigo foi guardado no mesmo lugar, com .unread no nome."));
+                        }
+                        e.unwrap_or_default()
+                    }
                     Err(e) => {
-                        show_notice(&ui, &format!("{}\n{e}", gettext("Os ajustes guardados desta foto não puderam ser lidos; ela abre sem eles, e o arquivo fica como está.")));
+                        let said = match &e {
+                            revela_ajustes::LoadError::Newer { .. } | revela_ajustes::LoadError::NotReached { .. } => gettext("Os ajustes guardados desta foto não puderam ser lidos; ela abre sem eles, e o arquivo fica como está."),
+                            revela_ajustes::LoadError::Unreadable { .. } => gettext("Os ajustes guardados desta foto não puderam ser lidos, e ela abre sem eles. Na primeira mudança, o arquivo antigo é guardado no mesmo lugar, com .unread no nome."),
+                        };
+                        show_notice(&ui, &format!("{said}\n{}", reason::of_the_edits(&e)));
                         Edits::default()
                     }
                 };
                 {
                     let mut st = ui.state.borrow_mut();
                     let scene = photo.kind == revela_abrir::Kind::Raw;
-                    // EXIF orientations 5 to 8 lie the photo on its side.
-                    st.size = if (5..=8).contains(&photo.orientation) { (photo.height, photo.width) } else { (photo.width, photo.height) };
+                    st.size = photo.upright();
+                    st.points_moved = photo.points_moved();
+                    st.maps = maps;
                     st.worker.set_photo(photo.width, photo.height, photo.orientation, photo.base_exposure, scene, photo.rgb);
                     st.source_lens = photo.lens_corrected.is_some();
                     st.lens_calibration = photo.lens_calibration;
                     st.photo = Some(path.clone());
+                    st.not_opened = None;
                     st.zoom = None;
                     st.exif = photo.exif;
                     st.file = Some(file);
@@ -1694,21 +2027,32 @@ fn open_photo(ui: &Rc<Ui>, path: PathBuf) {
                 }
                 ui.masks.selected.set(None);
                 ui.healing.selected.set(None);
+                // a search asked for while this one was opening is of the photo that was there
+                found::forget(&ui);
                 set_sliders(&ui);
                 set_title(&ui, false);
                 refresh_actions(&ui);
                 request(&ui);
                 thumbnails(&ui);
+                found::tell_broken(&ui);
+                tell_untold(&ui);
             }
             Err(revela_abrir::Error::RawNotDeveloped { reason, preview }) => {
+                leave_photo(&ui, path);
                 let shown = preview.and_then(|bytes| gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)).ok());
-                ui.picture.set_paintable(shown.as_ref());
-                if shown.is_some() {
+                let said = if shown.is_some() {
+                    ui.picture.set_paintable(shown.as_ref());
                     ui.stack.set_visible_child_name("foto");
-                }
-                show_notice(&ui, &format!("{} {reason}", gettext("Este RAW não pode ser revelado. Mostrando só a prévia que vem dentro dele.")));
+                    gettext("Este RAW não pode ser revelado. Mostrando só a prévia que vem dentro dele.")
+                } else {
+                    gettext("Este RAW não pode ser revelado.")
+                };
+                show_notice(&ui, &format!("{said}\n{}", reason::of_a_raw(&reason)));
             }
-            Err(e) => show_notice(&ui, &format!("{}: {e}", gettext("Não foi possível abrir a foto"))),
+            Err(e) => {
+                leave_photo(&ui, path);
+                show_notice(&ui, &format!("{}\n{}", gettext("Não foi possível abrir a foto."), reason::of_a_photo(&e)));
+            }
         }
     });
 }
@@ -1829,31 +2173,78 @@ fn choose_target(ui: &Rc<Ui>, format: export::Format, long_edge: Option<u32>, ke
     }
     let ui = ui.clone();
     save.save(Some(&ui.window.clone()), gio::Cancellable::NONE, move |r| {
-        let Some(target) = r.ok().and_then(|f| f.path()) else { return };
-        let edits = ui.state.borrow().history.current().clone();
-        let answer = ui.state.borrow().worker.export(edits, long_edge);
-        let exif = ui.state.borrow().exif.clone();
-        show_notice(&ui, &gettext("Exportando…"));
-        let (tx, rx) = async_channel::bounded(1);
-        let t = target.clone();
-        // shortcut: no progress bar and no cancel; the export takes a second or two, add them if large files make it longer.
-        std::thread::spawn(move || {
-            let done = match answer.recv() {
-                Ok(Ok(picture)) => export::write(&t, &picture, format, exif.as_deref(), keep_gps, color.as_ref()),
-                Ok(Err(e)) => Err(e.to_string()),
-                Err(e) => Err(e.to_string()),
-            };
-            let _ = tx.send_blocking(done);
-        });
-        glib::MainContext::default().spawn_local(async move {
-            let text = match rx.recv().await {
-                Ok(Ok(())) => format!("{} {}", gettext("Exportada:"), target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()),
-                Ok(Err(e)) => format!("{}\n{e}", gettext("A foto não pôde ser exportada.")),
-                Err(_) => return,
-            };
-            show_notice(&ui, &text);
-        });
+        if let Some(target) = r.ok().and_then(|f| f.path()) {
+            export_to(&ui, &photo, target, format, long_edge, keep_gps, color);
+        }
     });
+}
+
+/// Exports `photo`, the one open when the name was asked for, to `target`, and says how it went. A file there now is replaced, as the person has agreed to;
+/// one that comes meanwhile is not.
+fn export_to(ui: &Rc<Ui>, photo: &Path, target: PathBuf, format: export::Format, long_edge: Option<u32>, keep_gps: bool, color: Option<export::Output>) {
+    // it may have left while the name was being chosen: the card has another by now, or this one without its edits
+    if ui.state.borrow().photo.as_deref() != Some(photo) {
+        let said = gettext("A foto não pôde ser exportada.");
+        // asked again, it is there already
+        if !says(ui, &said) {
+            tell_under(ui, said);
+        }
+        return;
+    }
+    let edits = ui.state.borrow().history.current().clone();
+    let without = found::left_out(&edits, &ui.state.borrow().maps, ui.state.borrow().points_moved);
+    let answer = ui.state.borrow().worker.export(edits, long_edge);
+    let exif = ui.state.borrow().exif.clone();
+    tell_export(ui, &gettext("Exportando…"));
+    let replace = target.exists();
+    // the window may be closed meanwhile: the program ends after the file is written
+    let hold = ui.window.application().map(|app| app.hold());
+    let cancel = Arc::new(AtomicBool::new(false));
+    ui.exporting.borrow_mut().push(cancel.clone());
+    ui.answered.set(false);
+    let (tx, rx) = async_channel::bounded(1);
+    let c = cancel.clone();
+    // shortcut: no progress bar and no cancel; the export takes a second or two, add them if large files make it longer.
+    std::thread::spawn(move || {
+        let done = match answer.recv() {
+            Ok(Ok(picture)) => export::write_unless(&c, &target, replace, &picture, format, exif.as_deref(), keep_gps, color.as_ref()),
+            Ok(Err(e)) => Err(card_failed(&e)),
+            Err(e) => Err(reason::technical(e)),
+        };
+        let _ = tx.send_blocking(done);
+    });
+    let ui = ui.clone();
+    glib::MainContext::default().spawn_local(async move {
+        let went = rx.recv().await;
+        ui.exporting.borrow_mut().retain(|c| !Arc::ptr_eq(c, &cancel));
+        batch_export::ended(&ui);
+        let cancelled = cancel.load(std::sync::atomic::Ordering::Relaxed);
+        let text = match went {
+            Ok(Ok(target)) => {
+                let name = target.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                let done = format!("{} {name}", gettext("Exportada:"));
+                without.map_or(done.clone(), |what| format!("{done}\n{what}"))
+            }
+            // by the person, whose window may have stayed
+            Ok(Err(_)) if cancelled => gettext("Exportação cancelada"),
+            Ok(Err(e)) => format!("{}\n{e}", gettext("A foto não pôde ser exportada.")),
+            Err(_) => return,
+        };
+        if !cancelled {
+            batch_export::tell_outside(&ui, &text);
+        }
+        drop(hold);
+        tell_export(&ui, &text);
+    });
+}
+
+/// Says how the export goes, under the edits that could not be written, if that is there.
+fn tell_export(ui: &Rc<Ui>, text: &str) {
+    if ui.state.borrow().not_opened.is_some() {
+        return tell(ui, text);
+    }
+    let failed = ui.unsaved.borrow().iter().map(|u| u.said.clone()).find(|said| says(ui, said));
+    show_notice(ui, &failed.map_or(text.into(), |said| format!("{said}\n{text}")));
 }
 
 fn changed(ui: &Rc<Ui>, e: Edits) {
@@ -1883,45 +2274,153 @@ fn changed(ui: &Rc<Ui>, e: Edits) {
 /// The Lens section's switch changes the source: when the edits ask for the camera's correction (or no
 /// longer do) the photo is opened again from its file and sent to the render thread, as opening is.
 fn sync_source(ui: &Rc<Ui>) {
-    let (path, want) = {
+    let (want, other) = {
         let st = ui.state.borrow();
         let want = st.history.current().lens.camera;
-        match &st.photo {
-            Some(p) if st.lens_calibration && want != st.source_lens => (p.clone(), want),
-            _ => return,
-        }
+        (want, st.lens_calibration && want != st.source_lens)
     };
-    ui.state.borrow_mut().source_lens = want;
+    if other {
+        read_again(ui, want);
+    }
+}
+
+/// How soon the card may be lost again without that being said (our own design): a photo that does not fit would be
+/// read and lost without end.
+const LOST_AGAIN: Duration = Duration::from_secs(10);
+
+/// The card went and is there again with nothing on it: the photo is read again from its file and sent to it.
+fn card_lost(ui: &Rc<Ui>) {
+    let again = {
+        let mut st = ui.state.borrow_mut();
+        (st.lost, st.maps_sent) = (true, None);
+        st.lost_at.replace(std::time::Instant::now()).is_some_and(|t| t.elapsed() < LOST_AGAIN)
+    };
+    if again {
+        tell_card(ui, &revela_render::Error::Lost);
+    } else {
+        request(ui);
+    }
+}
+
+/// Says that the card failed, over the edits that could not be written and where the edits or the marks are: that is still
+/// so, and may not have been read yet.
+fn tell_card(ui: &Rc<Ui>, e: &revela_render::Error) {
+    if ui.state.borrow().not_opened.is_some() {
+        // of the photo that left
+        return;
+    }
+    let told = card_failed(e);
+    let mut text = told.clone();
+    let failed: Vec<String> = ui.unsaved.borrow().iter().map(|u| u.said.clone()).collect();
+    for under in failed.into_iter().chain([edits_elsewhere(), marks_elsewhere()]) {
+        // two photos may have failed for the same reason
+        if says(ui, &under) && !text.contains(&under) {
+            text = format!("{text}\n{under}");
+        }
+    }
+    show_notice(ui, &text);
+    ui.card_told.replace(told);
+}
+
+fn card_failed(e: &revela_render::Error) -> String {
+    let sentence = gettext("A placa de vídeo não deu conta da foto; a memória dela pode ter acabado. Feche outros programas que usam a placa e tente de novo.");
+    reason::of_the_card(e).map_or(sentence.clone(), |why| format!("{sentence}\n{why}"))
+}
+
+/// Reads the open photo again from its file, with the camera's lens correction or without it, and sends it to the
+/// render thread.
+fn read_again(ui: &Rc<Ui>, want: bool) {
+    let (path, edits, had) = {
+        let mut st = ui.state.borrow_mut();
+        let Some(path) = st.photo.clone() else { return };
+        (path, st.history.current().clone(), std::mem::replace(&mut st.source_lens, want))
+    };
+    let maps_file = EditsFile::new(&path, &library_view::data_dir());
     let serial = ui.opening.get() + 1;
     ui.opening.set(serial);
     let (tx, rx) = async_channel::bounded(1);
     std::thread::spawn(move || {
-        let _ = tx.send_blocking(revela_abrir::open_with(&path, want));
+        let photo = read_photo(&path, want);
+        // a map of the photo opened this way was left aside when it was opened the other
+        let maps = photo.as_ref().map_or(vec![], |p| found::maps_of(&maps_file, &edits, p.upright(), p.points_moved()));
+        let _ = tx.send_blocking((photo, maps));
     });
     let ui = ui.clone();
     glib::MainContext::default().spawn_local(async move {
-        let Ok(result) = rx.recv().await else { return };
+        let came = rx.recv().await;
         if ui.opening.get() != serial {
             return;
         }
+        ui.arrived.set(serial);
+        let Ok((result, maps)) = came else { return };
         match result {
             Ok(photo) => {
                 {
                     let mut st = ui.state.borrow_mut();
+                    for (id, map) in maps {
+                        if st.maps.iter().all(|(had, _)| *had != id) {
+                            st.maps.push((id, map));
+                        }
+                    }
                     let scene = photo.kind == revela_abrir::Kind::Raw;
-                    st.size = if (5..=8).contains(&photo.orientation) { (photo.height, photo.width) } else { (photo.width, photo.height) };
+                    st.size = photo.upright();
+                    st.points_moved = photo.points_moved();
                     st.worker.set_photo(photo.width, photo.height, photo.orientation, photo.base_exposure, scene, photo.rgb);
                 }
                 set_title(&ui, false);
                 request(&ui);
                 thumbnails(&ui);
+                found::source_changed(&ui);
             }
             Err(e) => {
-                ui.state.borrow_mut().source_lens = !want;
-                show_notice(&ui, &format!("{}: {e}", gettext("Não foi possível abrir a foto")));
+                ui.state.borrow_mut().source_lens = had;
+                show_notice(&ui, &format!("{}\n{}", gettext("Não foi possível abrir a foto."), reason::of_a_photo(&e)));
             }
         }
     });
+}
+
+/// `path` did not open: the photo before it leaves, with its name and its edits, or it would be taken for this one.
+fn leave_photo(ui: &Rc<Ui>, path: PathBuf) {
+    {
+        let mut st = ui.state.borrow_mut();
+        st.photo = None;
+        st.not_opened = Some(path);
+        st.file = None;
+        st.exif = None;
+        st.zoom = None;
+        st.maps = Default::default();
+        st.history = History::new(Edits::default());
+        // a picture of it on its way comes to nothing
+        st.serial += 1;
+    }
+    ui.masks.selected.set(None);
+    ui.healing.selected.set(None);
+    found::forget(ui);
+    // as large as it was, or the panels beside it would change their width
+    let empty = ui
+        .picture
+        .paintable()
+        .map(|p| gdk::Paintable::new_empty(p.intrinsic_width(), p.intrinsic_height()));
+    ui.picture.set_paintable(empty.as_ref());
+    let blank = |n: usize| -> Vec<_> {
+        (0..n)
+            .map(|_| revela_render::Thumbnail {
+                width: 3,
+                height: 2,
+                pixels: vec![0; 3 * 2 * 4],
+            })
+            .collect()
+    };
+    let ids = ui.looks.ids();
+    ui.simple.set_pictures(&ids, &blank(ids.len()));
+    ui.looks.set_pictures(blank(ids.len()));
+    ui.looks.set_preset_pictures(blank(ui.presets.borrow().len()));
+    ui.scopes
+        .set_data(Default::default(), Default::default(), Default::default());
+    set_sliders(ui);
+    set_title(ui, false);
+    refresh_actions(ui);
 }
 
 /// The camera's switch and the hint under it, as the open photo and its edits have them.
@@ -1969,24 +2468,239 @@ fn connect_lens(ui: &Rc<Ui>) {
     });
 }
 
-/// Ends the change in progress: one undo step, and the edits written.
+/// The window goes: the change in progress is kept, and from there on it has no photo, so nothing still on its
+/// way (a search, a photo opening, a timer, the notice of a paste) writes over what another window does.
+fn close(ui: &Rc<Ui>) {
+    settle(ui);
+    ui.closed.set(true);
+    found::forget(ui);
+    ui.undo_batch.borrow_mut().clear();
+    // a photo still opening is no longer the one waited for
+    ui.opening.set(ui.opening.get() + 1);
+    {
+        let mut st = ui.state.borrow_mut();
+        st.photo = None;
+        st.file = None;
+    }
+    let its_own = |w: &gtk::Window| w.transient_for().as_ref() == Some(ui.window.upcast_ref());
+    for dialog in gtk::Window::list_toplevels().into_iter().filter_map(|w| w.downcast::<gtk::Window>().ok()).filter(its_own) {
+        dialog.destroy();
+    }
+    // the window and its state hold each other, so nothing is dropped: the card's thread is ended here
+    ui.window.set_visible(false);
+    // the disk and the card are waited for away from the loop, which goes on for the other windows, and for one opened
+    // meanwhile; the program does not end before that
+    let hold = ui.window.application().map(|app| app.hold());
+    let thread = ui.state.borrow_mut().worker.end();
+    #[cfg(test)]
+    CLOSING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    glib::MainContext::default().spawn_local(async move {
+        let stuck = gio::spawn_blocking(move || {
+            revela_ajustes::wait_for_writes();
+            let drawing = || thread.as_ref().is_some_and(|t| !t.is_finished());
+            revela_render::wait_for(revela_render::END_WAIT, || !drawing() && !found::searching());
+            thread.filter(|t| !t.is_finished())
+        })
+        .await;
+        STUCK.lock().unwrap_or_else(|e| e.into_inner()).extend(stuck.ok().flatten());
+        #[cfg(test)]
+        CLOSING.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        drop(hold);
+    });
+}
+
+/// The windows closed whose work is still waited for.
+#[cfg(test)]
+static CLOSING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Ends the change in progress: one undo step, and the edits on their way to the disk.
 fn settle(ui: &Rc<Ui>) {
-    let saved = {
+    {
         let mut st = ui.state.borrow_mut();
         if let Some(t) = st.settle_timer.take() {
             t.remove();
         }
         let Some(before) = st.settling_from.take() else { return };
         st.history.commit(before);
-        let edits = st.history.current().clone();
-        st.file.as_ref().map(|f| f.save(&edits))
-    };
-    if let Some(Err(e)) = saved {
-        show_notice(ui, &format!("{}\n{e}", gettext("Os ajustes não puderam ser guardados.")));
     }
+    write(ui);
     set_title(ui, false);
     refresh_actions(ui);
     thumbnails(ui);
+}
+
+/// Edits that could not be written, which their file has: they are written again when the window closes, or the photo is
+/// opened again.
+struct Unsaved {
+    file: EditsFile,
+    /// What was said of it.
+    said: String,
+}
+
+/// Sends the edits as they are to the disk, which the window does not wait for; it says so if they cannot be written.
+fn write(ui: &Rc<Ui>) {
+    // the photo these edits are of, if it is not about to be another
+    let opened = (ui.arrived.get() == ui.opening.get()).then(|| ui.opening.get());
+    let (file, edits) = {
+        let st = ui.state.borrow();
+        let Some(file) = &st.file else { return };
+        (file.clone(), st.history.current().clone())
+    };
+    ui.stayed.set(0);
+    // of the photo as it was opened before: these go on from what is on the screen
+    let before = ui.unsaved.borrow_mut().extract_if(.., |u| u.file.photo() == file.photo() && !u.file.is(&file)).next();
+    if let Some(u) = before {
+        // they may be on their way again
+        u.file.forget_unsaved();
+        unsay(ui, &u.said);
+    }
+    // a copy of these edits as they were does not have the change
+    ui.copies.borrow_mut().retain(|(f, _)| !f.is(&file));
+    say_kept(ui);
+    send(ui, file, opened, |file, done| file.save_later(&edits, done));
+}
+
+/// Sends again the edits that could not be written: those of `photo`, or all.
+fn write_again(ui: &Rc<Ui>, photo: Option<&Path>) {
+    let again: Vec<_> = ui.unsaved.borrow().iter().map(|u| u.file.clone()).filter(|f| photo.is_none_or(|p| p == f.photo())).collect();
+    for file in again {
+        send(ui, file, None, |file, done| file.save_again_later(done));
+    }
+}
+
+type Done = Box<dyn FnOnce(Result<Option<PathBuf>, SaveError>) + Send>;
+
+/// Follows a write of `file` asked for by `ask`.
+fn send(ui: &Rc<Ui>, file: EditsFile, opened: Option<u64>, ask: impl FnOnce(&EditsFile, Done)) {
+    let (tx, rx) = async_channel::bounded(1);
+    let done: Done = Box::new(move |r| {
+        // the window may be closed by now, with nobody left to tell
+        if let Err(e) = &r {
+            // not `eprintln!`, which panics when nobody reads that output: the window would not be told
+            let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("revela: the edits were not saved: {e}\n"));
+        }
+        let _ = tx.send_blocking(r);
+    });
+    ask(&file, done);
+    ui.writing.set(ui.writing.get() + 1);
+    let weak = Rc::downgrade(ui);
+    glib::MainContext::default().spawn_local(async move {
+        let (went, Some(ui)) = (rx.recv().await, weak.upgrade()) else { return };
+        ui.writing.set(ui.writing.get() - 1);
+        // by the window, and not a second try that found nothing to do
+        let changed = opened.is_some() && matches!(went, Ok(Ok(_)));
+        // nothing comes when later edits took the place of these, and it is theirs to say how it went
+        if went.is_ok() {
+            let before = ui.unsaved.borrow().iter().position(|u| u.file.is(&file));
+            if let Some(u) = before.map(|at| ui.unsaved.borrow_mut().remove(at)) {
+                unsay(&ui, &u.said);
+            }
+        }
+        // nor does it matter that edits failed which others took the place of since
+        let went = went.unwrap_or(Ok(None)).or_else(|e| if file.has_unsaved() || matches!(e, SaveError::Overtaken { .. }) { Err(e) } else { Ok(None) });
+        let failed = went.is_err();
+        // changed since: these stay, or others of the photo lost
+        let lost = matches!(went, Err(SaveError::Overtaken { .. }));
+        if changed || lost || matches!(went, Ok(Some(_))) {
+            ui.overtaken.borrow_mut().retain(|f| !(f.is(&file) || lost && f.photo() == file.photo()));
+            ui.copies.borrow_mut().retain(|(f, _)| !f.is(&file));
+            say_kept(&ui);
+        }
+        match went {
+            Err(SaveError::Overtaken { .. }) => {
+                ui.overtaken.borrow_mut().push(file.clone());
+                say_kept(&ui);
+            }
+            Err(e) => {
+                let said = match &e {
+                    SaveError::Kept { kept, why } => {
+                        let mut copies = ui.copies.borrow_mut();
+                        copies.retain(|(f, _)| !f.is(&file));
+                        copies.push((file.clone(), kept.clone()));
+                        format!("{}\n{}", copy_is_in(kept), reason::of_a_write(why))
+                    }
+                    e => {
+                        // the copy may have been made while the change was on its way
+                        if opened.is_some() {
+                            ui.copies.borrow_mut().retain(|(f, _)| !f.is(&file));
+                        }
+                        format!("{}\n{}", gettext("Os ajustes não puderam ser guardados."), reason::of_a_write(e))
+                    }
+                };
+                tell(&ui, &said);
+                ui.unsaved.borrow_mut().push(Unsaved { file, said });
+            }
+            Ok(Some(path)) if path.starts_with(library_view::data_dir()) => {
+                // written again, or as the next photo loads, it is of no opening
+                let now = ui.arrived.get() == ui.opening.get() && ui.state.borrow().photo.as_deref() == Some(file.photo());
+                let opened = opened.or(now.then(|| ui.opening.get()));
+                // no `return`: a window that waits for the disk is closed below
+                if opened.is_none() || opened != ui.edits_read.get() {
+                    untold::note(untold::What::Edits, file.photo());
+                    // it speaks of the photo on the screen: another one opened meanwhile is not told of it, nor a window that went
+                    // Said once in each opening, unless another notice took its place before it was read.
+                    let replaced = ui.notice.is_visible() && !says(&ui, &edits_elsewhere());
+                    if opened == Some(ui.opening.get()) && (replaced || !ui.told_elsewhere.get()) {
+                        tell_edits_elsewhere(&ui, file.photo());
+                    }
+                }
+            }
+            // no longer true
+            Ok(Some(path)) if opened == Some(ui.opening.get()) && !path.starts_with(library_view::data_dir()) => unsay(&ui, &edits_elsewhere()),
+            Ok(_) => {}
+        }
+        if ui.closed.get() {
+            return;
+        }
+        if failed && ui.closing.replace(false) {
+            // the window stays, with what was said of it in sight
+            ui.stayed.set(ui.stayed.get() + 1);
+            show_view(&ui, false);
+        } else if ui.writing.get() == 0 && (ui.closing.get() || ui.stayed.get() > 0 && ui.overtaken.borrow().is_empty() && ui.copies.borrow().is_empty() && ui.unsaved.borrow().is_empty() && ui.state.borrow().settling_from.is_none()) {
+            // also when it stayed for edits whose later ones are written now, unless a slider is being moved
+            ui.window.close();
+        }
+    });
+}
+
+fn copy_is_in(kept: &Path) -> String {
+    gettext("Os ajustes não puderam ser guardados. Uma cópia deles ficou em {path}.").replace("{path}", &kept.to_string_lossy())
+}
+
+/// The notice says, where the person is, that a copy of the edits is in `kept`.
+fn in_notice(ui: &Rc<Ui>, kept: &Path) -> bool {
+    ui.notice.is_mapped() && says(ui, &copy_is_in(kept))
+}
+
+/// Writes the line under the views: the photos whose edits lost to newer ones and are in a copy, where the copies are that
+/// the notice does not say, and that the marks of a folder stay in this computer. With none there is no line.
+fn say_kept(ui: &Rc<Ui>) {
+    // so many names, for the line to stay low (our own design)
+    const NAMED: usize = 3;
+    let photos = ui.overtaken.borrow();
+    let sentence = ngettext(
+        "Esta foto foi mudada em outro lugar, e aquela mudança ficou. Os ajustes desta janela foram guardados no mesmo lugar, com .unread no nome.",
+        "Estas fotos foram mudadas em outro lugar, e aquelas mudanças ficaram. Os ajustes desta janela foram guardados no mesmo lugar, com .unread no nome.",
+        photos.len() as u32,
+    );
+    // which photo, always: another may come to the screen meanwhile
+    let names: Vec<_> = photos.iter().take(NAMED).map(|f| f.photo().file_name().unwrap_or_default().to_string_lossy()).collect();
+    let mut names = names.join(", ");
+    if photos.len() > NAMED {
+        names = gettext("{names} e mais {n}").replace("{n}", &(photos.len() - NAMED).to_string()).replace("{names}", &names);
+    }
+    let copies = (!photos.is_empty()).then(|| format!("{sentence}\n{names}"));
+    let elsewhere = ui.copies.borrow().iter().filter(|(_, kept)| !in_notice(ui, kept)).map(|(_, kept)| copy_is_in(kept)).collect::<Vec<_>>();
+    // two folders of the same name are one line
+    let mut marks: Vec<String> = vec![];
+    for text in ui.marks_below.borrow().iter().map(MarksBelow::text) {
+        if !marks.contains(&text) {
+            marks.push(text);
+        }
+    }
+    let said: Vec<_> = copies.into_iter().chain(elsewhere).chain(marks).collect();
+    ui.kept_text.set_text(&said.join("\n"));
+    ui.kept_bar.set_visible(!said.is_empty());
 }
 
 /// The strip's pictures made again with the edits as they are now.
@@ -2003,6 +2717,9 @@ fn thumbnails(ui: &Rc<Ui>) {
     let weak = Rc::downgrade(ui);
     glib::MainContext::default().spawn_local(async move {
         let (Ok(Ok(pictures)), Some(ui)) = (rx.recv().await, weak.upgrade()) else { return };
+        if ui.state.borrow().photo.is_none() {
+            return;
+        }
         ui.simple.set_pictures(&ui.looks.ids(), &pictures);
         ui.looks.set_pictures(pictures);
     });
@@ -2020,6 +2737,9 @@ fn thumbnails(ui: &Rc<Ui>) {
     let weak = Rc::downgrade(ui);
     glib::MainContext::default().spawn_local(async move {
         let (Ok(Ok(pictures)), Some(ui)) = (rx.recv().await, weak.upgrade()) else { return };
+        if ui.state.borrow().photo.is_none() {
+            return;
+        }
         ui.looks.set_preset_pictures(pictures);
     });
 }
@@ -2052,13 +2772,7 @@ fn step(ui: &Rc<Ui>, back: bool) {
         if back { st.history.undo() } else { st.history.redo() }
     };
     if moved {
-        let saved = {
-            let st = ui.state.borrow();
-            st.file.as_ref().map(|f| f.save(st.history.current()))
-        };
-        if let Some(Err(e)) = saved {
-            show_notice(ui, &format!("{}\n{e}", gettext("Os ajustes não puderam ser guardados.")));
-        }
+        write(ui);
         set_sliders(ui);
         refresh_actions(ui);
         request(ui);
@@ -2067,15 +2781,57 @@ fn step(ui: &Rc<Ui>, back: bool) {
     }
 }
 
+/// The place of the photo, and the scale of the monitor it is on.
+fn place_now(ui: &Rc<Ui>) -> (i32, i32, i32) {
+    (
+        ui.masks.frame.width(),
+        ui.masks.frame.height(),
+        ui.window.scale_factor().max(1),
+    )
+}
+
+/// Develops the photo again for the place it has now, once that has stopped changing.
+fn place_changed(ui: &Rc<Ui>) {
+    if let Some(wait) = ui.place_wait.take() {
+        wait.remove();
+    }
+    let weak = Rc::downgrade(ui);
+    // longer than from one step of a drag to the next, and too short to be waited for (our own design)
+    let wait = glib::timeout_add_local_once(Duration::from_millis(150), move || {
+        let Some(ui) = weak.upgrade() else { return };
+        ui.place_wait.take();
+        if ui.asked_for.get() != place_now(&ui) {
+            request(&ui);
+        }
+    });
+    ui.place_wait.replace(Some(wait));
+}
+
 fn request(ui: &Rc<Ui>) {
+    // a photo on its way goes to the card by itself
+    if ui.state.borrow().lost && ui.arrived.get() == ui.opening.get() {
+        ui.state.borrow_mut().lost = false;
+        let want = ui.state.borrow().source_lens;
+        read_again(ui, want);
+        return proof_window::apply(ui);
+    }
     let mut st = ui.state.borrow_mut();
     if st.photo.is_none() {
         return;
     }
     st.serial += 1;
-    let scale = ui.window.scale_factor().max(1) as u32;
-    // The picture's own size once it has one; before that, the window's.
-    let (w, h) = match (ui.picture.width(), ui.picture.height()) {
+    // the maps the masks name, before the first picture that needs them
+    let maps: found::Maps = found::maps_for(&st.maps, st.history.current(), st.points_moved);
+    let names: Vec<String> = maps.iter().map(|m| m.0.clone()).collect();
+    if st.maps_sent.as_ref() != Some(&names) {
+        st.maps_sent = Some(names);
+        st.worker.set_maps(maps);
+    }
+    let place = place_now(ui);
+    ui.asked_for.set(place);
+    let scale = place.2 as u32;
+    // The size of its place once it has one; before that, the window's.
+    let (w, h) = match (place.0, place.1) {
         (w, h) if w > 1 && h > 1 => (w, h),
         _ => (ui.window.default_width() - 300, ui.window.default_height()),
     };
@@ -2218,6 +2974,17 @@ fn connect_zoom(ui: &Rc<Ui>) {
     ui.picture.add_controller(drag);
 }
 
+/// A box to tick in a column at the side, whose text goes on to another line where it does not fit: a large text would
+/// make the column, and the window, wider.
+fn check_in_a_column(text: &str) -> gtk::CheckButton {
+    let check = gtk::CheckButton::with_label(text);
+    if let Some(label) = std::iter::successors(check.first_child(), |w| w.next_sibling()).find_map(|w| w.downcast::<gtk::Label>().ok()) {
+        label.set_wrap(true);
+        label.set_xalign(0.0);
+    }
+    check
+}
+
 /// Centres the window's own buttons (GTK's `windowcontrols`) found under `widget` in the bar.
 fn center_window_controls(widget: &gtk::Widget) {
     let mut child = widget.first_child();
@@ -2314,7 +3081,12 @@ fn set_values(ui: &Rc<Ui>) {
 
 fn set_title(ui: &Rc<Ui>, pending: bool) {
     let st = ui.state.borrow();
-    let name = st.photo.as_deref().and_then(Path::file_name).map(|n| n.to_string_lossy().into_owned());
+    let name = st
+        .photo
+        .as_deref()
+        .or(st.not_opened.as_deref())
+        .and_then(Path::file_name)
+        .map(|n| n.to_string_lossy().into_owned());
     let text = match (name, pending) {
         (Some(n), true) => format!("{n} •"),
         (Some(n), false) => n,
@@ -2322,12 +3094,31 @@ fn set_title(ui: &Rc<Ui>, pending: bool) {
     };
     ui.window.set_title(Some(&text));
     let (w, h) = st.size;
-    ui.title.set_text(&if st.photo.is_some() { format!("{}\u{2003}{w} × {h} px", text.trim_end_matches(" •")) } else { String::new() });
-    ui.title.set_visible(st.photo.is_some());
+    ui.title.set_text(&match (&st.photo, &st.not_opened) {
+        (Some(_), _) => format!("{}\u{2003}{w} × {h} px", text.trim_end_matches(" •")),
+        (None, Some(_)) => text,
+        (None, None) => String::new(),
+    });
+    ui.title.set_visible(!ui.title.text().is_empty());
 }
 
+/// Turns on what can be done now: with no photo open its controls and buttons do nothing, and in the other views the
+/// shortcuts must not work on the photo behind them.
 fn refresh_actions(ui: &Rc<Ui>) {
     let has_photo = ui.state.borrow().photo.is_some();
+    let page = ui.views.visible_child_name();
+    for name in DEVELOP_ACTIONS {
+        let on = match page.as_deref() {
+            // of the photos selected there
+            Some("biblioteca") => name == "export",
+            // these two show and hide what is over the photo, and need none
+            Some("revelar") => has_photo || matches!(name, "clipping" | "waveform"),
+            _ => false,
+        };
+        if let Some(a) = ui.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+            a.set_enabled(on);
+        }
+    }
     for s in &ui.sliders {
         s.scale.set_sensitive(has_photo);
     }
@@ -2346,9 +3137,292 @@ fn add_target(targets: &mut Vec<palette::Target>, expander: &gtk::Expander, sect
     targets.push(palette::Target { id, name: name.unwrap_or(section).to_owned(), keywords: keywords.to_owned(), section: section.to_owned(), expander: expander.clone(), widget: widget.clone() });
 }
 
+/// Closes one of the bars under the views.
+fn close_button() -> gtk::Button {
+    let b = gtk::Button::from_icon_name("window-close-symbolic");
+    b.set_tooltip_text(Some(&gettext("Fechar")));
+    b.update_property(&[gtk::accessible::Property::Label(&gettext("Fechar"))]);
+    b
+}
+
 fn show_notice(ui: &Rc<Ui>, text: &str) {
     ui.notice.set_text(text);
     ui.notice.set_visible(true);
+}
+
+/// As [`show_notice`], but under why the photo asked for did not open, while there is no other in its place.
+fn tell(ui: &Rc<Ui>, text: &str) {
+    if ui.state.borrow().not_opened.is_none() {
+        show_notice(ui, text);
+    } else if !says(ui, text) {
+        tell_under(ui, text.into());
+    }
+}
+
+/// Says that the edits of the open photo stay in this computer.
+fn tell_edits_elsewhere(ui: &Rc<Ui>, photo: &Path) {
+    ui.told_elsewhere.set(true);
+    // it takes the place of the same said of the marks
+    unsay(ui, &marks_elsewhere());
+    tell_under(ui, edits_elsewhere());
+    let (photo, opening) = (photo.to_owned(), ui.opening.get());
+    when_read(ui, edits_elsewhere(), move |ui| {
+        if ui.opening.get() == opening {
+            ui.edits_read.set(Some(opening));
+            // it says it for the photo's marks too
+            untold::forget(|what, path| what != untold::What::Folder && path == photo);
+        }
+    });
+}
+
+fn edits_elsewhere() -> String {
+    gettext("A pasta desta foto não aceita gravação: os ajustes dela ficam guardados neste computador.")
+}
+
+/// The photo just opened says where its edits or its marks are, when that was not read yet.
+fn tell_untold(ui: &Rc<Ui>) {
+    let Some(file) = ui.state.borrow().file.clone() else { return };
+    let folder = file.photo().parent().map(Path::to_owned);
+    match untold::waiting(&file) {
+        Some(untold::What::Edits) => tell_edits_elsewhere(ui, file.photo()),
+        Some(untold::What::Marks) => tell_marks(ui, folder),
+        Some(untold::What::Folder) => tell_marks_below(ui, folder.map(|folder| Marked { folder, refused: true })),
+        None => {}
+    }
+}
+
+/// The time that something is in front of the person. A window minimised, on another workspace or behind the lock screen is
+/// still mapped: the desktop says that it is suspended (KWin), and GTK goes on counting frames, or asks it for none (Koema
+/// Comp).
+#[derive(Default)]
+struct Seen(Option<(Instant, i64)>);
+
+impl Seen {
+    /// What there is of it since the last time, and asks for one more frame to know of the next.
+    fn more(&mut self, shown: &impl IsA<gtk::Widget>) -> Duration {
+        let suspended = shown.root().and_downcast::<gtk::Window>().is_some_and(|w| w.is_suspended());
+        let Some(clock) = shown.frame_clock().filter(|_| shown.is_mapped() && !suspended) else {
+            self.0 = None;
+            return Duration::ZERO;
+        };
+        shown.queue_draw();
+        self.since(Instant::now(), clock.frame_counter())
+    }
+
+    fn since(&mut self, now: Instant, frame: i64) -> Duration {
+        match self.0 {
+            Some((_, before)) if before == frame => Duration::ZERO,
+            before => {
+                self.0 = Some((now, frame));
+                // a longer way from one frame to the next, and nobody was looking (our own design)
+                before.map(|(at, _)| now - at).filter(|way| *way <= Duration::from_secs(2)).unwrap_or_default()
+            }
+        }
+    }
+}
+
+/// Runs `then` once the notice said `text` in front of the person for [`READ_AFTER`]: under another view the time stops, and
+/// with another notice in its place it never runs.
+fn when_read(ui: &Rc<Ui>, text: String, then: impl FnOnce(&Rc<Ui>) + 'static) {
+    let nth = ui.notices_told.get().wrapping_add(1);
+    ui.notices_told.set(nth);
+    let (weak, mut then) = (Rc::downgrade(ui), Some(then));
+    let (mut there, mut seen) = (Duration::ZERO, Seen::default());
+    glib::timeout_add_local(LOOKED_AT, move || {
+        let Some(ui) = weak.upgrade().filter(|ui| !ui.closed.get() && ui.notices_told.get() == nth && says(ui, &text)) else {
+            return glib::ControlFlow::Break;
+        };
+        there += seen.more(&ui.notice);
+        if there < READ_AFTER {
+            return glib::ControlFlow::Continue;
+        }
+        if let Some(then) = then.take() {
+            then(&ui);
+        }
+        glib::ControlFlow::Break
+    });
+}
+
+/// Where the marks of the photos of these folders are was read.
+fn marks_read(ui: &Rc<Ui>, folders: &[PathBuf]) {
+    let mut told = ui.marks_told.borrow_mut();
+    for folder in folders {
+        if !told.contains(folder) {
+            told.push(folder.clone());
+        }
+    }
+    untold::forget(|what, path| match what {
+        untold::What::Edits => false,
+        untold::What::Marks => folders.iter().any(|f| path.parent() == Some(f)),
+        untold::What::Folder => folders.iter().any(|f| path == f),
+    });
+}
+
+fn marks_elsewhere() -> String {
+    gettext("A pasta desta foto não aceita gravação: as marcas dela ficam guardadas neste computador.")
+}
+
+/// How long the notice is there before it counts as read (our own design: its two lines, read without hurry).
+/// Longer for the tests, whose photos take their time to open.
+const READ_AFTER: Duration = Duration::from_secs(if cfg!(test) { 8 } else { 5 });
+
+/// How often what waits to be read is looked at, and not at each way to another photo: keys, the pointer, a folder read
+/// again, another view.
+const LOOKED_AT: Duration = Duration::from_millis(200);
+
+/// Says that the marks of the photos of `folder` stay in this computer, unless that was read already. Another notice in its
+/// place before that, or another folder, and it is said again at the next mark there.
+fn tell_marks(ui: &Rc<Ui>, folder: Option<PathBuf>) {
+    let Some(folder) = folder else { return };
+    // the notice says it of this folder
+    ui.marks_below.borrow_mut().retain(|m| !m.is_of(&folder));
+    say_kept(ui);
+    if ui.marks_told.borrow().contains(&folder) || says(ui, &marks_elsewhere()) {
+        return;
+    }
+    tell_elsewhere(ui, &gettext("As marcas não puderam ser guardadas."), marks_elsewhere());
+    ui.marks_telling.replace(Some(folder.clone()));
+    when_read(ui, marks_elsewhere(), move |ui| {
+        marks_read(ui, &[folder]);
+        ui.marks_telling.take();
+    });
+}
+
+/// What the line under the views says of the marks given at once to one or more photos.
+struct MarksBelow {
+    /// The folder of each photo whose mark was refused there.
+    refused: Vec<PathBuf>,
+    /// The view the marks were given in.
+    view: Option<glib::GString>,
+    /// How long it has been there.
+    there: Duration,
+}
+
+impl MarksBelow {
+    /// It speaks of one photo, by the name of this folder.
+    fn is_of(&self, folder: &Path) -> bool {
+        matches!(&self.refused[..], [one] if one == folder)
+    }
+
+    fn text(&self) -> String {
+        match &self.refused[..] {
+            [folder] => gettext("A pasta {pasta} não aceita gravação: as marcas das fotos dela ficam guardadas neste computador.")
+                .replace("{pasta}", &folder.file_name().unwrap_or(folder.as_os_str()).to_string_lossy()),
+            of => gettext("Em {n} delas, a pasta não aceita gravação: as marcas ficam guardadas neste computador.").replace("{n}", &of.len().to_string()),
+        }
+    }
+}
+
+/// The same for the photos `marked` out of Revelar, on the line under the views. Said of one photo it has the name of the
+/// folder, so it stays until it can have been read, whatever comes to the front: the Cull goes on at each mark, and the next
+/// photo may be of another folder. Read, it leaves when no photo in front is of that folder, or with the next mark; and at
+/// any time with a mark that the folder takes. Said of several it speaks of "them", and leaves with them.
+fn tell_marks_below(ui: &Rc<Ui>, marked: impl IntoIterator<Item = Marked>) {
+    let marked: Vec<_> = marked.into_iter().collect();
+    if marked.is_empty() {
+        // the marks are as they were
+        return;
+    }
+    let (refused, taken): (Vec<_>, Vec<_>) = marked.into_iter().partition(|m| m.refused);
+    let refused: Vec<_> = refused.into_iter().map(|m| m.folder).collect();
+    let all_in = |folders: &[PathBuf], others: &[PathBuf]| folders.iter().all(|f| others.contains(f));
+    let told = all_in(&refused, &ui.marks_told.borrow());
+    for (n, folder) in refused.iter().enumerate() {
+        if !refused[..n].contains(folder) && !ui.marks_told.borrow().contains(folder) {
+            untold::note(untold::What::Folder, folder);
+        }
+    }
+    {
+        let mut below = ui.marks_below.borrow_mut();
+        let same = |m: &MarksBelow| m.refused.len().min(2) == refused.len().min(2) && all_in(&m.refused, &refused) && all_in(&refused, &m.refused);
+        below.retain(|m| m.there < READ_AFTER && !taken.iter().any(|t| m.is_of(&t.folder)) && (same(m) || m.refused.len() == 1 && !(refused.len() > 1 && refused.contains(&m.refused[0]))));
+        let view = ui.views.visible_child_name();
+        match below.iter_mut().find(|m| same(m)) {
+            // the time goes on
+            Some(before) => (before.refused, before.view) = (refused, view),
+            None if !told => below.insert(0, MarksBelow { refused, view, there: Duration::ZERO }),
+            None => {}
+        }
+    }
+    say_kept(ui);
+    if ui.marks_below.borrow().is_empty() || ui.marks_watched.replace(true) {
+        return;
+    }
+    let weak = Rc::downgrade(ui);
+    let mut seen = Seen::default();
+    glib::timeout_add_local(LOOKED_AT, move || {
+        let Some(ui) = weak.upgrade().filter(|ui| !ui.closed.get()) else { return glib::ControlFlow::Break };
+        // it asks for frames: not for a line that was read and stays
+        let unread = ui.marks_below.borrow().iter().any(|m| m.there < READ_AFTER);
+        let more = if unread { seen.more(&ui.kept_bar) } else { std::mem::take(&mut seen); Duration::ZERO };
+        let (view, front) = (ui.views.visible_child_name(), in_front(&ui));
+        let before = ui.marks_below.borrow().len();
+        ui.marks_below.borrow_mut().retain_mut(|m| {
+            let read = m.there >= READ_AFTER;
+            let in_front = m.view == view && front.iter().any(|photo| photo.parent().is_some_and(|folder| m.refused.iter().any(|f| f == folder)));
+            if !in_front && (read || m.refused.len() > 1) {
+                return false;
+            }
+            m.there += more;
+            if !read && m.there >= READ_AFTER {
+                marks_read(&ui, &m.refused);
+            }
+            true
+        });
+        let left = ui.marks_below.borrow().len();
+        if left != before {
+            say_kept(&ui);
+        }
+        if left == 0 {
+            ui.marks_watched.set(false);
+            return glib::ControlFlow::Break;
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
+/// The photos that a mark given now, out of Revelar, would go to.
+fn in_front(ui: &Rc<Ui>) -> Vec<PathBuf> {
+    let one = if in_library(ui) {
+        return ui.library.selected_paths();
+    } else if in_cull(ui) {
+        ui.cull.current()
+    } else if in_compare(ui) {
+        ui.compare.current()
+    } else if in_survey(ui) {
+        ui.survey.current()
+    } else {
+        None
+    };
+    one.map(|item| item.path).into_iter().collect()
+}
+
+/// True while the notice on the screen says `text`, alone or with something else.
+fn says(ui: &Rc<Ui>, text: &str) -> bool {
+    ui.notice.is_visible() && ui.notice.text().contains(text)
+}
+
+/// Says where something was kept, under what is there: that was said a moment ago (by a paste, by the opening) and may not
+/// have been read. The failure to keep the same is `over`.
+fn tell_elsewhere(ui: &Rc<Ui>, over: &str, text: String) {
+    if ui.notice.text().starts_with(over) { show_notice(ui, &text) } else { tell_under(ui, text) }
+}
+
+/// Says it under what the notice says, if it is there.
+fn tell_under(ui: &Rc<Ui>, mut text: String) {
+    if ui.notice.is_visible() {
+        text = format!("{}\n{text}", ui.notice.text());
+    }
+    show_notice(ui, &text);
+}
+
+/// Takes away what was `told` and is no longer so; what else is said there, above or under it, stays.
+fn unsay(ui: &Rc<Ui>, told: &str) {
+    let text = format!("\n{}\n", ui.notice.text());
+    // what the card says may end in a line of its own: only what goes away is touched
+    let Some((above, under)) = text.split_once(&format!("\n{told}\n")) else { return };
+    let rest: Vec<&str> = [above.strip_prefix('\n').unwrap_or_default(), under.strip_suffix('\n').unwrap_or_default()].into_iter().filter(|t| !t.is_empty()).collect();
+    if rest.is_empty() { ui.notice.set_visible(false) } else { ui.notice.set_text(&rest.join("\n")) }
 }
 
 /// The crop group of the panel: a button that opens the tool, and the tool's controls, shown
@@ -2856,6 +3930,16 @@ fn caption(text: &str) -> gtk::Label {
     label
 }
 
+/// What a test does with no card: it fails, unless the environment says this machine has none on purpose;
+/// then it is skipped, and says so. An error of any other kind is a card that failed, and fails the test.
+#[cfg(test)]
+fn no_card(e: &revela_render::Error) {
+    assert!(matches!(e, revela_render::Error::NoGpu(_)), "not for want of a card: {e}");
+    assert!(std::env::var_os("REVELA_TESTS_WITHOUT_CARD").is_some(), "this test needs a card: {e}");
+    // not by `eprintln!`: what that says of a test that passes is not shown
+    let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("skipped, this machine has no card: {e}\n"));
+}
+
 /// A short line that explains, under what it explains.
 fn hint(text: &str) -> gtk::Label {
     let label = gtk::Label::new(Some(text));
@@ -2912,4 +3996,17 @@ fn tint(e: &mut Edits, range: usize) -> &mut revela_ajustes::Tint {
 
 fn tints(e: &Edits) -> [revela_ajustes::Tint; 3] {
     [e.grading.shadows, e.grading.midtones, e.grading.highlights]
+}
+
+#[cfg(test)]
+mod seen {
+    use super::*;
+
+    #[test]
+    fn only_the_time_with_frames_counts() {
+        let (start, mut seen) = (Instant::now(), Seen::default());
+        let mut at = |ms, frame| seen.since(start + Duration::from_millis(ms), frame).as_millis();
+        assert_eq!([at(0, 1), at(200, 2), at(400, 2), at(1200, 3)], [0, 200, 0, 1000], "a slow display counts whole");
+        assert_eq!([at(1400, 3), at(60_000, 3), at(60_200, 4), at(60_400, 5)], [0, 0, 0, 200], "a minute minimised does not");
+    }
 }

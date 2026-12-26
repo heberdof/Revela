@@ -347,6 +347,9 @@ fn action_words() -> Vec<(&'static str, String, String)> {
         ("mask-linear", gettext("Nova máscara: Gradiente linear"), "".into()),
         ("mask-radial", gettext("Nova máscara: Radial"), "".into()),
         ("mask-brush", gettext("Nova máscara: Pincel"), "".into()),
+        ("mask-sky", gettext("Nova máscara: Céu"), "".into()),
+        ("mask-person", gettext("Nova máscara: Pessoa"), "".into()),
+        ("mask-subject", gettext("Nova máscara: Assunto"), "".into()),
         ("upright-level", gettext("Perspectiva automática: Nível"), "".into()),
         ("upright-vertical", gettext("Perspectiva automática: Vertical"), "".into()),
         ("upright-full", gettext("Perspectiva automática: Completa"), "".into()),
@@ -359,6 +362,7 @@ fn action_words() -> Vec<(&'static str, String, String)> {
         ("survey", gettext("Survey"), "N".into()),
         ("proof-window", gettext("Prova de papel…"), "".into()),
         ("proof", gettext("Prova de papel"), "".into()),
+        ("subject-mask", gettext("Máscara Assunto"), "".into()),
         ("about", gettext("Sobre o Revela"), "".into()),
     ]
 }
@@ -373,8 +377,9 @@ fn fits_now(ui: &Rc<Ui>, name: &str) -> bool {
         "mode-simple" => !in_library && ui.mode.get() == simple::Mode::Pro,
         "mode-pro" => !in_library && ui.mode.get() == simple::Mode::Simple,
         "survey" => in_library,
+        "mask-subject" => photo && !in_library && ui.masks.subject.get(),
         "export" | "copy-edits" | "paste-edits" | "save-preset" | "cull" | "compare-many" => in_library || photo,
-        "undo" | "redo" | "zoom-in" | "zoom-out" | "zoom-fit" | "zoom-100" | "zoom-toggle" | "crop" | "split" | "compare" | "clipping" | "waveform" | "proof" | "masks" | "healing" | "mask-linear" | "mask-radial" | "mask-brush" | "upright-level" | "upright-vertical" | "upright-full" => photo && !in_library,
+        "undo" | "redo" | "zoom-in" | "zoom-out" | "zoom-fit" | "zoom-100" | "zoom-toggle" | "crop" | "split" | "compare" | "clipping" | "waveform" | "proof" | "masks" | "healing" | "mask-linear" | "mask-radial" | "mask-brush" | "mask-sky" | "mask-person" | "upright-level" | "upright-vertical" | "upright-full" => photo && !in_library,
         _ => true,
     }
 }

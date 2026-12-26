@@ -1,0 +1,79 @@
+version = 1
+
+[edits]
+exposure = 0.9
+contrast = -0.1
+saturation = 0.0
+highlights = 0.0
+shadows = 0.0
+whites = 0.0
+blacks = 0.0
+temperature = 0.0
+tint = 0.0
+vibrance = 0.0
+monochrome = 0.0
+
+[edits.curves]
+all = []
+red = []
+green = []
+blue = []
+
+[edits.crop]
+rect = [0.0, 0.0, 1.0, 1.0]
+angle = 0.0
+turns = 0
+mirror = false
+vertical = 0.0
+horizontal = 0.0
+scale = 1.0
+aspect = 0.0
+guides = [[0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0]]
+guide_count = 0
+
+[edits.hsl]
+hue = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+saturation = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+luminance = [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+
+[edits.grading]
+balance = 0.0
+blending = 0.5
+
+[edits.grading.shadows]
+hue = 0.0
+strength = 0.0
+
+[edits.grading.midtones]
+hue = 0.0
+strength = 0.0
+
+[edits.grading.highlights]
+hue = 0.0
+strength = 0.0
+
+[edits.grain]
+amount = 0.0
+size = 0.5
+
+[edits.vignette]
+amount = 0.0
+midpoint = 0.5
+feather = 0.5
+
+[edits.detail]
+sharpening = 0.0
+radius = 1.0
+clarity = 0.0
+noise = 0.0
+colour_noise = 0.0
+texture = 0.0
+dehaze = 0.0
+
+[edits.lens]
+camera = false
+distortion = 0.0
+vignette = 0.0
+midpoint = 0.5
+purple = 0.0
+green = 0.0

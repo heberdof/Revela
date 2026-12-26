@@ -5,6 +5,10 @@ edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 
+[features]
+# for the tests of the window: a slow disk to order, and files aged by hand
+probe = []
+
 [dependencies]
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.2"

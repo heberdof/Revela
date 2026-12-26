@@ -17,7 +17,7 @@ Editor de fotos para arquivos RAW de câmera e para os formatos comuns de imagem
 - **Dois modos**: o Pro, com todos os controles, e o Simples, com a foto grande, os looks por família e quatro barras (Luz, Contraste, Cor e Saturação). Trocar de modo não perde nada, e o Revela lembra o último.
 - **Recorte e endireitar**, antes e depois, vista dividida, histograma, desfazer e refazer.
 - **Lente e perspectiva**: a correção que a câmera grava no RAW (distorção, franjas e vinheta), a Distorção, a Vinheta da lente e as Franjas na seção Lente; no Recortar, a perspectiva (Vertical, Horizontal, Escala e Proporção) com Auto (Nível, Vertical e Completo) e Guiada, que endireita por linhas que você desenha. Tudo numa só conta, sem perder qualidade.
-- **Máscaras**: Gradiente linear, Radial e Pincel (com Borracha, Suavidade e Fluxo), cada uma com a Faixa de luminância e a Faixa de cor (um conta-gotas na foto) para afinar onde vale, e com os seus ajustes de Luz, Cor, Claridade, Textura, Neblina, Nitidez e Ruído, somados aos da foto. Até 16 por foto, numa lista que esconde, renomeia e apaga; a escolhida aparece em vermelho enquanto se edita. As posições ficam em partes da foto em pé, então acompanham o recorte, o giro, a perspectiva e a lente, e cabem em fotos de outro tamanho. O modo Simples aplica as máscaras, mas não as mostra.
+- **Máscaras**: Gradiente linear, Radial e Pincel (com Borracha, Suavidade e Fluxo), cada uma com a Faixa de luminância e a Faixa de cor (um conta-gotas na foto) para afinar onde vale, e com os seus ajustes de Luz, Cor, Claridade, Textura, Neblina, Nitidez e Ruído, somados aos da foto. Três se fazem sozinhas, no seu computador e sem internet: Céu, Pessoa e Assunto. O pincel retoca o que elas acharam, e elas ficam na foto delas: colar os ajustes em outra não as leva. Assunto vem desligada, porque usa muita memória da placa de vídeo, e se liga no menu da janela. Até 16 por foto, numa lista que esconde, renomeia e apaga; a escolhida aparece em vermelho enquanto se edita. As posições ficam em partes da foto em pé, então acompanham o recorte, o giro, a perspectiva e a lente, e cabem em fotos de outro tamanho. O modo Simples aplica as máscaras, mas não as mostra.
 - **Prova de papel** (menu ☰): escolha o perfil ICC do papel e da impressora (RGB ou CMYK; o Revela não traz perfis), o encaixe das cores (Perceptual ou Relativa), "Simular o papel e a tinta" e "Mostrar as cores fora do papel" (em cinza médio), e a foto na tela passa a mostrar como sairia impressa. Ela vale só para a vista da foto (não para as miniaturas, o histograma e a forma de onda), não entra nos ajustes e fica guardada na janela; liga e desliga pelo interruptor do mesmo menu. Ao exportar, "Perfil de cor" grava o arquivo no perfil escolhido (RGB em JPEG, PNG e TIFF; CMYK só em TIFF).
 - **Corretivo**: um clique no defeito faz uma correção redonda, um arrasto faz uma com a forma do traço; a origem se escolhe sozinha perto dali (a área cuja borda mais se parece com a do defeito) e pode ser arrastada. Dois modos, Corrigir (a textura da origem com o tom e a luz da borda) e Clonar (cópia fiel), com Tamanho, Suavidade e Opacidade em cada correção, até 200 por foto, guardadas no arquivo de ajustes e valendo sobre a foto antes de qualquer outro ajuste. Acompanham recorte, giro, espelho, perspectiva e distorção.
 - **Exporta** em JPEG, PNG ou TIFF (8 ou 16 bits). JPEG e PNG levam os dados da câmera; a localização (GPS) sai da foto, a menos que você peça para manter.
@@ -98,7 +98,9 @@ Dê um duplo clique numa barra para ela voltar ao padrão.
 - **Outras distribuições:** baixe o AppImage ou o Flatpak na [página de versões](../../releases). Os dois precisam de uma placa de vídeo com Vulkan.
   - **AppImage:** confira a soma (`sha256sum -c Revela-<versão>-x86_64.AppImage.sha256`), dê permissão de execução (`chmod +x Revela-<versão>-x86_64.AppImage`) e abra. Ele pede a biblioteca C 2.39 ou mais nova (Ubuntu 24.04, Debian 13, Fedora 40 ou mais novos).
   - **Flatpak:** `flatpak install --user Revela-<versão>-x86_64.flatpak`. O Flatpak busca no Flathub o GNOME 51, sobre o qual ele roda.
-- **Montar os pacotes:** o AppImage com `scripts/appimage.sh` e o Flatpak com a receita `flatpak/org.koema.Revela.yml`.
+- **Montar os pacotes:** o AppImage com `scripts/appimage.sh` (que no fim lê nele, com `scripts/names.py`, os nomes que um leitor de tela ouve nos menus: se falhar, não publique) e o Flatpak com a receita `flatpak/org.koema.Revela.yml`.
+  - **O que a leitura precisa:** `kwin_wayland`, `dbus-daemon`, `at-spi2-core`, `python-gobject`, `libei` e as localidades `pt_BR.UTF-8` e `en_US.UTF-8`. `scripts/names.py --needs` diz o que falta, e o `scripts/appimage.sh` pergunta isso antes de começar.
+  - **Quem roda o `scripts/appimage/montar.sh` direto pula a leitura:** rode `scripts/names.py <AppImage>` antes de publicar. O Flatpak não é lido.
 
 ## Compilar e testar
 
@@ -109,7 +111,11 @@ cargo build --locked
 cargo test --locked
 ```
 
-Os testes que usam a placa de vídeo se pulam sozinhos quando não há uma.
+Os testes que usam a placa de vídeo falham quando não há uma. Numa máquina sem placa, `REVELA_TESTS_WITHOUT_CARD=1 cargo test --locked` os pula, e cada um diz isso.
+
+Os testes da máscara Assunto falham quando falta o arquivo da rede dela, `data/masks/subject/subject.bin`, grande demais para o repositório; o `LICENSE` da pasta diz como fazê-lo. `REVELA_TESTS_WITHOUT_SUBJECT=1` pula esses testes, e cada um diz isso.
+
+Os fluxos da janela são testes ignorados pelo `cargo test`; `scripts/flows.sh` roda todos, cada um numa tela privada e com uma pasta pessoal de mentira (pede `gtk4-broadwayd`), e diz quais passaram. Rode-o antes de dar uma mudança por pronta. O que alguns fluxos pedem a mais está no começo do roteiro.
 
 ## Licença
 
@@ -137,7 +143,7 @@ A photo editor for camera RAW files and the common image formats. It is the defa
 - **Two modes**: Pro, with every control, and Simple, with the big photo, the looks by family and four bars (Light, Contrast, Colour and Saturation). Switching modes loses nothing, and Revela remembers the last one.
 - **Crop and straighten**, before and after, split view, histogram, undo and redo.
 - **Lens and perspective**: the correction the camera writes into a RAW (distortion, fringes and vignetting), plus Distortion, Lens vignette and Fringes in the Lens section; in the Crop tool, the perspective (Vertical, Horizontal, Scale and Aspect) with Auto (Level, Vertical and Full) and Guided, which straightens by lines you draw. All of it in one transformation, with one resampling.
-- **Masks**: Linear gradient, Radial and Brush (with Eraser, Softness and Flow), each refined by a Luminance range and a Colour range (a picker on the photo) to say where it holds, and each with its own Light, Colour, Clarity, Texture, Dehaze, Sharpening and Noise adjustments, added to the photo's. Up to 16 per photo, in a list that hides, renames and deletes; the chosen one shows in red while it is edited. Positions are kept as parts of the upright photo, so they follow the crop, the turns, the perspective and the lens, and fit a photo of another size. Simple mode applies the masks but does not show them.
+- **Masks**: Linear gradient, Radial and Brush (with Eraser, Softness and Flow), each refined by a Luminance range and a Colour range (a picker on the photo) to say where it holds, and each with its own Light, Colour, Clarity, Texture, Dehaze, Sharpening and Noise adjustments, added to the photo's. Three make themselves, on your computer and with no internet: Sky, Person and Subject. The brush touches up what they found, and they stay with their photo: pasting the edits on another does not take them along. Subject comes turned off, because it uses a lot of the graphics card's memory, and is turned on in the window's menu. Up to 16 per photo, in a list that hides, renames and deletes; the chosen one shows in red while it is edited. Positions are kept as parts of the upright photo, so they follow the crop, the turns, the perspective and the lens, and fit a photo of another size. Simple mode applies the masks but does not show them.
 - **Paper proof** (the ☰ menu): choose the ICC profile of the paper and the printer (RGB or CMYK; Revela brings none), how the colours are fitted (Perceptual or Relative), "Simulate the paper and the ink" and "Show the colours beyond the paper" (in middle grey), and the photo on the screen shows how it would print. It only touches the photo's own view (not the thumbnails, the histogram or the waveform), is not part of the edits and is kept by the window; the switch in the same menu turns it on and off. When exporting, "Colour profile" writes the file in the chosen profile (RGB in JPEG, PNG and TIFF; CMYK in TIFF only).
 - **Healing**: a click on a blemish makes a round correction, a drag one the shape of the stroke; the source picks itself nearby (the area whose edge looks most like the blemish's) and can be dragged. Two modes, Heal (the source's texture with the tone and light of the edge) and Clone (a faithful copy), with Size, Softness and Opacity on each correction, up to 200 per photo, kept in the edits file and applied to the photo before any other adjustment. They follow the crop, turns, mirror, perspective and distortion.
 - **Exports** to JPEG, PNG or TIFF (8 or 16 bits). JPEG and PNG carry the camera data; the location (GPS) is left out unless you ask to keep it.
@@ -218,7 +224,9 @@ Double-click a slider to put it back to its default.
 - **Other distributions:** download the AppImage or the Flatpak from the [releases page](../../releases). Both need a graphics card with Vulkan.
   - **AppImage:** check the sum (`sha256sum -c Revela-<version>-x86_64.AppImage.sha256`), make it executable (`chmod +x Revela-<version>-x86_64.AppImage`) and open it. It asks for the C library 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40 or newer).
   - **Flatpak:** `flatpak install --user Revela-<version>-x86_64.flatpak`. Flatpak fetches from Flathub GNOME 51, which it runs on.
-- **Building the packages:** the AppImage with `scripts/appimage.sh` and the Flatpak with the recipe `flatpak/org.koema.Revela.yml`.
+- **Building the packages:** the AppImage with `scripts/appimage.sh` (which ends by reading in it, with `scripts/names.py`, the names a screen reader is told in the menus: if that fails, do not publish it) and the Flatpak with the recipe `flatpak/org.koema.Revela.yml`.
+  - **What the reading needs:** `kwin_wayland`, `dbus-daemon`, `at-spi2-core`, `python-gobject`, `libei` and the locales `pt_BR.UTF-8` and `en_US.UTF-8`. `scripts/names.py --needs` says what is missing, and `scripts/appimage.sh` asks it before it begins.
+  - **Running `scripts/appimage/montar.sh` by itself skips the reading:** run `scripts/names.py <AppImage>` before publishing. The Flatpak is not read.
 
 ### Build and test
 
@@ -229,7 +237,11 @@ cargo build --locked
 cargo test --locked
 ```
 
-The tests that use the graphics card skip themselves when there is none.
+The tests that use the graphics card fail when there is none. On a machine without one, `REVELA_TESTS_WITHOUT_CARD=1 cargo test --locked` skips them, and each says so.
+
+The tests of the Subject mask fail when the file of its network is missing: `data/masks/subject/subject.bin`, too large for the repository; the `LICENSE` in that folder says how to make it. `REVELA_TESTS_WITHOUT_SUBJECT=1` skips them, and each says so.
+
+The window flows are tests that `cargo test` ignores; `scripts/flows.sh` runs them all, each on a private display with a throwaway home folder (it needs `gtk4-broadwayd`), and says which passed. Run it before calling a change done. What some flows ask for besides is at the top of the script.
 
 ### Licence
 

@@ -7,10 +7,10 @@ use std::rc::Rc;
 use gtk4 as gtk;
 use gtk::{glib, prelude::*};
 
-use revela_ajustes::{Edits, EditsFile, Preset, Section};
+use revela_ajustes::{Edits, EditsFile, Found, Preset, Section, Shape};
 
-use crate::i18n::gettext;
-use crate::{Ui, library_view};
+use crate::i18n::{gettext, ngettext};
+use crate::{Ui, library_view, untold};
 
 /// Where the last choice of sections is kept, as the strip's choice is.
 fn choice_file() -> PathBuf {
@@ -42,6 +42,31 @@ fn name_of(s: Section) -> String {
 /// Tells the person something short: on the Library's line, or over the photo in Revelar.
 fn say(ui: &Rc<Ui>, text: &str) {
     if crate::in_library(ui) { ui.library.say(text) } else { crate::show_notice(ui, text) }
+}
+
+/// Which of the masks found by the program `from` has: of the sky, of the people, of a subject.
+fn has_found(from: &Edits) -> (bool, bool, bool) {
+    let has = |kind| from.masks.iter().any(|m| matches!(m.shape, Shape::Map { of, .. } if of == kind));
+    (has(Found::Sky), has(Found::Person), has(Found::Subject))
+}
+
+/// What is said when masks found by the program stay behind: a map is of the photo it was found in, and finding
+/// another's takes the card and the photo itself, which a paste over many photos does not open.
+fn found_stays(from: &Edits) -> String {
+    match has_found(from) {
+        (_, _, true) => gettext("As máscaras encontradas pelo Revela não foram junto: cada uma só vale na foto em que foi encontrada."),
+        (_, false, _) => gettext("As máscaras de céu não foram junto: cada uma só vale na foto em que foi encontrada."),
+        (false, true, _) => gettext("As máscaras de pessoa não foram junto: cada uma só vale na foto em que foi encontrada."),
+        (true, true, _) => gettext("As máscaras de céu e de pessoa não foram junto: cada uma só vale na foto em que foi encontrada."),
+    }
+}
+
+/// The same after a paste, which leaves the masks of the photo that receives alone when it has none to bring.
+fn found_stayed(from: &Edits) -> String {
+    match revela_ajustes::no_mask_travels(from) {
+        true => format!("{} {}", found_stays(from), gettext("As máscaras que já havia no destino ficaram como estavam.")),
+        false => found_stays(from),
+    }
 }
 
 /// The Cull, the Compare and the Survey have no copying of their own.
@@ -214,16 +239,44 @@ pub fn paste(ui: &Rc<Ui>) {
         crate::settle(ui);
         crate::set_sliders(ui);
     }
+    // should the edits not be written, that is said later and takes the place of this
+    if revela_ajustes::leaves_maps(&from, &sections) {
+        say(ui, &found_stayed(&from));
+    }
 }
 
 /// Pastes into the photos and keeps what they had, for the "Desfazer" of the notice.
 pub fn paste_batch(ui: &Rc<Ui>, photos: &[PathBuf], from: &Edits, sections: &[Section]) {
+    if ui.closed.get() {
+        return;
+    }
+    // a change, after which the window does not close by itself
+    ui.stayed.set(0);
+    // before they are read, which waits for it: those that could not be written are pasted over, and not lost
+    for photo in photos {
+        crate::write_again(ui, Some(photo));
+    }
     let batch = revela_ajustes::paste_into(photos, &library_view::data_dir(), from, sections);
-    reload_open(ui, batch.before.iter().map(|(p, _)| p.as_path()));
+    reload_open(ui, batch.before.iter().map(|(f, _)| f.photo()));
     let n = batch.before.len();
     let mut text = if n == 1 { gettext("Ajustes colados em 1 foto") } else { gettext("Ajustes colados em {n} fotos").replace("{n}", &n.to_string()) };
+    // the count has no full stop of its own, and each sentence after it has
+    let mut rest = vec![];
+    // the bar gives a count, and each of them says it when it opens
+    untold::note_all(untold::What::Edits, batch.in_data.iter().map(PathBuf::as_path));
+    match batch.in_data.len() {
+        0 => {}
+        _ if n == 1 => rest.push(gettext("A pasta dela não aceita gravação: os ajustes ficam guardados neste computador.")),
+        of => rest.push(gettext("Em {n} delas, a pasta não aceita gravação: os ajustes ficam guardados neste computador.").replace("{n}", &of.to_string())),
+    }
     if batch.failed > 0 {
-        text = format!("{text}. {}", gettext("{n} não puderam ser gravadas.").replace("{n}", &batch.failed.to_string()));
+        rest.push(ngettext("{n} não pôde ser gravada.", "{n} não puderam ser gravadas.", batch.failed as u32).replace("{n}", &batch.failed.to_string()));
+    }
+    if revela_ajustes::leaves_maps(from, sections) {
+        rest.push(found_stayed(from));
+    }
+    if !rest.is_empty() {
+        text = format!("{text}. {}", rest.join(" "));
     }
     *ui.undo_batch.borrow_mut() = batch.before;
     ui.bar_text.set_text(&text);
@@ -234,8 +287,8 @@ pub fn paste_batch(ui: &Rc<Ui>, photos: &[PathBuf], from: &Edits, sections: &[Se
 /// The notice's "Desfazer": every photo of the last batch gets the edits it had.
 pub fn undo_batch(ui: &Rc<Ui>) {
     let before = std::mem::take(&mut *ui.undo_batch.borrow_mut());
-    let failed = revela_ajustes::restore(&library_view::data_dir(), &before);
-    reload_open(ui, before.iter().map(|(p, _)| p.as_path()));
+    let failed = revela_ajustes::restore(&before);
+    reload_open(ui, before.iter().map(|(f, _)| f.photo()));
     ui.bar.set_visible(false);
     if failed > 0 {
         say(ui, &gettext("{n} fotos não puderam voltar como estavam.").replace("{n}", &failed.to_string()));
@@ -249,10 +302,20 @@ fn reload_open<'a>(ui: &Rc<Ui>, touched: impl Iterator<Item = &'a Path>) {
     if !touched.into_iter().any(|p| p == open) {
         return;
     }
-    let Ok(now) = EditsFile::new(&open, &library_view::data_dir()).load() else { return };
+    // by the window's own, which from there on knows them for read
+    let Some(Ok(now)) = ui.state.borrow().file.as_ref().map(|f| f.load()) else { return };
     let now = now.unwrap_or_default();
     if now != *ui.state.borrow().history.current() {
-        ui.state.borrow_mut().history.set(now);
+        {
+            let mut st = ui.state.borrow_mut();
+            // shortcut: read on the interface thread, a few tenths of a second for a large photo, and only when the paste undone brings back a mask deleted since; move it to a thread if that is felt.
+            if now.masks.iter().any(|m| crate::found::lacks(m, &st.maps, st.points_moved)) {
+                let maps = crate::found::maps_of(&EditsFile::new(&open, &library_view::data_dir()), &now, st.size, st.points_moved);
+                let new: Vec<_> = maps.into_iter().filter(|(id, _)| st.maps.iter().all(|(had, _)| had != id)).collect();
+                st.maps.extend(new);
+            }
+            st.history.set(now);
+        }
         crate::set_sliders(ui);
         crate::request(ui);
         crate::thumbnails(ui);
@@ -272,8 +335,21 @@ pub fn save_preset_dialog(ui: &Rc<Ui>) -> Option<gtk::Window> {
 }
 
 pub fn save_preset(ui: &Rc<Ui>, name: &str, edits: &Edits, sections: &[Section]) {
-    if revela_ajustes::save_preset(&presets_dir(), None, &Preset::new(name, edits, sections)).is_err() {
+    let preset = Preset::new(name, edits, sections);
+    if preset.sections.is_empty() {
+        say(ui, &match has_found(edits) {
+            (_, _, true) => gettext("A predefinição não foi guardada: esta foto só tem máscaras encontradas pelo Revela, e cada uma só vale na foto em que foi encontrada."),
+            (_, false, _) => gettext("A predefinição não foi guardada: esta foto só tem máscaras de céu, e cada uma só vale na foto em que foi encontrada."),
+            (false, true, _) => gettext("A predefinição não foi guardada: esta foto só tem máscaras de pessoa, e cada uma só vale na foto em que foi encontrada."),
+            (true, true, _) => gettext("A predefinição não foi guardada: esta foto só tem máscaras de céu e de pessoa, e cada uma só vale na foto em que foi encontrada."),
+        });
+        return;
+    }
+    if revela_ajustes::save_preset(&presets_dir(), None, &preset).is_err() {
         say(ui, &gettext("A predefinição não pôde ser guardada."));
+    } else if revela_ajustes::leaves_maps(edits, sections) {
+        let rest = if revela_ajustes::no_mask_travels(edits) { format!(" {}", gettext("Esta predefinição não mexe nas máscaras.")) } else { String::new() };
+        say(ui, &format!("{}{rest}", found_stays(edits)));
     }
     reload_presets(ui);
 }

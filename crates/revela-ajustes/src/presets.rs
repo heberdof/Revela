@@ -1,6 +1,7 @@
 //! The presets: Edits a person keeps under a name, with the sections they carry, one file each in a
 //! folder (Revela's data folder, `predefinicoes/`), so a preset can be copied to another computer.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::{Edits, Section};
@@ -25,9 +26,12 @@ struct OnDisk {
 }
 
 impl Preset {
-    /// Takes the `sections` of `edits` under `name`; the parts outside them are left at their defaults.
+    /// Takes the `sections` of `edits` under `name`; the parts outside them are left at their defaults. The
+    /// masks are not among them when none can go to another photo: a preset with no mask takes away those of
+    /// the photo it is applied to.
     pub fn new(name: &str, edits: &Edits, sections: &[Section]) -> Preset {
-        Preset { name: name.trim().to_owned(), sections: sections.to_vec(), edits: crate::paste(edits, &Edits::default(), sections) }
+        let sections: Vec<Section> = sections.iter().copied().filter(|s| *s != Section::Masks || !crate::no_mask_travels(edits)).collect();
+        Preset { name: name.trim().to_owned(), edits: crate::paste(edits, &Edits::default(), &sections), sections }
     }
 
     /// `edits` with this preset applied: its sections with its exact values, the rest as it was.
@@ -81,7 +85,7 @@ pub fn save_preset(dir: &Path, file: Option<&Path>, preset: &Preset) -> std::io:
     };
     let text = toml::to_string(&OnDisk { version: PRESET_VERSION, preset: preset.clone() }).expect("presets always serialise");
     let tmp = path.with_extension("toml.tmp");
-    std::fs::write(&tmp, text)?;
+    crate::create_fresh(&tmp)?.write_all(text.as_bytes())?;
     std::fs::rename(&tmp, &path)?;
     Ok(path)
 }
@@ -135,6 +139,17 @@ mod tests {
         assert_eq!(save_preset(d.path(), Some(&b), &renamed).unwrap(), b);
         assert_eq!(load_presets(d.path())[0].1.name, "Noite");
         assert!(!d.path().join("árvore-noite.toml.tmp").exists());
+    }
+
+    #[test]
+    fn a_link_left_at_the_temporary_name_is_not_written_through() {
+        let d = tempfile::tempdir().unwrap();
+        let other = d.path().join("other");
+        std::fs::write(&other, "not ours").unwrap();
+        std::os::unix::fs::symlink(&other, d.path().join("noite.toml.tmp")).unwrap();
+        let p = save_preset(d.path(), None, &Preset::new("Noite", &warm(), &Section::ALL)).unwrap();
+        assert_eq!(std::fs::read_to_string(&other).unwrap(), "not ours");
+        assert!(!p.symlink_metadata().unwrap().is_symlink() && load_presets(d.path()).len() == 1);
     }
 
     #[test]

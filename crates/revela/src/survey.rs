@@ -114,6 +114,7 @@ impl SurveyView {
         let message = gtk::Label::new(None);
         message.add_css_class("cull-dica");
         message.set_xalign(0.0);
+        message.set_wrap(true);
         let footer = gtk::Box::new(gtk::Orientation::Vertical, 2);
         footer.add_css_class("cull-barra");
         footer.append(&bar.row);
@@ -195,6 +196,11 @@ impl SurveyView {
         Some(seq.items().to_vec())
     }
 
+    /// The photo the keys are of.
+    pub fn current(&self) -> Option<Item> {
+        self.seq.borrow().as_ref().map(|s| s.current().clone())
+    }
+
     /// The place of the focus and the photos in the mosaic, for the tests.
     #[cfg(test)]
     pub fn place(&self) -> Option<(usize, usize)> {
@@ -230,14 +236,20 @@ impl SurveyView {
         self.refresh();
     }
 
+    /// What the line under the photos says.
+    #[cfg(test)]
+    pub fn told(&self) -> String {
+        self.message.text().into()
+    }
+
     /// A marking key: the photo with the focus is marked and written; the focus stays.
-    pub fn mark(&self, change: &Change) {
-        let result = match self.seq.borrow_mut().as_mut() {
-            Some(s) => s.mark(&self.data, &**change),
-            None => return,
-        };
-        *self.error.borrow_mut() = result.err();
+    /// Gives where the mark went, when there is a change.
+    pub fn mark(&self, change: &Change) -> Option<crate::sequence::Marked> {
+        let result = self.seq.borrow_mut().as_mut()?.mark(&self.data, &**change);
+        let (marked, error) = result.map_or_else(|e| (None, Some(e)), |marked| (marked, None));
+        *self.error.borrow_mut() = error;
         self.refresh();
+        marked
     }
 
     /// Delete or Backspace: the photo with the focus leaves the mosaic (the file is left alone) and the
@@ -349,7 +361,7 @@ impl SurveyView {
         }
         self.bar.set(seq.current());
         let text = if let Some(e) = self.error.borrow().as_ref() {
-            format!("{} {e}", gettext("Não foi possível gravar a marca:"))
+            format!("{}\n{e}", gettext("Não foi possível gravar a marca."))
         } else {
             gettext("← → ↑ ↓ andam o foco; clique numa foto também. 0 a 5, P, X, U e 6 a 9 marcam a foto com o foco. Delete ou Backspace tiram a foto do mosaico, sem apagar nada do disco. Esc ou N voltam.")
         };

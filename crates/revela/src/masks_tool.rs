@@ -6,13 +6,15 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 use gtk4 as gtk;
 use gtk::{gdk, glib, prelude::*};
-use revela_ajustes::{ColourRange, Crop, Edits, Geometry, LumRange, MAX_MASKS, Mask, Shape, Stroke};
+use revela_ajustes::{ColourRange, Crop, Edits, Found, Geometry, LumRange, MAX_MASKS, Mask, Shape, Stroke};
 
 use crate::i18n::{gettext, pgettext};
-use crate::{Slider, Ui, crop_tool, view};
+use crate::{Slider, Ui, crop_tool, found, view};
 
 /// How near (in pixels) a press must be to grab a handle (our own design: a little more than a handle's own size).
 const GRAB: f64 = 10.0;
@@ -36,14 +38,33 @@ pub enum Kind {
     Linear,
     Radial,
     Brush,
+    /// Found by the program (see `found`), then a mask like the others.
+    Found(Found),
 }
 
+/// Every kind, in the order of the buttons: those placed by hand, then those the program finds.
+const KINDS: [Kind; 6] = [Kind::Linear, Kind::Radial, Kind::Brush, Kind::Found(Found::Sky), Kind::Found(Found::Person), Kind::Found(Found::Subject)];
+
 impl Kind {
+    /// What the button says, which begins the name of its masks, and what it says of itself.
+    fn words(self) -> (String, String) {
+        match self {
+            Kind::Linear => (gettext("Gradiente"), gettext("Gradiente linear: cheio no começo, nada no fim")),
+            Kind::Radial => (gettext("Radial"), gettext("Radial: uma elipse, com o centro e dois raios")),
+            Kind::Brush => (gettext("Pincel"), gettext("Pincel: pinta a máscara na foto")),
+            Kind::Found(of) => {
+                let of = found::about(of);
+                (of.name, of.tip)
+            }
+        }
+    }
+
     fn of(shape: &Shape) -> Kind {
         match shape {
             Shape::Linear { .. } => Kind::Linear,
             Shape::Radial { .. } => Kind::Radial,
             Shape::Brush { .. } => Kind::Brush,
+            Shape::Map { of, .. } => Kind::Found(*of),
         }
     }
 }
@@ -88,18 +109,37 @@ enum Drag {
     Stroke,
 }
 
+/// A mask in the list: its name, whether its eye is open, whether it cannot be shown.
+type Row = (String, bool, bool);
+
 pub struct MaskTools {
     pub section: gtk::Expander,
     /// The mask chosen (an index into the edits' masks).
     pub selected: Rc<Cell<Option<usize>>>,
     list: gtk::ListBox,
-    /// What the list shows now (names and eyes), so it is rebuilt only when that changes.
-    shown: RefCell<Vec<(String, bool)>>,
-    add: [gtk::Button; 3],
-    detail: gtk::Box,
+    /// What the list shows now (names, eyes and which cannot be shown), so it is rebuilt only when that changes.
+    shown: RefCell<Vec<Row>>,
+    add: [gtk::Button; KINDS.len()],
+    /// The person turned the subject's mask on (see `found::add_actions`), and what is said while it is off.
+    pub subject: Cell<bool>,
+    pub subject_off: gtk::Label,
+    /// The line that says what a search of the program is doing or why it could not, with its wheel.
+    pub status: gtk::Box,
+    pub status_text: gtk::Label,
+    pub wheel: gtk::Spinner,
+    /// The search going on, if one is, with what it looks for, and how many there were.
+    pub finding: Cell<Option<(u64, Found)>>,
+    pub jobs: Cell<u64>,
+    /// Set once the search going on, if any, is of no use: it stops as soon as it can.
+    pub unwanted: RefCell<Arc<AtomicBool>>,
+    /// The notice given of masks that cannot be shown, while it is true.
+    pub told: RefCell<String>,
+    /// What is said of a mask whose map cannot be had, in place of its controls.
+    pub broken: gtk::Label,
+    pub detail: gtk::Box,
     radial: gtk::Box,
     brushing: gtk::Box,
-    invert: gtk::CheckButton,
+    pub invert: gtk::CheckButton,
     light_range: gtk::CheckButton,
     light_box: gtk::Box,
     pub pick: gtk::ToggleButton,
@@ -174,7 +214,7 @@ pub fn handles(shape: &Shape, photo: (u32, u32)) -> Vec<(Handle, [f32; 2])> {
             let y = parts([o[0] - radius[1] * s, o[1] + radius[1] * c], photo);
             vec![(Handle::Centre, centre), (Handle::AxisX, x), (Handle::AxisY, y)]
         }
-        Shape::Brush { .. } => vec![],
+        Shape::Brush { .. } | Shape::Map { .. } => vec![],
     }
 }
 
@@ -227,17 +267,15 @@ pub fn new_shape(kind: Kind, crop: &Crop, distortion: f32, photo: (u32, u32)) ->
             Shape::Radial { centre: at(0.5, 0.5), radius: [r, r * 0.7], angle: 0.0, feather: 0.5, invert: false }
         }
         Kind::Brush => Shape::Brush { strokes: vec![] },
+        Kind::Found(_) => unreachable!("found, not placed"),
     }
 }
 
-/// "Gradiente 1", "Radial 2": the first number the kind's names have not used.
+/// "Gradiente 1", "Radial 2": the first number the kind's names have not used. The first sky is "Céu", the
+/// first people "Pessoa": a photo seldom has two.
 pub fn default_name(kind: Kind, masks: &[Mask]) -> String {
-    let base = match kind {
-        Kind::Linear => gettext("Gradiente"),
-        Kind::Radial => gettext("Radial"),
-        Kind::Brush => gettext("Pincel"),
-    };
-    (1..).map(|n| format!("{base} {n}")).find(|name| masks.iter().all(|m| &m.name != name)).expect("numbers do not run out")
+    let (base, _) = kind.words();
+    (1..).map(|n| if matches!(kind, Kind::Found(_)) && n == 1 { base.clone() } else { format!("{base} {n}") }).find(|name| masks.iter().all(|m| &m.name != name)).expect("numbers do not run out")
 }
 
 /// The brush's size after `[` (smaller) or `]` (larger).
@@ -314,19 +352,32 @@ pub fn build(
     let chosen: Rc<Cell<Option<usize>>> = Rc::new(Cell::new(None));
     let mut words = vec![];
 
-    // the buttons that make each kind
-    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    buttons.set_homogeneous(true);
-    let add = [gettext("Gradiente"), gettext("Radial"), gettext("Pincel")].map(|name| {
+    // the buttons that make each kind: those placed by hand, and under them those the program finds
+    let rows = [(); 2].map(|_| {
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        row.add_css_class("tipos-mascara");
+        body.append(&row);
+        row
+    });
+    let add = KINDS.map(|kind| {
+        let (name, _) = kind.words();
         let b = gtk::Button::with_label(&name);
+        b.set_hexpand(true);
         words.push(name);
-        buttons.append(&b);
+        rows[usize::from(matches!(kind, Kind::Found(_)))].append(&b);
         b
     });
-    add[0].set_tooltip_text(Some(&gettext("Gradiente linear: cheio no começo, nada no fim")));
-    add[1].set_tooltip_text(Some(&gettext("Radial: uma elipse, com o centro e dois raios")));
-    add[2].set_tooltip_text(Some(&gettext("Pincel: pinta a máscara na foto")));
-    body.append(&buttons);
+    let subject_off = crate::hint(&gettext("Assunto vem desligado, porque usa muita memória da placa de vídeo. Para ligar, marque Máscara Assunto no menu da janela."));
+    body.append(&subject_off);
+
+    let status = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    let wheel = gtk::Spinner::new();
+    wheel.set_valign(gtk::Align::Center);
+    let status_text = crate::hint("");
+    status.append(&wheel);
+    status.append(&status_text);
+    status.set_visible(false);
+    body.append(&status);
 
     let list = gtk::ListBox::new();
     list.set_selection_mode(gtk::SelectionMode::Single);
@@ -337,15 +388,19 @@ pub fn build(
     let tip = crate::hint(&gettext("Duplo clique no nome troca o nome; Delete apaga a máscara escolhida. Até 16 máscaras por foto."));
     body.append(&tip);
 
+    let broken = crate::hint("");
+    broken.set_visible(false);
+    body.append(&broken);
+
     // the controls of the one chosen
     let detail = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    let red = gtk::CheckButton::with_label(&gettext("Mostrar a máscara em vermelho"));
+    let red = crate::check_in_a_column(&gettext("Mostrar a máscara em vermelho"));
     red.set_active(true);
     red.set_tooltip_text(Some("O"));
     red.add_css_class("controle");
     detail.append(&red);
 
-    let invert = gtk::CheckButton::with_label(&gettext("Inverter"));
+    let invert = crate::check_in_a_column(&gettext("Inverter"));
     invert.add_css_class("controle");
     detail.append(&invert);
     let radial = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -399,7 +454,7 @@ pub fn build(
 
     // the range of light
     detail.append(&crate::caption(&gettext("Faixa de luminância")));
-    let light_range = gtk::CheckButton::with_label(&gettext("Limitar a uma faixa de luz"));
+    let light_range = crate::check_in_a_column(&gettext("Limitar a uma faixa de luz"));
     light_range.add_css_class("controle");
     detail.append(&light_range);
     let light_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
@@ -482,6 +537,16 @@ pub fn build(
         list,
         shown: RefCell::new(vec![]),
         add,
+        subject: Cell::new(false),
+        subject_off,
+        status,
+        status_text,
+        wheel,
+        finding: Cell::new(None),
+        jobs: Cell::new(0),
+        unwanted: Default::default(),
+        told: Default::default(),
+        broken,
         detail,
         radial,
         brushing,
@@ -516,7 +581,7 @@ impl MaskTools {
 
     /// The buttons that make a mask of each kind (the proofs read them).
     #[cfg(test)]
-    pub fn add_buttons(&self) -> &[gtk::Button; 3] {
+    pub fn add_buttons(&self) -> &[gtk::Button; KINDS.len()] {
         &self.add
     }
 
@@ -544,7 +609,7 @@ pub fn sync(ui: &Rc<Ui>) {
     if t.selected.get().is_some_and(|i| i >= e.masks.len()) {
         t.selected.set(None);
     }
-    let rows: Vec<(String, bool)> = e.masks.iter().map(|m| (m.name.clone(), m.visible)).collect();
+    let rows = rows(ui, &e);
     ui.state.borrow_mut().quiet = true;
     if *t.shown.borrow() != rows {
         rebuild(ui, &e);
@@ -556,20 +621,30 @@ pub fn sync(ui: &Rc<Ui>) {
     }
     let full = e.masks.len() >= MAX_MASKS;
     let hint = gettext("Já são 16 máscaras: apague uma para fazer outra");
-    for b in &t.add {
-        b.set_sensitive(has_photo && !full);
+    for (b, kind) in t.add.iter().zip(KINDS) {
+        // one search at a time
+        let free = match kind {
+            Kind::Found(of) => t.finding.get().is_none() && offered(t, of),
+            _ => true,
+        };
+        b.set_sensitive(has_photo && !full && free);
+        b.set_tooltip_text(Some(&if full { hint.clone() } else { kind.words().1 }));
     }
-    t.add[0].set_tooltip_text(Some(&if full { hint.clone() } else { gettext("Gradiente linear: cheio no começo, nada no fim") }));
-    t.add[1].set_tooltip_text(Some(&if full { hint.clone() } else { gettext("Radial: uma elipse, com o centro e dois raios") }));
-    t.add[2].set_tooltip_text(Some(&if full { hint } else { gettext("Pincel: pinta a máscara na foto") }));
+    t.subject_off.set_visible(!t.subject.get());
     let mask = t.selected.get().and_then(|i| e.masks.get(i));
-    t.detail.set_visible(mask.is_some());
+    found::untell_broken(ui);
+    let broken = mask.is_some_and(|m| found::broken(ui, m));
+    t.broken.set_visible(broken);
+    if let Some(m) = mask.filter(|_| broken) {
+        t.broken.set_text(&found::why_broken(ui, m));
+    }
+    t.detail.set_visible(mask.is_some() && !broken);
     if let Some(m) = mask {
         let kind = Kind::of(&m.shape);
         t.radial.set_visible(kind == Kind::Radial);
         t.invert.set_visible(kind != Kind::Brush);
-        t.brushing.set_visible(kind == Kind::Brush);
-        t.invert.set_active(matches!(m.shape, Shape::Linear { invert: true, .. } | Shape::Radial { invert: true, .. }));
+        t.brushing.set_visible(m.shape.strokes().is_some());
+        t.invert.set_active(m.shape.inverted());
         t.light_range.set_active(m.luminance.is_some());
         t.light_box.set_sensitive(m.luminance.is_some());
         t.colour_box.set_sensitive(m.colour.is_some());
@@ -577,6 +652,16 @@ pub fn sync(ui: &Rc<Ui>) {
     ui.state.borrow_mut().quiet = false;
     t.swatch.queue_draw();
     t.frame.queue_draw();
+}
+
+/// True when the person may ask for this kind: the subject's is off until it is turned on.
+pub fn offered(t: &MaskTools, of: Found) -> bool {
+    of != Found::Subject || t.subject.get()
+}
+
+/// What the list of masks is to show.
+fn rows(ui: &Rc<Ui>, e: &Edits) -> Vec<Row> {
+    e.masks.iter().map(|m| (m.name.clone(), m.visible, found::broken(ui, m))).collect()
 }
 
 /// The list of masks made again from the edits.
@@ -602,6 +687,13 @@ fn rebuild(ui: &Rc<Ui>, e: &Edits) {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
         row.append(&eye);
         row.append(&name);
+        if found::broken(ui, m) {
+            name.add_css_class("sem-mapa");
+            let sign = gtk::Image::from_icon_name("dialog-warning-symbolic");
+            sign.set_tooltip_text(Some(&gettext("Esta máscara não pode ser mostrada")));
+            sign.update_property(&[gtk::accessible::Property::Label(&gettext("Esta máscara não pode ser mostrada"))]);
+            row.append(&sign);
+        }
         row.append(&trash);
         t.list.append(&row);
         let weak = Rc::downgrade(ui);
@@ -657,11 +749,11 @@ pub(crate) fn rename(ui: &Rc<Ui>, i: usize, name: &str) {
 /// What the list shows, taken from the edits (after a change made through the list itself, which
 /// needs no new rows).
 fn refresh_shown(ui: &Rc<Ui>) {
-    *ui.masks.shown.borrow_mut() = now(ui).masks.iter().map(|m| (m.name.clone(), m.visible)).collect();
+    *ui.masks.shown.borrow_mut() = rows(ui, &now(ui));
 }
 
 /// A change in one go: one undo step.
-fn commit(ui: &Rc<Ui>, f: impl FnOnce(&mut Edits)) {
+pub(crate) fn commit(ui: &Rc<Ui>, f: impl FnOnce(&mut Edits)) {
     crate::settle(ui);
     let mut e = now(ui);
     f(&mut e);
@@ -669,8 +761,11 @@ fn commit(ui: &Rc<Ui>, f: impl FnOnce(&mut Edits)) {
     crate::settle(ui);
 }
 
-/// Makes a mask of `kind`, chosen, and opens the section so its handles show.
+/// Makes a mask of `kind`, chosen, and opens the section so its handles show; what the program finds comes when it is found.
 pub fn add(ui: &Rc<Ui>, kind: Kind) {
+    if let Kind::Found(of) = kind {
+        return found::find(ui, of);
+    }
     let (crop, distortion, size) = {
         let st = ui.state.borrow();
         let e = st.history.current();
@@ -723,10 +818,14 @@ pub fn toggle_red(ui: &Rc<Ui>) {
     ui.masks.red.set_active(!ui.masks.red.is_active());
 }
 
-/// True when the brush is the mask being edited, so `[` and `]` are its size's.
+/// True when the mask being edited is painted on, so `[` and `]` are the brush's size's.
 pub fn brush_active(ui: &Rc<Ui>) -> bool {
-    let e = ui.state.borrow().history.current().clone();
-    ui.masks.is_open(pro(ui)) && ui.masks.selected.get().and_then(|i| e.masks.get(i)).is_some_and(|m| matches!(m.shape, Shape::Brush { .. }))
+    ui.masks.is_open(pro(ui)) && chosen_shape(ui).is_some_and(|(_, s)| s.strokes().is_some())
+}
+
+/// True in the middle of a drag over the photo or of typing a mask's name: not the time to change the list.
+pub fn busy(ui: &Rc<Ui>) -> bool {
+    ui.masks.drag.borrow().is_some() || ui.healing.dragging() || (typing(ui) && list_has_focus(ui))
 }
 
 /// `[`, `]`, `,` and `.` of the brush.
@@ -757,7 +856,7 @@ pub fn add_action(ui: &Rc<Ui>, kind: Kind) {
 
 pub fn connect(ui: &Rc<Ui>) {
     let t = &ui.masks;
-    for (b, kind) in t.add.iter().zip([Kind::Linear, Kind::Radial, Kind::Brush]) {
+    for (b, kind) in t.add.iter().zip(KINDS) {
         let weak = Rc::downgrade(ui);
         b.connect_clicked(move |_| {
             if let Some(ui) = weak.upgrade() {
@@ -802,7 +901,7 @@ pub fn connect(ui: &Rc<Ui>) {
         let on = b.is_active();
         let at = ui.masks.selected.get();
         commit(&ui, |e| {
-            if let Some(Shape::Linear { invert, .. } | Shape::Radial { invert, .. }) = at.and_then(|i| e.masks.get_mut(i)).map(|m| &mut m.shape) {
+            if let Some(Shape::Linear { invert, .. } | Shape::Radial { invert, .. } | Shape::Map { invert, .. }) = at.and_then(|i| e.masks.get_mut(i)).map(|m| &mut m.shape) {
                 *invert = on;
             }
         });
@@ -956,10 +1055,25 @@ fn hold(ui: &Rc<Ui>) {
     }
 }
 
-/// The shape of the mask chosen, and its index.
+/// The shape of the mask chosen, and its index; none for one that cannot be shown.
 fn chosen_shape(ui: &Rc<Ui>) -> Option<(usize, Shape)> {
     let i = ui.masks.selected.get()?;
-    now(ui).masks.get(i).map(|m| (i, m.shape.clone()))
+    let mask = now(ui).masks.get(i).filter(|m| !found::broken(ui, m))?.clone();
+    Some((i, mask.shape))
+}
+
+/// A stroke of the brush as it is set, begun at `p` of the photo on the mask at `i`; `alt` is the eraser for this
+/// stroke alone.
+pub(crate) fn start_stroke(ui: &Rc<Ui>, i: usize, p: [f32; 2], alt: bool) {
+    let b = ui.masks.brush.get();
+    let mut e = now(ui);
+    let Some(shape) = e.masks.get_mut(i).map(|m| &mut m.shape) else { return };
+    // the brush adds to the mask as it is seen: to one turned over it adds by taking from the map under it
+    let erase = (b.erase || alt) != shape.inverted();
+    if let Some(strokes) = shape.strokes_mut() {
+        strokes.push(Stroke { erase, size: b.size, softness: b.softness, flow: b.flow, points: vec![p] });
+    }
+    crate::changed(ui, e);
 }
 
 fn begin(ui: &Rc<Ui>, g: &gtk::GestureDrag, x: f64, y: f64) {
@@ -977,16 +1091,9 @@ fn begin(ui: &Rc<Ui>, g: &gtk::GestureDrag, x: f64, y: f64) {
     let here = view.to_photo(x, y);
     crate::settle(ui);
     let drag = match &shape {
-        Shape::Brush { .. } => {
+        Shape::Brush { .. } | Shape::Map { .. } => {
             let Some(p) = here else { return };
-            let b = ui.masks.brush.get();
-            let erase = b.erase || g.current_event_state().contains(gdk::ModifierType::ALT_MASK);
-            let stroke = Stroke { erase, size: b.size, softness: b.softness, flow: b.flow, points: vec![p] };
-            let mut e = now(ui);
-            if let Some(Shape::Brush { strokes }) = e.masks.get_mut(i).map(|m| &mut m.shape) {
-                strokes.push(stroke);
-            }
-            crate::changed(ui, e);
+            start_stroke(ui, i, p, g.current_event_state().contains(gdk::ModifierType::ALT_MASK));
             hold(ui);
             Drag::Stroke
         }
@@ -1028,7 +1135,7 @@ fn update(ui: &Rc<Ui>, _g: &gtk::GestureDrag, dx: f64, dy: f64) {
             }
         }
         Drag::Stroke => {
-            let Shape::Brush { strokes } = &mut mask.shape else { return };
+            let Some(strokes) = mask.shape.strokes_mut() else { return };
             let Some(stroke) = strokes.last_mut() else { return };
             // a point only when the pointer has gone a little way: a stroke of every twitch is a long file
             let Some((lx, ly)) = stroke.points.last().and_then(|&p| view.to_area(p)) else { return };
@@ -1122,7 +1229,7 @@ fn draw(ui: &Rc<Ui>, cr: &gtk::cairo::Context) {
             }
             let _ = cr.stroke();
         }
-        Shape::Brush { .. } => {
+        Shape::Brush { .. } | Shape::Map { .. } => {
             // the brush's circle under the pointer
             let pointer = ui.state.borrow().pointer;
             let crop = now(ui).crop;
@@ -1227,6 +1334,9 @@ mod tests {
         let named = |n: &str| Mask { name: n.into(), ..Default::default() };
         assert_eq!(default_name(Kind::Radial, &[]), "Radial 1");
         assert_eq!(default_name(Kind::Radial, &[named("Radial 1"), named("Pincel 1")]), "Radial 2");
+        assert_eq!(default_name(Kind::Found(Found::Sky), &[named("Radial 1")]), "Céu");
+        assert_eq!(default_name(Kind::Found(Found::Sky), &[named("Céu")]), "Céu 2");
+        assert_eq!(default_name(Kind::Found(Found::Person), &[named("Céu")]), "Pessoa");
         assert_eq!(default_name(Kind::Brush, &[named("Pincel 2")]), "Pincel 1", "a name freed is used again");
     }
 

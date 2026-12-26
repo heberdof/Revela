@@ -14,7 +14,8 @@ use revela_ajustes::{Flag, Marks};
 
 use crate::i18n::gettext;
 use crate::library::Item;
-use crate::library_view::{Change, LABELS};
+use crate::library_view::Change;
+use crate::told;
 use crate::sequence::Sequence;
 
 /// How many photos behind and ahead of the one shown are kept ready: our own design, one back for a
@@ -88,6 +89,7 @@ impl CullView {
         row.append(&marks.row);
         let message = label("cull-dica");
         message.set_xalign(0.0);
+        message.set_wrap(true);
         let bar = gtk::Box::new(gtk::Orientation::Vertical, 2);
         bar.add_css_class("cull-barra");
         bar.append(&row);
@@ -183,14 +185,20 @@ impl CullView {
         }
     }
 
+    /// What the line under the photos says.
+    #[cfg(test)]
+    pub fn told(&self) -> String {
+        self.message.text().into()
+    }
+
     /// A marking key: the mark is written and the next photo comes (the last one stays).
-    pub fn mark_and_advance(&self, change: &Change) {
-        let result = match self.seq.borrow_mut().as_mut() {
-            Some(s) => s.mark_and_advance(&self.data, &**change),
-            None => return,
-        };
-        *self.error.borrow_mut() = result.err();
+    /// Gives where the mark went, when there is a change.
+    pub fn mark_and_advance(&self, change: &Change) -> Option<crate::sequence::Marked> {
+        let result = self.seq.borrow_mut().as_mut()?.mark_and_advance(&self.data, &**change);
+        let (marked, error) = result.map_or_else(|e| (None, Some(e)), |marked| (marked, None));
+        *self.error.borrow_mut() = error;
         self.show();
+        marked
     }
 
     /// The photos that are kept ready: the one shown, a few ahead and one behind.
@@ -226,7 +234,7 @@ impl CullView {
         let texture = self.ready.borrow().get(&item.path).cloned();
         self.picture.set_paintable(texture.as_ref());
         let text = if let Some(e) = self.error.borrow().as_ref() {
-            format!("{} {e}", gettext("Não foi possível gravar a marca:"))
+            format!("{}\n{e}", gettext("Não foi possível gravar a marca."))
         } else if self.failed.borrow().contains(&item.path) {
             gettext("Não foi possível ler esta foto.")
         } else if texture.is_none() {
@@ -267,9 +275,7 @@ impl MarksRow {
         name.set_xalign(0.0);
         name.set_ellipsize(gtk::pango::EllipsizeMode::Middle);
         let (stars, flag) = (label("cull-estrelas"), label("cull-marca"));
-        let colour = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        colour.add_css_class("etiqueta-cor");
-        colour.set_valign(gtk::Align::Center);
+        let colour = told::colour_dot();
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
         row.set_hexpand(true);
         for w in [name.upcast_ref::<gtk::Widget>(), stars.upcast_ref(), flag.upcast_ref(), colour.upcast_ref()] {
@@ -288,13 +294,7 @@ impl MarksRow {
             Flag::None => String::new(),
         });
         self.flag.set_visible(m.flag != Flag::None);
-        for (_, name) in LABELS {
-            self.colour.remove_css_class(&format!("etq-{name}"));
-        }
-        self.colour.set_visible(m.label.is_some());
-        if let Some((_, name)) = LABELS.iter().find(|(l, _)| Some(*l) == m.label) {
-            self.colour.add_css_class(&format!("etq-{name}"));
-        }
+        told::set_colour(&self.colour, m.label);
     }
 }
 

@@ -13,7 +13,7 @@ fn renderer() -> Option<Renderer> {
     match Renderer::new() {
         Ok(r) => Some(r),
         Err(e) => {
-            eprintln!("skipped: {e}");
+            crate::no_card(&e);
             None
         }
     }

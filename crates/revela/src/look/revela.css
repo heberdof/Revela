@@ -55,6 +55,11 @@
   border-left: 1px solid @revela_linha;
 }
 
+/* The bar is all in the middle: nothing is kept for the empty sides. */
+.revela headerbar.moldura > windowhandle > box { border-spacing: 0; }
+/* Between the two rows of the bar, from one side of the window to the other: over the padding of the bar. */
+.revela .linha-da-barra { min-height: 1px; margin: 0 -4px 0 -12px; background: @revela_linha; }
+
 /* The columns: the same surface, a hairline to the photo. */
 .revela .coluna-looks {
   padding: 12px 8px 0 12px;
@@ -207,6 +212,9 @@
   padding: 0 10px;
 }
 .revela button.suggested-action:hover { background: mix(@koema_accent, @koema_text, 0.12); }
+/* The theme of GTK fades the icons on its own, and not the words: all of them fade the same here. */
+.revela headerbar.moldura button:disabled { opacity: 0.4; }
+.revela headerbar.moldura button:disabled, .revela headerbar.moldura button:disabled image { -gtk-icon-filter: none; }
 
 /* Sliders: a hairline track, a thin upright knob; a control around zero has a tick at zero and no
  * fill, the others are filled with the accent up to the knob. */
@@ -244,6 +252,11 @@
 .revela .sobre-pagina { padding: 8px 32px 24px; }
 .revela .sobre-pagina .sobre { font-size: 12px; color: @koema_dimmed; }
 
+/* The line under the views is as low as its text: the bar that scrolls it asks for no height. */
+.revela .rodape-grade scrollbar slider {
+  min-height: 0;
+}
+
 /* The Library: the folders at the left, the filters, the grid and its foot, on the same plain surface
  * as the rest of the window, parted by hairlines. Nothing lies on a card or floats; what is laid over a
  * photo (the stars, the mark, the colour) is a small label with a corner of 4, not a pill. */
@@ -253,12 +266,17 @@
 .revela .lista-pastas row:hover { background: alpha(@koema_text, 0.06); }
 .revela .lista-pastas row:selected { background: alpha(@koema_accent, 0.18); color: @koema_text; }
 /* The masks' list in the panel: a plain row per mask, an eye, the name and a bin, parted from nothing. */
+/* The kinds of mask, four in the width of the panel. */
+.revela .tipos-mascara button { padding-left: 4px; padding-right: 4px; min-width: 0; }
 .revela .lista-mascaras { background: none; }
 .revela .lista-mascaras row { min-height: 28px; padding: 0 2px; border-radius: 4px; font-size: 12px; color: alpha(@koema_text, 0.82); }
+.revela .lista-mascaras .sem-mapa { color: @koema_dimmed; }
 .revela .lista-mascaras row:hover { background: alpha(@koema_text, 0.06); }
 .revela .lista-mascaras row:selected { background: alpha(@koema_accent, 0.18); color: @koema_text; }
 .revela .lista-mascaras button { min-height: 22px; min-width: 22px; padding: 0; }
 .revela .lista-mascaras button:checked { background: none; }
+/* one that is off, or waits for a search to end, does not look like one that works */
+.revela .tipos-mascara button:disabled { opacity: 0.4; }
 .revela .pasta-raiz { font-weight: 600; color: @koema_text; }
 .revela .desconectada { color: @koema_dimmed; font-style: italic; font-weight: 400; }
 .revela .botoes-pastas { padding: 8px; border-top: 1px solid @revela_linha; }
@@ -316,3 +334,35 @@
 .revela .compare-lado, .revela .survey-celula { border: 1px solid transparent; }
 .revela .compare-lado.foco, .revela .survey-celula.foco { border-color: @koema_accent; }
 .revela .survey-marca { font-size: 11px; padding: 1px 5px; color: #f0f0f0; background: rgba(0, 0, 0, 0.55); }
+/* The menus (the photo's menu in the Library, the ☰ menu): the palette's own surface, as the tooltips, so a
+ * system theme (a GTK theme of the person's) does not draw them in its colours, corners and focus box. */
+.revela popover.menu > contents {
+  padding: 4px;
+  border: 1px solid @koema_border;
+  border-radius: 8px;
+  background: @koema_background;
+  background-image: none;
+  box-shadow: 0 2px 4px rgba(11, 30, 54, 0.10);
+  color: @koema_text;
+}
+.revela popover.menu > arrow { background: @koema_background; border: 1px solid @koema_border; }
+.revela popover.menu modelbutton {
+  min-height: 28px;
+  padding: 0 10px;
+  border-radius: 4px;
+  outline: none;
+  background: none;
+  background-image: none;
+  box-shadow: none;
+  text-shadow: none;
+  color: @koema_text;
+  font-family: Inter, sans-serif;
+  font-size: 14px;
+}
+/* the item under the pointer or the keys: the same light fill as a flat button under the pointer */
+.revela popover.menu modelbutton:hover,
+.revela popover.menu modelbutton:selected { background: alpha(@koema_text, 0.09); color: @koema_text; }
+.revela popover.menu modelbutton:disabled { color: alpha(@koema_text, 0.4); }
+.revela popover.menu modelbutton arrow { color: alpha(@koema_text, 0.6); min-width: 16px; min-height: 16px; }
+.revela popover.menu separator { margin: 4px 6px; min-height: 1px; background: @koema_border; }
+.revela .barra-filtros flowboxchild, .revela .simples flowboxchild { padding: 0; }

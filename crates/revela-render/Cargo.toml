@@ -12,6 +12,10 @@ pollster = "1.0.2"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 half = { version = "2.7.1", features = ["bytemuck"] }
 
+[features]
+# for the test programs of the crates that use the card, and never for the program (src/test_end.rs)
+test-end = []
+
 [dev-dependencies]
 revela-abrir = { path = "../revela-abrir" }
 image = { version = "0.25.10", default-features = false, features = ["png"] }

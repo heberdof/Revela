@@ -9,9 +9,8 @@
 //! turns and the mirror with no sum of its own, and lands in the same relative place on a photo
 //! of another size. Lengths (radii, brush sizes) are in parts of the photo's long side.
 //!
-//! The shape is a tagged enum on purpose: a future kind whose shape comes from a map of pixels
-//! kept apart (a file beside the edits file) joins as one more variant, naming that file, and
-//! the other kinds keep their form.
+//! The shape is a tagged enum. The kinds found by the program (the sky, the people) have a map of pixels kept
+//! apart, in a file beside the edits file (see [`crate::EditsFile::save_map`]); the edits only name it.
 
 use std::hash::{Hash, Hasher};
 
@@ -81,6 +80,54 @@ pub enum Shape {
         #[serde(default)]
         strokes: Vec<Stroke>,
     },
+    /// A map of pixels found by the program, with the strokes painted over it.
+    Map {
+        of: Found,
+        /// Names the map's file (see [`crate::EditsFile::load_map`]).
+        map: String,
+        /// Found in the photo as the camera's lens correction gives it, where its points are elsewhere: it is
+        /// the map of that picture, and not of the one without the correction (nor the other way round).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        corrected: bool,
+        /// Turns the whole mask over, the strokes with it.
+        #[serde(default)]
+        invert: bool,
+        #[serde(default)]
+        strokes: Vec<Stroke>,
+    },
+}
+
+/// What a map was made to find.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Found {
+    Sky,
+    /// The people of the photo, all in one map.
+    Person,
+    /// What the photo is of, whatever it is.
+    Subject,
+}
+
+impl Found {
+    /// Every kind, in the order the panel shows them.
+    pub const ALL: [Found; 3] = [Found::Sky, Found::Person, Found::Subject];
+
+    /// The version of the edits file from which this kind is known (see [`crate::VERSION`]).
+    pub(crate) fn since(self) -> u32 {
+        match self {
+            Found::Sky => 2,
+            Found::Person => 3,
+            Found::Subject => 4,
+        }
+    }
+}
+
+/// The weights of a [`Shape::Map`], 0 to 255, row by row over the upright photo.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Map {
+    pub width: u32,
+    pub height: u32,
+    pub values: Vec<u8>,
 }
 
 /// Half the radius falls off (our own design: soft enough to blend, firm enough to see where it is).
@@ -205,7 +252,7 @@ fn iso(p: [f32; 2], photo: (u32, u32)) -> [f32; 2] {
 impl Shape {
     /// The weight of a gradient or an ellipse at `p` (parts of the upright photo of `photo`
     /// pixels). A brush has no formula: its weight is read from the picture [`raster`] paints,
-    /// so this gives 0 for it.
+    /// so this gives 0 for it, and for a map.
     pub fn weight(&self, p: [f32; 2], photo: (u32, u32)) -> f32 {
         let q = iso(p, photo);
         match *self {
@@ -227,8 +274,52 @@ impl Shape {
                 let w = 1.0 - smoothstep(inner, 1.0, r);
                 if invert { 1.0 - w } else { w }
             }
-            Shape::Brush { .. } => 0.0,
+            Shape::Brush { .. } | Shape::Map { .. } => 0.0,
         }
+    }
+
+    /// The strokes of a kind that is painted on.
+    pub fn strokes(&self) -> Option<&Vec<Stroke>> {
+        match self {
+            Shape::Brush { strokes } | Shape::Map { strokes, .. } => Some(strokes),
+            _ => None,
+        }
+    }
+
+    pub fn strokes_mut(&mut self) -> Option<&mut Vec<Stroke>> {
+        match self {
+            Shape::Brush { strokes } | Shape::Map { strokes, .. } => Some(strokes),
+            _ => None,
+        }
+    }
+
+    /// The name of the map this shape is made of, if it is of that kind.
+    pub fn map(&self) -> Option<&str> {
+        match self {
+            Shape::Map { map, .. } => Some(map),
+            _ => None,
+        }
+    }
+
+    /// What the map was made to find, of a shape that is one.
+    pub fn found(&self) -> Option<Found> {
+        match self {
+            Shape::Map { of, .. } => Some(*of),
+            _ => None,
+        }
+    }
+
+    /// As [`Shape::map`], when it is the map of the photo opened that way: with its points moved by the
+    /// camera's lens correction, or not.
+    pub fn map_of(&self, moved: bool) -> Option<&str> {
+        match self {
+            Shape::Map { map, corrected, .. } if *corrected == moved => Some(map),
+            _ => None,
+        }
+    }
+
+    pub fn inverted(&self) -> bool {
+        matches!(self, Shape::Linear { invert: true, .. } | Shape::Radial { invert: true, .. } | Shape::Map { invert: true, .. })
     }
 }
 
@@ -282,7 +373,14 @@ pub fn paint(buf: &mut [f32], w: u32, h: u32, stroke: &Stroke) {
 
 /// The weights of all `strokes`, in order, on a `w` × `h` picture.
 pub fn raster(strokes: &[Stroke], w: u32, h: u32) -> Vec<f32> {
-    let mut buf = vec![0.0; (w * h) as usize];
+    raster_over(0.0, strokes, w, h)
+}
+
+/// As [`raster`], painted over a picture that has the weight `ground` everywhere. Every dab turns a
+/// weight v into v·k + c, so the strokes over a map of weights m, whatever its size, are the mix by m of
+/// the strokes over 0 and the strokes over 1.
+pub fn raster_over(ground: f32, strokes: &[Stroke], w: u32, h: u32) -> Vec<f32> {
+    let mut buf = vec![ground; (w * h) as usize];
     for s in strokes {
         paint(&mut buf, w, h, s);
     }
@@ -421,6 +519,40 @@ mod tests {
         let (big, small) = (raster(std::slice::from_ref(&stroke), 400, 200), raster(&[stroke], 200, 100));
         for p in [[0.3, 0.5], [0.5, 0.45], [0.7, 0.5], [0.5, 0.8]] {
             assert!((sample(&big, 400, 200, p) - sample(&small, 200, 100, p)).abs() < 0.08, "at {p:?}");
+        }
+    }
+
+    #[test]
+    fn strokes_over_a_map_are_the_mix_of_the_strokes_over_nothing_and_over_all() {
+        let (w, h) = (60, 40);
+        let map: Vec<f32> = (0..w * h).map(|i| (i % w) as f32 / w as f32).collect();
+        let strokes = [
+            Stroke { size: 0.4, flow: 0.7, points: vec![[0.2, 0.5], [0.8, 0.5]], ..Default::default() },
+            Stroke { erase: true, size: 0.3, flow: 0.6, points: vec![[0.5, 0.2], [0.5, 0.8]], ..Default::default() },
+        ];
+        let mut painted = map.clone();
+        for s in &strokes {
+            paint(&mut painted, w, h, s);
+        }
+        let (none, all) = (raster_over(0.0, &strokes, w, h), raster_over(1.0, &strokes, w, h));
+        for i in 0..map.len() {
+            let mixed = none[i] + map[i] * (all[i] - none[i]);
+            assert!((mixed - painted[i]).abs() < 1e-5, "{i}: {mixed} against {}", painted[i]);
+        }
+        assert!(painted.iter().zip(&map).any(|(a, b)| (a - b).abs() > 0.3), "the strokes did something");
+    }
+
+    #[test]
+    fn a_map_is_saved_by_its_name_with_its_strokes() {
+        for (of, said) in [(Found::Sky, "of = \"sky\""), (Found::Person, "of = \"person\""), (Found::Subject, "of = \"subject\"")] {
+            let m = Mask {
+                name: "Achada".into(),
+                shape: Shape::Map { of, map: "0123456789abcdef".into(), corrected: false, invert: true, strokes: vec![Stroke { erase: true, points: vec![[0.5, 0.5]], ..Default::default() }] },
+                ..Default::default()
+            };
+            let text = toml::to_string(&m).unwrap();
+            assert!(text.contains("kind = \"map\"") && text.contains(said) && text.contains("0123456789abcdef"), "{text}");
+            assert_eq!(toml::from_str::<Mask>(&text).unwrap(), m);
         }
     }
 

@@ -31,9 +31,11 @@ pub fn save_choice(file: &Path, sections: &[Section]) -> std::io::Result<()> {
 #[derive(Debug, Default)]
 pub struct Batch {
     /// Each photo that took the paste, with the edits it had before.
-    pub before: Vec<(PathBuf, Edits)>,
+    pub before: Vec<(EditsFile, Edits)>,
     /// How many were left alone: edits that cannot be read (kept as they are) or a file that cannot be written.
     pub failed: usize,
+    /// How many of the ones that took it have it in the data folder, because the photo's own refused.
+    pub in_data: Vec<PathBuf>,
 }
 
 /// Gives each of `photos` the `sections` of `from`, written through its edits file (the marks stay).
@@ -46,17 +48,22 @@ pub fn paste_into(photos: &[PathBuf], data: &Path, from: &Edits, sections: &[Sec
             batch.failed += 1;
             continue;
         };
-        match file.save(&crate::paste(from, &old, sections)) {
-            Ok(_) => batch.before.push((photo.clone(), old)),
+        match file.save_unseen(&crate::paste(from, &old, sections)) {
+            Ok(went) => {
+                if file.is_in_data(went.as_ref()) {
+                    batch.in_data.push(photo.clone());
+                }
+                batch.before.push((file, old));
+            }
             Err(_) => batch.failed += 1,
         }
     }
     batch
 }
 
-/// Writes each photo's edits back as they were; returns how many could not be written.
-pub fn restore(data: &Path, before: &[(PathBuf, Edits)]) -> usize {
-    before.iter().filter(|(photo, edits)| EditsFile::new(photo, data).save(edits).is_err()).count()
+/// Writes each photo's edits back as they were, with a copy of what was changed after the paste; returns how many could not be written.
+pub fn restore(before: &[(EditsFile, Edits)]) -> usize {
+    before.iter().filter(|(file, edits)| file.save_unseen(edits).is_err()).count()
 }
 
 #[cfg(test)]
@@ -108,10 +115,27 @@ mod tests {
             assert_eq!((e.exposure, e.contrast), (e0.exposure, e0.contrast), "what was not copied stays");
             assert_eq!(m, *m0, "the marks stay");
         }
-        assert_eq!(restore(&data, &batch.before), 0);
+        assert_eq!(restore(&batch.before), 0);
         for (p, was) in photos.iter().zip(&was) {
             assert_eq!(EditsFile::new(p, &data).load_all().unwrap(), *was, "{}", p.display());
         }
+    }
+
+    #[test]
+    fn what_was_changed_after_the_paste_has_a_copy_before_it_is_undone() {
+        let d = tempfile::tempdir().unwrap();
+        let (photo, data) = (d.path().join("a.jpg"), d.path().join("data"));
+        let copy = d.path().join(".revela/a.jpg.revela.unread");
+        let bright = |exposure: f32| Edits { exposure, ..Default::default() };
+        let paste = || paste_into(std::slice::from_ref(&photo), &data, &bright(0.5), &[Section::Light]);
+        let batch = paste();
+        assert_eq!(restore(&batch.before), 0);
+        assert!(!copy.exists(), "nothing but the paste went");
+        let batch = paste();
+        EditsFile::new(&photo, &data).save(&bright(0.6)).unwrap();
+        assert_eq!(restore(&batch.before), 0);
+        assert!(std::fs::read_to_string(&copy).unwrap().contains("exposure = 0.6"));
+        assert_eq!(EditsFile::new(&photo, &data).load().unwrap().unwrap_or_default(), Edits::default());
     }
 
     #[test]

@@ -42,6 +42,19 @@ pub struct Photo {
     pub lens_corrected: Option<[bool; 3]>,
 }
 
+impl Photo {
+    /// True when the camera's lens correction put the points of the picture elsewhere (the vignetting alone
+    /// does not). The size does not tell: a correction may leave it as it was.
+    pub fn points_moved(&self) -> bool {
+        self.lens_corrected.is_some_and(|[distortion, fringes, _]| distortion || fringes)
+    }
+
+    /// The size upright: EXIF orientations 5 to 8 lie the picture on its side.
+    pub fn upright(&self) -> (u32, u32) {
+        if (5..=8).contains(&self.orientation) { (self.height, self.width) } else { (self.width, self.height) }
+    }
+}
+
 #[derive(Debug)]
 pub enum Error {
     /// The extension is neither a RAW nor a common format.
@@ -82,7 +95,10 @@ pub fn open(path: &Path) -> Result<Photo, Error> {
 /// (distortion, fringes and vignetting, cropped so that no pixel is a repeated edge). It is a change of
 /// the source, as opening is: the photo has to be opened again to turn it on or off.
 pub fn open_with(path: &Path, lens: bool) -> Result<Photo, Error> {
-    match kind_of(path).ok_or(Error::NotAPhoto)? {
+    let kind = kind_of(path).ok_or(Error::NotAPhoto)?;
+    // the libraries say in their own words that there is no file, or that it may not be read: the system's come first
+    std::fs::File::open(path).map_err(|e| Error::Common(e.to_string()))?;
+    match kind {
         Kind::Raw => open_raw(path, lens),
         Kind::Common => open_common(path),
     }

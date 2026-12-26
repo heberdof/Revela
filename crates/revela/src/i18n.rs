@@ -1,7 +1,7 @@
 //! The words on the screen: written in Brazilian Portuguese in the code and translated through
 //! gettext, with Revela's own domain (`po/en.po` and `po/es.po`).
 
-pub use gettextrs::{gettext, pgettext};
+pub use gettextrs::{gettext, ngettext, pgettext};
 
 pub const DOMAIN: &str = "revela";
 

@@ -2,10 +2,11 @@
 //! recent one is developed, the ones it replaced are dropped unseen.
 
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
 
 use revela_ajustes::Edits;
 
-use crate::{Error, Renderer};
+use crate::{Error, Renderer, Source};
 
 pub struct Request {
     pub edits: Edits,
@@ -61,6 +62,8 @@ pub struct Developed {
     pub waveform: Waveform,
     /// The same picture's blown-out pixels.
     pub clipped: Clipped,
+    /// False while the card does not take the maps or the proof asked for, and the picture goes on without them.
+    pub whole: bool,
 }
 
 /// The most columns a waveform keeps (our own design: enough to show the shape across the narrow panel
@@ -160,17 +163,38 @@ pub struct Exported {
 }
 
 enum Message {
+    Maps(Vec<(String, std::sync::Arc<revela_ajustes::Map>)>),
+    Neutral { edge: u32, reply: Sender<Result<Thumbnail, Error>> },
     Proof(Option<crate::ProofLut>),
     Auto { edits: Edits, reply: Sender<Edits> },
     Fringes { edits: Edits, reply: Sender<Edits> },
     Lines { edits: Edits, mode: revela_ajustes::Perspective, reply: Sender<Edits> },
     Export { edits: Edits, long_edge: Option<u32>, reply: Sender<Result<Exported, Error>> },
     Pick { point: [f32; 2], reply: Sender<Option<[f32; 3]>> },
+    #[cfg(any(test, feature = "test-end"))]
+    Lose,
     HealSource { points: Vec<[f32; 2]>, size: f32, reply: Sender<Option<[f32; 2]>> },
-    Photo { width: u32, height: u32, orientation: u8, base_exposure: f32, scene: bool, rgb: Vec<f32> },
+    Photo(Photo),
     Develop(Request),
     Thumbnails { edits: Edits, looks: Vec<Option<String>>, edge: u32, reply: ThumbnailsReply },
     Variants { crop: revela_ajustes::Crop, variants: Vec<Edits>, edge: u32, reply: ThumbnailsReply },
+}
+
+/// How long a window that closes, and then the end of the program, wait for the card (our own design). A picture
+/// being drawn ends in a tenth of a second, and a sky just begun took 4.6 s here; until the program ends, opening
+/// it again reaches the one that is ending, so no longer than that. A slower card only ends less tidily.
+pub const END_WAIT: Duration = Duration::from_secs(5);
+
+/// Waits until `done`, at most `limit`; false when it never was.
+pub fn wait_for(limit: Duration, mut done: impl FnMut() -> bool) -> bool {
+    let start = Instant::now();
+    while !done() {
+        if start.elapsed() >= limit {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    true
 }
 
 pub struct Worker {
@@ -179,17 +203,28 @@ pub struct Worker {
 }
 
 impl Drop for Worker {
-    /// Closes the channel and waits for the thread, so the GPU is released before the program
-    /// goes on (a driver torn down under a live device can crash the process on exit).
     fn drop(&mut self) {
-        self.tx.take();
-        if let Some(t) = self.thread.take() {
+        if let Some(t) = self.end().filter(|t| wait_for(END_WAIT, || t.is_finished())) {
             let _ = t.join();
         }
     }
 }
 
 impl Worker {
+    /// Closes the channel: what was asked for is still done, what is asked for after it gets no answer. The thread is
+    /// for the caller to wait for, at most [`END_WAIT`], so the GPU is released before the program ends (a driver torn
+    /// down under a live device can crash the process on exit).
+    pub fn end(&mut self) -> Option<std::thread::JoinHandle<()>> {
+        self.tx.take();
+        self.thread.take()
+    }
+
+    fn send(&self, m: Message) {
+        if let Some(tx) = &self.tx {
+            let _ = tx.send(m);
+        }
+    }
+
     /// Starts the thread. `done` receives each developed picture, or the error.
     pub fn start(done: impl Fn(Result<Developed, Error>) + Send + 'static) -> Result<Worker, Error> {
         let (tx, rx) = mpsc::channel();
@@ -212,23 +247,44 @@ impl Worker {
 
     /// A new photo: `scene` for scene light (a RAW), with the file's `base_exposure`.
     pub fn set_photo(&self, width: u32, height: u32, orientation: u8, base_exposure: f32, scene: bool, rgb: Vec<f32>) {
-        let _ = self.tx.as_ref().expect("open until drop").send(Message::Photo { width, height, orientation, base_exposure, scene, rgb });
+        self.send(Message::Photo(Photo { width, height, orientation, base_exposure, scene, rgb }));
     }
 
     /// The paper proof the pictures of `develop` are shown through (`None`: none). Send a new request after it.
     pub fn set_proof(&self, lut: Option<crate::ProofLut>) {
-        let _ = self.tx.as_ref().expect("open until drop").send(Message::Proof(lut));
+        self.send(Message::Proof(lut));
+    }
+
+    /// The maps the masks name, in place of the ones before (see [`Renderer::set_maps`]); a new photo does not
+    /// take them away. Send a new request after it. When the card cannot take them, `done` is told, the pictures
+    /// go on without them, and an export fails until maps sent again are taken.
+    pub fn set_maps(&self, maps: Vec<(String, std::sync::Arc<revela_ajustes::Map>)>) {
+        self.send(Message::Maps(maps));
+    }
+
+    /// The whole photo upright with no edits, no larger than `edge` on its long side: what is looked at to
+    /// find something in it.
+    pub fn neutral(&self, edge: u32) -> Receiver<Result<Thumbnail, Error>> {
+        let (reply, rx) = mpsc::channel();
+        self.send(Message::Neutral { edge, reply });
+        rx
+    }
+
+    /// For the tests: the card goes, as when its driver starts over.
+    #[cfg(any(test, feature = "test-end"))]
+    pub fn lose(&self) {
+        self.send(Message::Lose);
     }
 
     pub fn develop(&self, req: Request) {
-        let _ = self.tx.as_ref().expect("open until drop").send(Message::Develop(req));
+        self.send(Message::Develop(req));
     }
 
     /// The edits with Auto's Light and Colour for the current photo; the same edits back if
     /// there is no photo yet.
     pub fn auto(&self, edits: Edits) -> Receiver<Edits> {
         let (reply, rx) = mpsc::channel();
-        let _ = self.tx.as_ref().expect("open until drop").send(Message::Auto { edits, reply });
+        self.send(Message::Auto { edits, reply });
         rx
     }
 
@@ -236,7 +292,7 @@ impl Worker {
     /// `None` when there is no photo.
     pub fn pick(&self, point: [f32; 2]) -> Receiver<Option<[f32; 3]>> {
         let (reply, rx) = mpsc::channel();
-        let _ = self.tx.as_ref().expect("open until drop").send(Message::Pick { point, reply });
+        self.send(Message::Pick { point, reply });
         rx
     }
 
@@ -244,14 +300,14 @@ impl Worker {
     /// `None` when there is no photo or no place fits.
     pub fn heal_source(&self, points: Vec<[f32; 2]>, size: f32) -> Receiver<Option<[f32; 2]>> {
         let (reply, rx) = mpsc::channel();
-        let _ = self.tx.as_ref().expect("open until drop").send(Message::HealSource { points, size, reply });
+        self.send(Message::HealSource { points, size, reply });
         rx
     }
 
     /// The edits with the purple and green fringe amounts the photo's edges call for.
     pub fn fringes(&self, edits: Edits) -> Receiver<Edits> {
         let (reply, rx) = mpsc::channel();
-        let _ = self.tx.as_ref().expect("open until drop").send(Message::Fringes { edits, reply });
+        self.send(Message::Fringes { edits, reply });
         rx
     }
 
@@ -259,7 +315,7 @@ impl Worker {
     /// as far as `mode` goes; the same edits back when no lines are found.
     pub fn perspective(&self, edits: Edits, mode: revela_ajustes::Perspective) -> Receiver<Edits> {
         let (reply, rx) = mpsc::channel();
-        let _ = self.tx.as_ref().expect("open until drop").send(Message::Lines { edits, mode, reply });
+        self.send(Message::Lines { edits, mode, reply });
         rx
     }
 
@@ -268,62 +324,181 @@ impl Worker {
     /// The photo with the person's edits and, in turn, each look (`None`: without one), at full
     /// intensity, no larger than `edge` on its long side.
     pub fn thumbnails(&self, edits: Edits, looks: Vec<Option<String>>, edge: u32, reply: ThumbnailsReply) {
-        let _ = self.tx.as_ref().expect("open until drop").send(Message::Thumbnails { edits, looks, edge, reply });
+        self.send(Message::Thumbnails { edits, looks, edge, reply });
     }
 
     /// Each of `variants` (the photo with a preset applied, say) no larger than `edge`, all in the shape of `crop`.
     pub fn variants(&self, crop: revela_ajustes::Crop, variants: Vec<Edits>, edge: u32, reply: ThumbnailsReply) {
-        let _ = self.tx.as_ref().expect("open until drop").send(Message::Variants { crop, variants, edge, reply });
+        self.send(Message::Variants { crop, variants, edge, reply });
     }
 
     pub fn export(&self, edits: Edits, long_edge: Option<u32>) -> Receiver<Result<Exported, Error>> {
         let (reply, rx) = mpsc::channel();
-        let _ = self.tx.as_ref().expect("open until drop").send(Message::Export { edits, long_edge, reply });
+        self.send(Message::Export { edits, long_edge, reply });
         rx
     }
 }
 
-fn run(r: Renderer, rx: Receiver<Message>, done: impl Fn(Result<Developed, Error>)) {
+/// Work on the card, where wgpu answers some failures (no memory for the smallest buffer, a card that is gone)
+/// with a panic: here it is an error, and the thread lives.
+fn guarded<T>(r: &Renderer, work: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|panic| {
+        // what it had to say is in the panic
+        let _ = r.check();
+        let said = panic.downcast_ref::<String>().cloned().or_else(|| panic.downcast_ref::<&str>().map(|s| (*s).to_owned()));
+        Err(Error::Gpu(said.unwrap_or_else(|| "the card stopped".into())))
+    })
+}
+
+/// A photo as its file gave it.
+struct Photo {
+    width: u32,
+    height: u32,
+    orientation: u8,
+    base_exposure: f32,
+    scene: bool,
+    rgb: Vec<f32>,
+}
+
+fn put_photo(r: &Renderer, p: &Photo) -> Result<Source, Error> {
+    #[cfg(test)]
+    tests::refuse()?;
+    let mut src = guarded(r, || Ok(r.upload(p.width, p.height, p.orientation, &p.rgb)).and_then(|src| r.check().map(|()| src)))?;
+    (src.base_exposure, src.scene) = (p.base_exposure, p.scene);
+    Ok(src)
+}
+
+/// A proof the card refuses is none at all: not half of one, and not the one before.
+fn put_proof(r: &Renderer, lut: &crate::ProofLut) -> Result<(), Error> {
+    #[cfg(test)]
+    tests::refuse()?;
+    guarded(r, || {
+        r.set_proof(Some(lut));
+        r.check()
+    })
+    .inspect_err(|_| r.set_proof(None))
+}
+
+/// What the card refused, and why. It is kept (a large photo is hundreds of megabytes of memory) because it may
+/// fit at the next change, when the person has closed something else.
+struct Refused<T> {
+    what: T,
+    why: Error,
+    told: bool,
+}
+
+impl<T> Refused<T> {
+    /// For a change that needs what is in `slot`: why it is not there the first time this is asked, and after that
+    /// it is tried again.
+    fn again<S>(slot: &mut Option<Self>, put: impl Fn(&T) -> Result<S, Error>) -> Option<Result<S, Error>> {
+        let refused = slot.as_mut()?;
+        if refused.told {
+            match put(&refused.what) {
+                Ok(done) => {
+                    *slot = None;
+                    return Some(Ok(done));
+                }
+                Err(why) => refused.why = why,
+            }
+        }
+        refused.told = true;
+        Some(Err(refused.why.clone()))
+    }
+}
+
+fn why_none(refused: &Option<Refused<Photo>>) -> Error {
+    refused.as_ref().map_or_else(|| Error::Gpu("no photo".into()), |r| r.why.clone())
+}
+
+fn run(mut r: Renderer, rx: Receiver<Message>, done: impl Fn(Result<Developed, Error>)) {
     let mut source = None;
-    // Blocks for the next message, then takes everything already waiting: a new photo is
-    // always kept, and of the develop requests only the last one counts.
-    while let Ok(first) = rx.recv() {
+    let mut no_photo: Option<Refused<Photo>> = None;
+    let mut no_proof: Option<Refused<crate::ProofLut>> = None;
+    // why the maps asked for are not on the card
+    let mut no_maps: Option<Error> = None;
+    loop {
+        if r.lost() {
+            // `done` is told, and brings the photo again; while there is no card this is tried at each thing asked
+            match Renderer::new() {
+                Ok(new) => {
+                    (source, no_photo, no_proof, no_maps) = (None, None, None, None);
+                    r = new;
+                    done(Err(Error::Lost));
+                }
+                Err(e) => done(Err(e)),
+            }
+        }
+        // Blocks for the next message, then takes everything already waiting: a new photo is
+        // always kept, and of the develop requests only the last one counts.
+        let Ok(first) = rx.recv() else { return };
         let mut latest = None;
         for m in std::iter::once(first).chain(rx.try_iter()) {
             match m {
-                Message::Photo { width, height, orientation, base_exposure, scene, rgb } => {
-                    let mut src = r.upload(width, height, orientation, &rgb);
-                    src.base_exposure = base_exposure;
-                    src.scene = scene;
-                    source = Some(src);
+                Message::Photo(what) => {
+                    // the one before leaves the card first
+                    (source, no_photo) = (None, None);
+                    match put_photo(&r, &what) {
+                        Ok(src) => source = Some(src),
+                        Err(why) => no_photo = Some(Refused { what, why, told: false }),
+                    }
                 }
                 Message::Develop(req) => latest = Some(req),
-                Message::Proof(lut) => r.set_proof(lut.as_ref()),
+                Message::Proof(lut) => {
+                    no_proof = None;
+                    match lut {
+                        None => r.set_proof(None),
+                        Some(what) => {
+                            if let Err(why) = put_proof(&r, &what) {
+                                no_proof = Some(Refused { what, why, told: false });
+                            }
+                        }
+                    }
+                }
+                Message::Maps(maps) => {
+                    no_maps = guarded(&r, || r.set_maps(&maps)).err();
+                    if let Some(e) = &no_maps {
+                        done(Err(e.clone()));
+                    }
+                }
+                Message::Neutral { edge, reply } => {
+                    let _ = reply.send(match source.as_ref() {
+                        None => Err(why_none(&no_photo)),
+                        Some(src) => {
+                            let (width, height) = src.fit(edge, edge);
+                            guarded(&r, || r.develop(src, &Edits::default(), width, height)).map(|pixels| Thumbnail { width, height, pixels })
+                        }
+                    });
+                }
                 Message::Thumbnails { edits, looks, edge, reply } => reply(match source.as_ref() {
-                    None => Err(Error::Gpu("no photo".into())),
+                    None => Err(why_none(&no_photo)),
                     Some(src) => {
                         let (w, h) = src.fit_crop(&edits.crop, edge, edge);
                         looks
                             .into_iter()
                             .map(|id| {
                                 let e = Edits { look: id.map(|id| revela_ajustes::LookChoice::new(&id)), ..edits.clone() };
-                                r.develop(src, &e, w, h).map(|pixels| Thumbnail { width: w, height: h, pixels })
+                                guarded(&r, || r.develop(src, &e, w, h)).map(|pixels| Thumbnail { width: w, height: h, pixels })
                             })
                             .collect()
                     }
                 }),
                 Message::Variants { crop, variants, edge, reply } => reply(match source.as_ref() {
-                    None => Err(Error::Gpu("no photo".into())),
+                    None => Err(why_none(&no_photo)),
                     Some(src) => {
                         let (w, h) = src.fit_crop(&crop, edge, edge);
                         variants
                             .into_iter()
-                            .map(|v| r.develop(src, &Edits { crop, ..v }, w, h).map(|pixels| Thumbnail { width: w, height: h, pixels }))
+                            .map(|v| guarded(&r, || r.develop(src, &Edits { crop, ..v }, w, h)).map(|pixels| Thumbnail { width: w, height: h, pixels }))
                             .collect()
                     }
                 }),
                 Message::Pick { point, reply } => {
-                    let _ = reply.send(source.as_ref().and_then(|src| r.pick(src, point).ok()));
+                    let _ = reply.send(source.as_ref().and_then(|src| guarded(&r, || r.pick(src, point)).ok()));
+                }
+                #[cfg(any(test, feature = "test-end"))]
+                Message::Lose => {
+                    r.device.destroy();
+                    let _ = r.device.poll(wgpu::PollType::Poll);
                 }
                 Message::HealSource { points, size, reply } => {
                     let _ = reply.send(source.as_ref().and_then(|src| src.heal_source(&points, size)));
@@ -351,25 +526,39 @@ fn run(r: Renderer, rx: Receiver<Message>, done: impl Fn(Result<Developed, Error
                     let _ = reply.send(edits);
                 }
                 Message::Export { edits, long_edge, reply } => {
-                    let _ = reply.send(match source.as_ref() {
-                        None => Err(Error::Gpu("no photo".into())),
-                        Some(src) => {
+                    if let Some(Ok(src)) = Refused::again(&mut no_photo, |p| put_photo(&r, p)) {
+                        source = Some(src);
+                    }
+                    let _ = reply.send(match (source.as_ref(), &no_maps) {
+                        (None, _) => Err(why_none(&no_photo)),
+                        // no file goes out short of its masks because the card had no room for them
+                        (_, Some(e)) => Err(e.clone()),
+                        (Some(src), None) => {
                             let (uw, uh) = src.upright();
                             let (cw, ch) = edits.crop.size(uw, uh);
                             let edge = long_edge.unwrap_or(cw.max(ch).round() as u32);
                             let (w, h) = src.fit_crop(&edits.crop, edge, edge);
-                            r.develop16(src, &edits, w, h).map(|pixels| Exported { width: w, height: h, pixels })
+                            guarded(&r, || r.develop16(src, &edits, w, h)).map(|pixels| Exported { width: w, height: h, pixels })
                         }
                     });
                 }
             }
         }
-        let (Some(req), Some(src)) = (latest, source.as_ref()) else { continue };
+        let Some(req) = latest else { continue };
+        match Refused::again(&mut no_photo, |p| put_photo(&r, p)) {
+            Some(Ok(src)) => source = Some(src),
+            Some(Err(why)) => done(Err(why)),
+            None => {}
+        }
+        let Some(src) = source.as_ref() else { continue };
+        if let Some(Err(why)) = Refused::again(&mut no_proof, |lut| put_proof(&r, lut)) {
+            done(Err(why));
+        }
         let (w, h) = match req.region {
             Some(g) => (g.width, g.height),
             None => src.fit_crop(&req.edits.crop, req.max_w, req.max_h),
         };
-        done(develop_view(&r, src, &req, w, h).map(|(pixels, s)| Developed { serial: req.serial, width: w, height: h, pixels, histogram: s.histogram, waveform: s.waveform, clipped: s.clipped }));
+        done(guarded(&r, || develop_view(&r, src, &req, w, h)).map(|(pixels, s)| Developed { whole: no_maps.is_none() && no_proof.is_none(), serial: req.serial, width: w, height: h, pixels, histogram: s.histogram, waveform: s.waveform, clipped: s.clipped }));
     }
 }
 
@@ -420,11 +609,17 @@ mod tests {
     use super::*;
 
     #[test]
+    #[should_panic(expected = "not for want of a card")]
+    fn a_card_that_fails_is_never_taken_for_a_machine_without_one() {
+        crate::no_card(&Error::Gpu("a broken shader".into()));
+    }
+
+    #[test]
     fn a_burst_of_requests_ends_with_the_last_one_and_skips_some() {
         let (tx, rx) = mpsc::channel();
         let w = match Worker::start(move |d| tx.send(d.unwrap()).unwrap()) {
             Ok(w) => w,
-            Err(e) => return eprintln!("skipped: {e}"),
+            Err(e) => return crate::no_card(&e),
         };
         w.set_photo(512, 512, 1, 0.0, false, vec![0.18; 512 * 512 * 3]);
         for serial in 0..200 {
@@ -449,7 +644,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let w = match Worker::start(move |d| tx.send(d.unwrap()).unwrap()) {
             Ok(w) => w,
-            Err(e) => return eprintln!("skipped: {e}"),
+            Err(e) => return crate::no_card(&e),
         };
         w.set_photo(8, 2, 1, 0.0, false, vec![0.18; 8 * 2 * 3]);
         let edits = Edits { exposure: 1.0, ..Default::default() };
@@ -469,7 +664,7 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let w = match Worker::start(move |d| tx.send(d.unwrap()).unwrap()) {
             Ok(w) => w,
-            Err(e) => return eprintln!("skipped: {e}"),
+            Err(e) => return crate::no_card(&e),
         };
         // Left half black, right half white.
         let rgb: Vec<f32> = (0..16 * 8).flat_map(|i| [if i % 16 < 8 { 0.0 } else { 1.0 }; 3]).collect();
@@ -524,7 +719,7 @@ mod tests {
     fn thumbnails_come_one_per_look_in_order() {
         let w = match Worker::start(|_| {}) {
             Ok(w) => w,
-            Err(e) => return eprintln!("skipped: {e}"),
+            Err(e) => return crate::no_card(&e),
         };
         // A reddish photo, 300 x 200.
         w.set_photo(300, 200, 1, 0.0, false, [0.3f32, 0.1, 0.1].repeat(300 * 200));
@@ -541,10 +736,210 @@ mod tests {
     }
 
     #[test]
+    fn waiting_ends_with_what_is_waited_for_or_at_the_limit() {
+        let (start, limit) = (Instant::now(), Duration::from_millis(60));
+        assert!(!wait_for(limit, || false) && start.elapsed() >= limit);
+        let mut left = 3;
+        assert!(wait_for(END_WAIT, || {
+            left -= 1;
+            left == 0
+        }));
+    }
+
+    #[test]
+    fn maps_the_card_cannot_take_are_an_error_and_the_picture_goes_on() {
+        let (tx, rx) = mpsc::channel();
+        let w = match Worker::start(move |d| tx.send(d).unwrap()) {
+            Ok(w) => w,
+            Err(e) => return crate::no_card(&e),
+        };
+        let said = || rx.recv_timeout(std::time::Duration::from_secs(60)).expect("the render thread answers");
+        w.set_photo(64, 64, 1, 0.0, false, vec![0.18; 64 * 64 * 3]);
+        let map = |width: u32| vec![("m".to_owned(), std::sync::Arc::new(revela_ajustes::Map { width, height: 1, values: vec![255; width as usize] }))];
+        let shape = revela_ajustes::Shape::Map { of: revela_ajustes::Found::Sky, map: "m".into(), corrected: false, invert: false, strokes: vec![] };
+        let masks = vec![revela_ajustes::Mask { shape, adjust: revela_ajustes::Local { exposure: 1.0, ..Default::default() }, ..Default::default() }];
+        let edits = Edits { masks, ..Default::default() };
+        let develop = |serial: u64| {
+            w.develop(Request { edits: edits.clone(), max_w: 64, max_h: 64, serial, view: View::Edited, region: None, overlay: None });
+            said()
+        };
+        let good = |serial: u64| {
+            w.set_maps(map(64));
+            let with = develop(serial).unwrap().pixels;
+            assert!(with[0] > 130, "the mask is there: {}", with[0]);
+            w.export(edits.clone(), None).recv().unwrap().unwrap();
+        };
+        good(1);
+        // wider than any card takes
+        w.set_maps(vec![]);
+        w.set_maps(map(1 << 20));
+        let Err(told) = said() else { panic!("the maps were taken") };
+        assert!(told.to_string().contains("GPU error"), "{told}");
+        assert!(develop(2).unwrap().pixels[0] < 130, "the picture goes on, without the mask");
+        assert_eq!(w.export(edits.clone(), None).recv().unwrap().err().unwrap().to_string(), told.to_string(), "and no file goes out short");
+        w.set_maps(vec![map(64).remove(0), ("other".into(), map(32).remove(0).1)]);
+        assert!(said().is_err(), "none is left out without a word");
+        // and once they fit, all is as it was
+        good(3);
+    }
+
+    thread_local! {
+        /// How many more uploads on this render thread find the card full.
+        static FULL: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    pub fn refuse() -> Result<(), Error> {
+        let left = FULL.get();
+        FULL.set(left.saturating_sub(1));
+        if left > 0 { Err(Error::Gpu("the card is full".into())) } else { Ok(()) }
+    }
+
+    #[test]
+    fn a_card_that_goes_and_comes_back_is_used_again() {
+        let (tx, rx) = mpsc::channel();
+        let w = match Worker::start(move |d| tx.send(d).unwrap()) {
+            Ok(w) => w,
+            Err(e) => return crate::no_card(&e),
+        };
+        let photo = || w.set_photo(8, 8, 1, 0.0, false, vec![0.18; 8 * 8 * 3]);
+        let develop = |serial: u64| w.develop(Request { edits: Edits::default(), max_w: 8, max_h: 8, serial, view: View::Edited, region: None, overlay: None });
+        let next = || rx.recv_timeout(Duration::from_secs(20)).expect("the render thread answers");
+        photo();
+        develop(1);
+        let before = next().unwrap().pixels;
+        for serial in [2, 3] {
+            w.lose();
+            assert!(matches!(next(), Err(Error::Lost)));
+            // whoever is told brings the photo again
+            photo();
+            develop(serial);
+            let d = next().unwrap();
+            assert_eq!((d.serial, d.whole, &d.pixels), (serial, true, &before));
+            assert_eq!(w.export(Edits::default(), None).recv().unwrap().unwrap().pixels.len(), 8 * 8 * 4);
+        }
+    }
+
+    #[test]
+    fn what_did_not_fit_goes_to_the_card_once_there_is_room() {
+        let (tx, rx) = mpsc::channel();
+        let w = match Worker::start(move |d| tx.send(d).unwrap()) {
+            Ok(w) => w,
+            Err(e) => return crate::no_card(&e),
+        };
+        let said = || rx.recv_timeout(Duration::from_secs(20)).expect("the render thread answers").map_err(|e| e.to_string());
+        let develop = |serial: u64| w.develop(Request { edits: Edits::default(), max_w: 64, max_h: 64, serial, view: View::Edited, region: None, overlay: None });
+        let full = |times: u32| w.thumbnails(Edits::default(), vec![], 1, Box::new(move |_| FULL.set(times)));
+        full(2);
+        w.set_photo(64, 64, 1, 0.0, false, vec![0.18; 64 * 64 * 3]);
+        for serial in [1, 2] {
+            develop(serial);
+            assert_eq!(said().err().unwrap(), "GPU error: the card is full");
+        }
+        develop(3);
+        let plain = said().unwrap();
+        assert!(plain.serial == 3 && plain.pixels[0] > 0);
+        // the proof too: the picture goes on without it, and with it when it fits
+        full(2);
+        w.set_proof(Some(crate::ProofLut { size: 2, texels: vec![[0.0; 4]; 8] }));
+        for serial in [4, 5] {
+            develop(serial);
+            assert_eq!(said().err().unwrap(), "GPU error: the card is full");
+            assert_eq!(said().unwrap().pixels, plain.pixels);
+        }
+        develop(6);
+        assert_eq!(said().unwrap().pixels[..3], [0, 0, 0]);
+        // and an export that comes later finds the photo
+        full(1);
+        w.set_photo(64, 64, 1, 0.0, false, vec![0.18; 64 * 64 * 3]);
+        assert!(w.export(Edits::default(), None).recv().unwrap().is_err());
+        assert!(w.export(Edits::default(), None).recv().unwrap().is_ok());
+        assert!(rx.try_recv().is_err(), "nothing else was said");
+    }
+
+    #[test]
+    fn a_photo_the_card_cannot_take_says_so_at_each_change_and_in_the_export() {
+        let (tx, rx) = mpsc::channel();
+        let w = match Worker::start(move |d| tx.send(d).unwrap()) {
+            Ok(w) => w,
+            Err(e) => return crate::no_card(&e),
+        };
+        let develop = |serial: u64| w.develop(Request { edits: Edits::default(), max_w: 64, max_h: 64, serial, view: View::Edited, region: None, overlay: None });
+        let said = |what: &str| rx.recv_timeout(Duration::from_secs(20)).unwrap_or_else(|e| panic!("{what}: nothing was said ({e})"));
+        let export = || w.export(Edits::default(), None).recv().unwrap().map(|_| ()).map_err(|e| e.to_string());
+        // larger than the card takes, as the window opens it: told once
+        w.set_photo(1 << 20, 1, 1, 0.0, false, vec![0.18; 3 << 20]);
+        develop(1);
+        let why = said("the photo opened").err().unwrap().to_string();
+        assert!(why.contains("GPU error"), "{why}");
+        assert!(rx.recv_timeout(Duration::from_millis(500)).is_err(), "told twice");
+        develop(2);
+        assert_eq!(said("a slider moved").err().unwrap().to_string(), why);
+        assert_eq!(export(), Err(why.clone()));
+        // the photo of a batch: nothing but the export asks for it
+        w.set_photo(1 << 20, 1, 1, 0.0, false, vec![0.18; 3 << 20]);
+        assert_eq!(export(), Err(why));
+        assert!(rx.try_recv().is_err());
+        // the next one opens
+        w.set_photo(64, 64, 1, 0.0, false, vec![0.18; 64 * 64 * 3]);
+        develop(3);
+        assert_eq!(said("the next photo").unwrap().serial, 3);
+        assert_eq!(export(), Ok(()));
+    }
+
+    #[test]
+    fn a_proof_the_card_cannot_take_is_an_error_and_the_picture_goes_on() {
+        let (tx, rx) = mpsc::channel();
+        let w = match Worker::start(move |d| tx.send(d).unwrap()) {
+            Ok(w) => w,
+            Err(e) => return crate::no_card(&e),
+        };
+        let said = || rx.recv_timeout(Duration::from_secs(20)).expect("the render thread answers");
+        let develop = |serial: u64| w.develop(Request { edits: Edits::default(), max_w: 64, max_h: 64, serial, view: View::Edited, region: None, overlay: None });
+        w.set_photo(64, 64, 1, 0.0, false, vec![0.18; 64 * 64 * 3]);
+        develop(1);
+        let plain = said().unwrap().pixels;
+        // a table with no colour, and one the card refuses
+        for refused in [crate::ProofLut { size: 2, texels: vec![] }, crate::ProofLut { size: 0, texels: vec![] }] {
+            w.set_proof(Some(refused));
+            develop(2);
+            assert!(said().is_err(), "the proof was taken");
+            assert_eq!(said().unwrap().pixels, plain, "the picture goes on, without the proof");
+        }
+        // black for every colour
+        w.set_proof(Some(crate::ProofLut { size: 2, texels: vec![[0.0; 4]; 8] }));
+        develop(3);
+        assert_eq!(said().unwrap().pixels[..3], [0, 0, 0]);
+    }
+
+    #[test]
+    fn the_neutral_picture_is_the_whole_photo_upright_and_the_maps_outlive_it() {
+        let (tx, rx) = mpsc::channel();
+        let w = match Worker::start(move |d| tx.send(d.unwrap()).unwrap()) {
+            Ok(w) => w,
+            Err(e) => return crate::no_card(&e),
+        };
+        assert!(w.neutral(96).recv().unwrap().is_err(), "no photo yet");
+        let photo = || w.set_photo(300, 200, 6, 0.0, false, vec![0.18; 300 * 200 * 3]);
+        photo();
+        let t = w.neutral(96).recv().unwrap().unwrap();
+        assert_eq!((t.width, t.height, t.pixels.len()), (64, 96, 64 * 96 * 4));
+        let t = w.neutral(5000).recv().unwrap().unwrap();
+        assert_eq!((t.width, t.height), (200, 300), "never larger than the photo");
+        // a map given for the photo is still there when the photo is sent again (its pixels opened another way)
+        w.set_maps(vec![("m".into(), std::sync::Arc::new(revela_ajustes::Map { width: 200, height: 300, values: vec![255; 60000] }))]);
+        photo();
+        let shape = revela_ajustes::Shape::Map { of: revela_ajustes::Found::Sky, map: "m".into(), corrected: false, invert: false, strokes: vec![] };
+        let mask = revela_ajustes::Mask { shape, adjust: revela_ajustes::Local { exposure: 1.0, ..Default::default() }, ..Default::default() };
+        w.develop(Request { edits: Edits { masks: vec![mask], ..Default::default() }, max_w: 64, max_h: 96, serial: 1, view: View::Edited, region: None, overlay: None });
+        let d = rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        assert!(d.pixels[0] > t.pixels[0] + 20, "{} from {}", d.pixels[0], t.pixels[0]);
+    }
+
+    #[test]
     fn variants_come_one_per_edit_in_the_shape_of_the_crop() {
         let w = match Worker::start(|_| {}) {
             Ok(w) => w,
-            Err(e) => return eprintln!("skipped: {e}"),
+            Err(e) => return crate::no_card(&e),
         };
         w.set_photo(300, 200, 1, 0.0, false, [0.3f32, 0.1, 0.1].repeat(300 * 200));
         let (tx, rx) = mpsc::channel();

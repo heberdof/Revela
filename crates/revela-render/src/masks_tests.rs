@@ -2,7 +2,7 @@
 //! behaviour a person sees: a local adjustment only where the mask has weight.
 
 use super::*;
-use revela_ajustes::{ColourRange, Crop, Geometry, Local, LumRange, Mask, Shape, Stroke};
+use revela_ajustes::{ColourRange, Crop, Found, Geometry, Map, Local, LumRange, Mask, Shape, Stroke};
 
 const W: u32 = 60;
 const H: u32 = 40;
@@ -13,7 +13,7 @@ fn renderer() -> Option<Renderer> {
     match Renderer::new() {
         Ok(r) => Some(r),
         Err(e) => {
-            eprintln!("skipped: {e}");
+            crate::no_card(&e);
             None
         }
     }
@@ -135,15 +135,141 @@ fn a_brush_weighs_like_the_picture_the_rust_side_paints() {
     assert!(picture[(18 * W + 24) as usize] < 0.1, "the eraser took the middle away");
     // painting the last stroke over the picture of the others gives the picture of all of them
     let bytes = |p: &[f32]| p.iter().map(|v| (v * 255.0).round() as u8).collect::<Vec<_>>();
-    assert_eq!(r.brush_layer(&strokes, W, H).1.as_ref(), &bytes(&picture));
+    assert_eq!(r.brush_layer((0, &strokes), W, H).1.as_ref(), &bytes(&picture));
     let more = [strokes.clone(), vec![Stroke { points: vec![[0.8, 0.8]], ..Default::default() }]].concat();
-    assert_eq!(r.brush_layer(&more, W, H).1.as_ref(), &bytes(&revela_ajustes::raster(&more, W, H)));
+    assert_eq!(r.brush_layer((0, &more), W, H).1.as_ref(), &bytes(&revela_ajustes::raster(&more, W, H)));
     // a stroke that grows is painted over the picture of the ones before it, and gives what painting all from the start gives
     let mut growing = strokes.clone();
     growing.push(Stroke { points: vec![[0.7, 0.2]], ..Default::default() });
     for n in 2..6 {
         growing.last_mut().unwrap().points.push([0.7 + 0.02 * n as f32, 0.2 + 0.05 * n as f32]);
-        assert_eq!(r.brush_layer(&growing, W, H).1.as_ref(), &bytes(&revela_ajustes::raster(&growing, W, H)), "{n} points");
+        assert_eq!(r.brush_layer((0, &growing), W, H).1.as_ref(), &bytes(&revela_ajustes::raster(&growing, W, H)), "{n} points");
+    }
+}
+
+/// Each of these tests runs once for each kind of mask the program finds.
+macro_rules! of_each_kind {
+    ($($name:ident)*) => {
+        mod of_the_sky {
+            $(#[test] fn $name() { super::$name(super::Found::Sky) })*
+        }
+        mod of_a_person {
+            $(#[test] fn $name() { super::$name(super::Found::Person) })*
+        }
+        mod of_a_subject {
+            $(#[test] fn $name() { super::$name(super::Found::Subject) })*
+        }
+    };
+}
+of_each_kind! {
+    a_map_weighs_as_it_says_strokes_and_turning_over_included
+    a_mask_with_no_map_does_nothing_and_the_others_go_on
+    a_map_lands_on_the_same_point_of_the_photo_whatever_the_geometry_and_shrinks_with_it
+}
+
+/// A map that grows from left to right, and a hard edge across it.
+fn ramp() -> Map {
+    Map { width: W, height: H, values: (0..W * H).map(|i| if i / W > H / 2 { 0 } else { (i % W * 4) as u8 }).collect() }
+}
+
+fn found(of: Found, map: &str, invert: bool, strokes: Vec<Stroke>) -> Shape {
+    Shape::Map { of, map: map.into(), corrected: false, invert, strokes }
+}
+
+fn a_map_weighs_as_it_says_strokes_and_turning_over_included(of: Found) {
+    let Some(r) = renderer() else { return };
+    let src = flat(&r, 0.1);
+    r.set_maps(&[("other".into(), std::sync::Arc::new(Map { width: W, height: H, values: vec![255; (W * H) as usize] })), ("m".into(), std::sync::Arc::new(ramp()))]).unwrap();
+    let strokes = vec![
+        Stroke { size: 0.3, flow: 0.5, points: vec![[0.2, 0.8], [0.6, 0.8]], ..Default::default() },
+        Stroke { erase: true, size: 0.25, flow: 0.6, points: vec![[0.8, 0.3]], ..Default::default() },
+    ];
+    for (invert, strokes) in [(false, vec![]), (true, vec![]), (false, strokes.clone()), (true, strokes)] {
+        // a brush of its own beside it, so the layers must not be taken for one another
+        let brush = Mask { adjust: Local::default(), ..exposure_mask(Shape::Brush { strokes: vec![Stroke { points: vec![[0.5, 0.5]], ..Default::default() }] }, 0.0) };
+        let e = Edits { masks: vec![brush, exposure_mask(found(of, "m", invert, strokes.clone()), 1.0)], ..Default::default() };
+        let px = r.develop(&src, &e, W, H).unwrap();
+        let mut weights: Vec<f32> = ramp().values.iter().map(|v| *v as f32 / 255.0).collect();
+        for s in &strokes {
+            revela_ajustes::paint(&mut weights, W, H, s);
+        }
+        for (x, y) in [(2, 2), (30, 10), (55, 5), (48, 12), (20, 32), (36, 32), (58, 38), (5, 25)] {
+            let w = weights[(y * W + x) as usize];
+            let w = if invert { 1.0 - w } else { w };
+            near(red_of(&px, x, y), encode(0.1 * w.exp2()), &format!("invert {invert}, {} strokes, at {x},{y} (weight {w})", strokes.len()));
+        }
+    }
+}
+
+fn a_mask_with_no_map_does_nothing_and_the_others_go_on(of: Found) {
+    let Some(r) = renderer() else { return };
+    let src = flat(&r, 0.1);
+    let everywhere = Shape::Radial { centre: [0.5, 0.5], radius: [2.0, 2.0], angle: 0.0, feather: 0.0, invert: false };
+    let alone = Edits { masks: vec![exposure_mask(everywhere.clone(), 1.0)], ..Default::default() };
+    let wanted = r.develop(&src, &alone, W, H).unwrap();
+    for invert in [false, true] {
+        let e = Edits { masks: vec![exposure_mask(found(of, "gone", invert, vec![Stroke { points: vec![[0.5, 0.5]], ..Default::default() }]), -3.0), exposure_mask(everywhere.clone(), 1.0)], ..Default::default() };
+        assert_eq!(r.develop(&src, &e, W, H).unwrap(), wanted);
+        assert_eq!(r.develop_overlay(&src, &e, WHOLE, 0, W, H).unwrap(), wanted, "nor shows in red");
+    }
+    // maps taken away, or refused for their size, are as if they never were
+    let e = Edits { masks: vec![exposure_mask(found(of, "m", false, vec![]), 1.0)], ..Default::default() };
+    let plain = r.develop(&src, &Edits::default(), W, H).unwrap();
+    r.set_maps(&[("m".into(), std::sync::Arc::new(ramp()))]).unwrap();
+    assert_ne!(r.develop(&src, &e, W, H).unwrap(), plain);
+    r.set_maps(&[]).unwrap();
+    assert_eq!(r.develop(&src, &e, W, H).unwrap(), plain);
+    r.set_maps(&[("m".into(), std::sync::Arc::new(Map { width: W, height: H, values: vec![255; 7] }))]).unwrap_err();
+    assert_eq!(r.develop(&src, &e, W, H).unwrap(), plain);
+}
+
+fn a_map_lands_on_the_same_point_of_the_photo_whatever_the_geometry_and_shrinks_with_it(of: Found) {
+    let Some(r) = renderer() else { return };
+    let map = ramp();
+    let weights: Vec<f32> = map.values.iter().map(|v| *v as f32 / 255.0).collect();
+    r.set_maps(&[("m".into(), std::sync::Arc::new(map))]).unwrap();
+    // the photo is darker at the top; stored as each orientation stores it, it is the same photo upright
+    let light = |y: f32| 0.05 + 0.1 * y;
+    let photo = |orientation: u8| {
+        let (w, h) = if orientation > 4 { (H, W) } else { (W, H) };
+        let mut rgb = vec![0.0; (W * H * 3) as usize];
+        for (x, y) in (0..H).flat_map(|y| (0..W).map(move |x| (x, y))) {
+            let at = [(x as f32 + 0.5) / W as f32, (y as f32 + 0.5) / H as f32];
+            let s = super::stored_point(orientation, at);
+            let i = ((s[1] * h as f32) as u32 * w + (s[0] * w as f32) as u32) as usize * 3;
+            rgb[i..i + 3].fill(light(at[1]));
+        }
+        r.upload(w, h, orientation, &rgb)
+    };
+    let crops = [Crop::default(), Crop { turns: 1, mirror: true, ..Default::default() }, Crop { angle: 12.0, rect: [0.1, 0.1, 0.8, 0.8], ..Default::default() }, Crop { vertical: 0.3, turns: 3, ..Default::default() }];
+    let cases = (1..=8).map(|o| (o, 0.0)).chain([(1, 0.6), (1, -0.6), (6, 0.6), (3, -0.6)]);
+    for ((orientation, distortion), crop) in cases.flat_map(|c| crops.map(|crop| (c, crop))) {
+        let what = format!("orientation {orientation}, lens {distortion}, {crop:?}");
+        let src = photo(orientation);
+        let mut e = Edits { crop, masks: vec![exposure_mask(found(of, "m", false, vec![]), 1.0)], ..Default::default() };
+        e.lens.distortion = distortion;
+        let (w, h) = src.fit_crop(&crop, 80, 80);
+        let px = r.develop(&src, &e, w, h).unwrap();
+        let g = Geometry::new(&crop, distortion, W, H);
+        let mut checked = 0;
+        for (x, y) in (1..h).step_by(5).flat_map(|y| (1..w).step_by(5).map(move |x| (x, y))) {
+            let at = g.to_source([(x as f32 + 0.5) / w as f32, (y as f32 + 0.5) / h as f32]);
+            // away from the borders and from the hard edge, where the card samples a mix of sizes
+            if !Geometry::inside_photo(at, -0.04) || (at[1] - 0.52).abs() < 0.06 {
+                continue;
+            }
+            near(px[((y * w + x) * 4) as usize], encode(light(at[1]) * revela_ajustes::sample(&weights, W, H, at).exp2()), &format!("{what} at {x},{y}"));
+            checked += 1;
+        }
+        assert!(checked > 20, "{what}: only {checked} points checked");
+    }
+    // a fine pattern seen small is its mean, as the photo's is, and not one of its lines
+    let lines = Map { width: 512, height: 512, values: (0..512 * 512).map(|i| if i % 8 < 2 { 255 } else { 0 }).collect() };
+    r.set_maps(&[("lines".into(), std::sync::Arc::new(lines))]).unwrap();
+    let src = r.upload(512, 512, 1, &vec![0.1; 512 * 512 * 3]);
+    let px = r.develop(&src, &Edits { masks: vec![exposure_mask(found(of, "lines", false, vec![]), 1.0)], ..Default::default() }, 64, 64).unwrap();
+    for at in [0usize, 700, 2000, 4095] {
+        near(px[at * 4], encode(0.1 * 0.25f32.exp2()), &format!("seen small, pixel {at}"));
     }
 }
 
@@ -307,4 +433,23 @@ fn sixteen_masks_on_a_big_photo_develop_fast_enough() {
         }
         println!("PROOF 16 masks, 24 MP, preview {pw}x{ph}, overlay {overlay:?}: 20 passes in {:?}, the slowest {worst:?}", started.elapsed());
     }
+}
+
+/// Out of memory, and not only out of limits: 16 maps as large as the card takes at all, more than 20 GB where
+/// that is 32768 pixels a side. Not in the common suite: a card with more than that would do it.
+#[test]
+#[ignore = "asks the card for more than 20 GB"]
+fn a_full_card_is_an_error_and_the_renderer_goes_on() {
+    let Some(r) = renderer() else { return };
+    let src = flat(&r, 0.1);
+    let side = r.device.limits().max_texture_dimension_2d;
+    let huge = std::sync::Arc::new(Map { width: side, height: side, values: vec![0; side as usize * side as usize] });
+    let maps: Vec<_> = (0..16).map(|i| (format!("{i}"), huge.clone())).collect();
+    let told = r.set_maps(&maps).unwrap_err().to_string();
+    println!("{side} pixels a side: {told}");
+    assert!(told.to_lowercase().contains("memory"), "{told}");
+    let e = Edits { masks: vec![exposure_mask(found(Found::Sky, "m", false, vec![]), 1.0)], ..Default::default() };
+    let plain = r.develop(&src, &e, W, H).unwrap();
+    r.set_maps(&[("m".into(), std::sync::Arc::new(ramp()))]).unwrap();
+    assert_ne!(r.develop(&src, &e, W, H).unwrap(), plain);
 }

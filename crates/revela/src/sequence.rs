@@ -1,11 +1,23 @@
 //! The photos a person moves through one by one, with no window: the strip of Revelar and the Cull both
 //! walk a sequence, and the marks they give are written to the photos' files from here.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use revela_ajustes::{EditsFile, Marks};
 
 use crate::library::Item;
+
+/// A photo whose marks changed: its folder, and whether that refused them, so that they are in the data folder.
+pub struct Marked {
+    pub folder: PathBuf,
+    pub refused: bool,
+}
+
+impl Marked {
+    pub fn new(photo: &Path, refused: bool) -> Self {
+        Marked { folder: photo.parent().unwrap_or(Path::new("")).to_owned(), refused }
+    }
+}
 
 /// What the Cull walks, from the Library's sequence `all` and the photos selected in it: two or more
 /// selected, those; one, the whole sequence starting at it; none, the whole sequence from the first.
@@ -91,23 +103,20 @@ impl Sequence {
 
     /// Applies `change` to the marks of the current photo and writes them. A photo is kept in the
     /// sequence whatever it is marked: a rejected one does not vanish under the hand that rejected it.
-    pub fn mark(&mut self, data: &Path, change: &dyn Fn(&mut Marks)) -> Result<(), String> {
+    /// Gives where they went, when they changed.
+    pub fn mark(&mut self, data: &Path, change: &dyn Fn(&mut Marks)) -> Result<Option<Marked>, String> {
         let item = &mut self.items[self.at];
-        let mut marks = item.marks;
-        change(&mut marks);
-        if marks != item.marks {
-            EditsFile::new(&item.path, data).save_marks(&marks).map_err(|e| e.to_string())?;
-            item.marks = marks;
-        }
-        Ok(())
+        let (marks, went) = EditsFile::new(&item.path, data).mark_somewhere(change).map_err(|e| crate::reason::of_a_write(&e))?;
+        item.marks = marks;
+        Ok(went.map(|in_data| Marked::new(&item.path, in_data)))
     }
 
     /// The Cull's step: marks the current photo and goes to the next. On the last it marks and stays.
     /// When the marks cannot be written it does not move.
-    pub fn mark_and_advance(&mut self, data: &Path, change: &dyn Fn(&mut Marks)) -> Result<(), String> {
-        self.mark(data, change)?;
+    pub fn mark_and_advance(&mut self, data: &Path, change: &dyn Fn(&mut Marks)) -> Result<Option<Marked>, String> {
+        let marked = self.mark(data, change)?;
         self.go(1);
-        Ok(())
+        Ok(marked)
     }
 }
 
@@ -119,6 +128,19 @@ mod tests {
 
     fn item(name: &str) -> Item {
         Item { path: PathBuf::from(name), kind: revela_abrir::Kind::Common, taken: 0, marks: Marks::default(), edited: false, size: 1, modified: 1 }
+    }
+
+    /// The list was made while the edits file could not be reached, so it shows no marks: the ones there stay.
+    #[test]
+    fn a_mark_does_not_take_away_the_ones_the_list_could_not_read() {
+        let d = tempfile::tempdir().unwrap();
+        let photo = d.path().join("a.jpg");
+        let file = EditsFile::new(&photo, d.path());
+        file.save_marks(&Marks { label: Some(Label::Red), ..Default::default() }).unwrap();
+        let mut s = Sequence::new(vec![item(photo.to_str().unwrap())], &photo).unwrap();
+        s.mark(d.path(), &|m| m.stars = 3).unwrap();
+        let both = Marks { stars: 3, label: Some(Label::Red), ..Default::default() };
+        assert_eq!((file.load_marks().unwrap(), s.items()[0].marks), (both, both));
     }
 
     fn walk(n: usize, start: usize) -> Sequence {

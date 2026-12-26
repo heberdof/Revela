@@ -88,7 +88,7 @@ impl Duel {
     }
 
     /// Applies `change` to the marks of the photo on `lane` and writes them. Nothing moves.
-    pub fn mark(&mut self, lane: usize, data: &Path, change: &dyn Fn(&mut revela_ajustes::Marks)) -> Result<(), String> {
+    pub fn mark(&mut self, lane: usize, data: &Path, change: &dyn Fn(&mut revela_ajustes::Marks)) -> Result<Option<crate::sequence::Marked>, String> {
         let path = self.item(lane).path.clone();
         self.seq.go_to(&path);
         self.seq.mark(data, change)
@@ -277,6 +277,7 @@ impl CompareView {
         let message = gtk::Label::new(None);
         message.add_css_class("cull-dica");
         message.set_xalign(0.0);
+        message.set_wrap(true);
         message.set_margin_start(14);
         message.set_margin_bottom(8);
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -426,6 +427,11 @@ impl CompareView {
         self.duel.borrow().is_some()
     }
 
+    /// The photo the marks go to.
+    pub fn current(&self) -> Option<Item> {
+        self.duel.borrow().as_ref().map(|d| d.item(self.focus.get()).clone())
+    }
+
     /// The photo on `lane`, for the tests.
     #[cfg(test)]
     pub fn on_lane(&self, lane: usize) -> Option<Item> {
@@ -465,14 +471,20 @@ impl CompareView {
         self.show();
     }
 
+    /// What the line under the photos says.
+    #[cfg(test)]
+    pub fn told(&self) -> String {
+        self.message.text().into()
+    }
+
     /// A marking key: the photo with the focus is marked and written; nothing moves.
-    pub fn mark(&self, change: &Change) {
-        let result = match self.duel.borrow_mut().as_mut() {
-            Some(d) => d.mark(self.focus.get(), &self.data, &**change),
-            None => return,
-        };
-        *self.error.borrow_mut() = result.err();
+    /// Gives where the mark went, when there is a change.
+    pub fn mark(&self, change: &Change) -> Option<crate::sequence::Marked> {
+        let result = self.duel.borrow_mut().as_mut()?.mark(self.focus.get(), &self.data, &**change);
+        let (marked, error) = result.map_or_else(|e| (None, Some(e)), |marked| (marked, None));
+        *self.error.borrow_mut() = error;
         self.show();
+        marked
     }
 
     /// Z: from fit to 100% (of the photo with the pointer, else the one with the focus), and back.
@@ -597,7 +609,7 @@ impl CompareView {
             }
         }
         let text = if let Some(e) = self.error.borrow().as_ref() {
-            format!("{} {e}", gettext("Não foi possível gravar a marca:"))
+            format!("{}\n{e}", gettext("Não foi possível gravar a marca."))
         } else if unreadable {
             gettext("Não foi possível ler esta foto.")
         } else if lacking || self.pending.get().is_some() {

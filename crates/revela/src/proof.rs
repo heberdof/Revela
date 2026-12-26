@@ -136,7 +136,7 @@ fn transform<P: lcms2::Pod>(profile: &Loaded, settings: &Settings, format: Pixel
     // the colours are fitted into the paper with the chosen intent; the paper's own colours come back
     // to the screen as they are (Relative), or as the paper and ink really look (Absolute)
     let back = if settings.paper { Rendering::AbsoluteColorimetric } else { Rendering::RelativeColorimetric };
-    Transform::new_proofing(&srgb, format, &srgb, format, &paper, rendering(settings.intent), back, Flags::SOFT_PROOFING | flags(settings.intent) | extra).map_err(|e| e.to_string())
+    Transform::new_proofing(&srgb, format, &srgb, format, &paper, rendering(settings.intent), back, Flags::SOFT_PROOFING | flags(settings.intent) | extra).map_err(crate::reason::technical)
 }
 
 /// The table the card reads for `settings` (the profile's choices: intent, paper, gamut) over `profile`.
@@ -187,14 +187,14 @@ pub fn convert(out: &Output, rgb16: &[u16]) -> Result<Converted, String> {
     match out.profile.kind {
         Kind::Rgb => {
             let t = Transform::<[u16; 3], [u16; 3]>::new_flags(&srgb, PixelFormat::RGB_16, &target, PixelFormat::RGB_16, rendering(out.intent), flags(out.intent))
-                .map_err(|e| e.to_string())?;
+                .map_err(crate::reason::technical)?;
             let mut done = vec![[0u16; 3]; input.len()];
             t.transform_pixels(input, &mut done);
             Ok(Converted::Rgb(done.into_flattened()))
         }
         Kind::Cmyk => {
             let t = Transform::<[u16; 3], [u16; 4]>::new_flags(&srgb, PixelFormat::RGB_16, &target, PixelFormat::CMYK_16, rendering(out.intent), flags(out.intent))
-                .map_err(|e| e.to_string())?;
+                .map_err(crate::reason::technical)?;
             let mut done = vec![[0u16; 4]; input.len()];
             t.transform_pixels(input, &mut done);
             Ok(Converted::Cmyk(done.into_flattened()))
@@ -303,7 +303,10 @@ pub(crate) mod tests {
     /// converted directly. The share within a delta E 2000 of 1 must be 99 % or more. Needs a GPU.
     #[test]
     fn the_table_on_the_card_stays_within_one_delta_e_of_little_cms() {
-        let Ok(r) = revela_render::Renderer::new() else { return eprintln!("skipped: no GPU") };
+        let r = match revela_render::Renderer::new() {
+            Ok(r) => r,
+            Err(e) => return crate::no_card(&e),
+        };
         let profile = loaded();
         for (name, s) in [("relative", settings(Intent::Relative, false, false)), ("paper", settings(Intent::Relative, true, false)), ("perceptual", settings(Intent::Perceptual, false, false))] {
             let share = within_one(&r, &profile, &s);
@@ -365,7 +368,10 @@ pub(crate) mod tests {
         to_lab.transform_pixels(&[[w[0], w[1], w[2]].map(|v| (v * 255.0).round() as u8)], &mut l);
         println!("PROOF the paper's white on the screen: L* {:.1}, a* {:.1}, b* {:.1}", l[0][0], l[0][1], l[0][2]);
         assert!((l[0][0] - 95.0).abs() < 3.0, "L* {}", l[0][0]);
-        let Ok(r) = revela_render::Renderer::new() else { return };
+        let r = match revela_render::Renderer::new() {
+            Ok(r) => r,
+            Err(e) => return crate::no_card(&e),
+        };
         for s in [settings(Intent::Relative, false, false), settings(Intent::Relative, true, false), settings(Intent::Perceptual, false, false)] {
             let share = within_one(&r, &profile, &s);
             println!("PROOF {:?} paper {}: {:.2} % of the grid within delta E 2000 of 1", s.intent, s.paper, share * 100.0);

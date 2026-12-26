@@ -77,6 +77,8 @@ modules:
       - install -Dm644 data/icons/hicolor/scalable/apps/org.koema.Revela.svg -t /app/share/icons/hicolor/scalable/apps
       - install -Dm644 data/icons/hicolor/symbolic/apps/org.koema.Revela-symbolic.svg -t /app/share/icons/hicolor/symbolic/apps
       - for po in po/*.po; do install -d /app/share/locale/$(basename $po .po)/LC_MESSAGES; msgfmt -o /app/share/locale/$(basename $po .po)/LC_MESSAGES/revela.mo $po; done
+      # the networks of the Sky, Person and Subject masks, each with its licence files beside it
+      - for net in sky person subject; do install -Dm644 data/masks/$net/* -t /app/share/revela/masks/$net; done
       - install -Dm644 LICENSE -t /app/share/licenses/org.koema.Revela
       # FlashRaw, which reads the RAW files, is built into the program: its licence goes with it
       - install -Dm644 cargo/vendor/flashraw-[0-9]*/LICENSE-MIT cargo/vendor/flashraw-[0-9]*/LICENSE-APACHE -t /app/share/licenses/org.koema.Revela/flashraw
@@ -88,4 +90,9 @@ modules:
           - flatpak/build
           - flatpak/repo
           - flatpak/.flatpak-builder
+      # the network of the Subject mask, too large for the source: attached to the release of this version
+      - type: file
+        url: https://github.com/heberdof/Revela/releases/download/v0.6.0/subject.bin
+        sha256: b9dca8bf46b46fe756f7d7e001ca2af348ef1ecced034ab0b411e3046d070a83
+        dest: data/masks/subject
       - cargo-sources.json

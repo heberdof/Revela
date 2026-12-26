@@ -138,7 +138,7 @@ A perspectiva por linhas desenhadas pela pessoa: até 4 linhas sobre a foto, que
 _Avoid_: manual
 
 **Máscara**:
-Uma área da foto com ajustes só dela: uma forma (Gradiente linear, Radial ou Pincel), as faixas que a afinam e os ajustes de Luz, Cor, Claridade, Textura, Neblina, Nitidez e Ruído, somados aos da foto onde a máscara pesa. A lista fica na seção Máscaras, no alto do Revelar; até 16 por foto. A posição é guardada em partes da foto em pé, não da tela. Em inglês, Mask; em espanhol, Máscara.
+Uma área da foto com ajustes só dela: uma forma (Gradiente linear, Radial, Pincel ou Céu, que o programa encontra na foto), as faixas que a afinam e os ajustes de Luz, Cor, Claridade, Textura, Neblina, Nitidez e Ruído, somados aos da foto onde a máscara pesa. A lista fica na seção Máscaras, no alto do Revelar; até 16 por foto. A posição é guardada em partes da foto em pé, não da tela. Em inglês, Mask; em espanhol, Máscara.
 _Avoid_: camada, seleção
 
 **Gradiente linear**:

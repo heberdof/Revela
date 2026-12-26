@@ -12,6 +12,7 @@ mod looks;
 mod marks;
 mod mask;
 mod presets;
+mod queue;
 mod sections;
 
 pub use batch::{Batch, load_choice, paste_into, restore, save_choice};
@@ -19,13 +20,16 @@ pub use crop::{Crop, GUIDES};
 pub use geometry::Geometry;
 pub use lines::{Axis, Perspective, Segment, detect_lines, fit_guides, fit_lines};
 pub use curve::{Curve, Curves};
-pub use file::{EditsFile, LoadError, SaveError, FOLDER, VERSION, fnv1a};
+#[cfg(feature = "probe")]
+pub use file::slow_disk;
+pub use queue::{changes, wait_for_writes};
+pub use file::{EditsFile, LoadError, SaveError, create_fresh, FOLDER, VERSION, fnv1a};
 pub use healing::{Correction, dist_to_line, MAX_CORRECTIONS, Mode as HealMode, SIZE_LEAST as HEAL_SIZE_LEAST, SIZE_MOST as HEAL_SIZE_MOST, TILE_SIDE, Tile, find_source, key as healing_key, tile as healing_tile};
 pub use history::History;
 pub use marks::{Flag, Label, Marks};
-pub use mask::{BRUSH_SIDE, COLOUR_LIGHTNESS, COLOUR_REACH, ColourRange, LUM_FADE, Local, LumRange, MAX_MASKS, Mask, Shape, Stroke, paint, raster, raster_key, raster_size, sample, smoothstep};
+pub use mask::{BRUSH_SIDE, COLOUR_LIGHTNESS, COLOUR_REACH, ColourRange, Found, LUM_FADE, Local, LumRange, MAX_MASKS, Map, Mask, Shape, Stroke, paint, raster, raster_key, raster_over, raster_size, sample, smoothstep};
 pub use presets::{PRESET_VERSION, Preset, load_presets, save_preset};
-pub use sections::{Section, paste};
+pub use sections::{Section, leaves_maps, no_mask_travels, paste};
 pub use looks::{FAMILIES, Look, LookChoice, find as find_look, looks, parse as parse_looks};
 
 /// The develop controls. Every field at its default leaves the photo unchanged.

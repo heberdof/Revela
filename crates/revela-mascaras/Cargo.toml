@@ -1,0 +1,15 @@
+[package]
+name = "revela-mascaras"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+burn = { version = "0.22.0", default-features = false, features = ["std", "wgpu"] }
+revela-render = { path = "../revela-render" }
+sha2 = "0.10.9"
+
+[dev-dependencies]
+revela-render = { path = "../revela-render", features = ["test-end"] }
+tempfile = "3.27.0"

@@ -85,7 +85,8 @@ const CURVE_N: u32 = 256u;
 
 // A mask: its shape, its ranges and its local adjustments (see `Mask` in revela-ajustes).
 struct Mask {
-    // (shape: 0 gradient, 1 ellipse, 2 brush; invert; the brush's layer; -)
+    // (shape: 0 gradient, 1 ellipse, 2 brush, 3 map; invert; the layer of the brush, or of the strokes
+    // over a map (-1: none); the map's layer)
     kind: vec4<f32>,
     // gradient: start and end; ellipse: centre and half-axes (parts of the upright photo, of
     // its long side)
@@ -109,6 +110,8 @@ struct Mask {
 @group(0) @binding(5) var<storage, read> masks: array<Mask>;
 // The brush masks' weights, one layer each, on the upright photo.
 @group(0) @binding(6) var brush: texture_2d_array<f32>;
+// The maps found for the photo, one layer each, on the upright photo at its own size, with mipmaps.
+@group(0) @binding(8) var maps: texture_2d_array<f32>;
 // The paper proof as a table: the screen's sRGB colour in, what the screen shows for that colour on
 // the paper out; the alpha says the colour is beyond what the paper can print.
 @group(0) @binding(7) var proof_lut: texture_3d<f32>;
@@ -688,7 +691,7 @@ fn range_light(c: vec3<f32>) -> f32 {
     return pow(max(dot(base_curve(light(c, 0.0)), LUMA), 0.0), 1.0 / 2.2);
 }
 
-fn mask_weight(m: Mask, c: vec3<f32>, upright: vec2<f32>, l: f32) -> f32 {
+fn mask_weight(m: Mask, c: vec3<f32>, upright: vec2<f32>, l: f32, lod: f32) -> f32 {
     let photo = p.masks.yz;
     let long = max(photo.x, photo.y);
     let q = upright * photo / long;
@@ -707,8 +710,16 @@ fn mask_weight(m: Mask, c: vec3<f32>, upright: vec2<f32>, l: f32) -> f32 {
         let k = cos(m.b.x);
         let e = vec2<f32>(r.x * k + r.y * s, -r.x * s + r.y * k) / max(m.a.zw, vec2<f32>(1e-4));
         w = 1.0 - smoothstep(min(1.0 - m.b.y, 1.0 - 1e-3), 1.0, length(e));
-    } else {
+    } else if (kind == 2u) {
         w = textureSampleLevel(brush, smp, upright, i32(m.kind.z), 0.0).r;
+    } else {
+        w = textureSampleLevel(maps, smp, upright, i32(m.kind.w), lod).r;
+        // the strokes over the map: painted over nothing and over all, mixed by it (`raster_over`)
+        if (m.kind.z >= 0.0) {
+            let none = textureSampleLevel(brush, smp, upright, i32(m.kind.z), 0.0).r;
+            let all = textureSampleLevel(brush, smp, upright, i32(m.kind.z) + 1, 0.0).r;
+            w = mix(none, all, w);
+        }
     }
     if (m.kind.y > 0.5 && kind != 2u) { w = 1.0 - w; }
     if (m.lum.x > 0.5) {
@@ -735,14 +746,14 @@ struct MaskLocal {
     shown: f32,
 }
 
-fn mask_local(c: vec3<f32>, upright: vec2<f32>) -> MaskLocal {
+fn mask_local(c: vec3<f32>, upright: vec2<f32>, lod: f32) -> MaskLocal {
     var out: MaskLocal;
     let n = u32(p.masks.x);
     if (n == 0u) { return out; }
     let l = range_light(c);
     for (var i = 0u; i < n; i++) {
         let m = masks[i];
-        let w = mask_weight(m, c, upright, l);
+        let w = mask_weight(m, c, upright, l, lod);
         out.tone += w * m.tone;
         out.tint += w * m.tint;
         out.detail += w * m.detail;
@@ -794,7 +805,7 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     var c = textureSampleLevel(src, smp, at_photo, max(lod_view, 0.0)).rgb;
     c = defringe(c, at_photo, max(lod_view, 0.0));
     // The masks, from the photo's own colour here; their adjustments add to the person's.
-    let lo = mask_local(c, upright);
+    let lo = mask_local(c, upright, max(lod_view, 0.0));
     det_a = vec4<f32>(clamp(p.detail.x + lo.detail.x, 0.0, 1.0), p.detail.y, clamp(p.detail.z + lo.detail.y, -1.0, 1.0), 0.0);
     det_b = vec4<f32>(clamp(p.noise.x + lo.noise, 0.0, 1.0), p.noise.y, clamp(p.noise.z + lo.detail.z, -1.0, 1.0), clamp(p.noise.w + lo.detail.w, -1.0, 1.0));
     var me = p.adjust[0];

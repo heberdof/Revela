@@ -1,0 +1,21 @@
+The Person network: person.onnx in this folder is, unchanged, the file
+modnet_photographic_portrait_matting.onnx of MODNet
+(25,888,640 bytes, SHA-256
+07c308cf0fc7e6e8b2065a12ed7fc07e1de8febb7dc7839d7b7f15dd66584df9)
+
+The authors' repository:
+https://github.com/ZHKKKe/MODNet
+The file was downloaded on 2026-12-21 from the folder that the repository's
+pretrained/README.md calls "the official pre-trained models of MODNet":
+https://drive.google.com/drive/folders/1umYmlCulvIFNaqPjwod1SayFmSRHziyR
+(file id 1IxxExwrUe4_yQnlEx389tmQI8luX7z5m)
+It is the ONNX form of the authors' image matting model. The repository's
+onnx/README.md says the ONNX export was contributed by @manthan3C273.
+
+Licence: Apache-2.0. The repository's README.md says: "The code, models, and
+demos in this repository (excluding GIF files under the folder `doc/gif`) are
+released under the Apache License 2.0 license."
+https://www.apache.org/licenses/LICENSE-2.0
+
+The authors' own licence file, as read on 2026-12-23, is beside this one as
+LICENSE-MODNET. Both files go wherever person.onnx goes.

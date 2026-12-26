@@ -12,7 +12,7 @@ trap 'rm -f "$names"' EXIT
     # the masks' bars are named in tuples the code translates later, so xgettext does not see them
     sed -n 's/^ *("\(De\|Até\|Ruído\)",.*/gettext("\1");/p' crates/revela/src/masks_tool.rs
 } > "$names"
-xgettext --language=Rust --keyword=gettext --keyword=pgettext:1c,2 --from-code=UTF-8 \
+xgettext --language=Rust --keyword=gettext --keyword=ngettext:1,2 --keyword=pgettext:1c,2 --from-code=UTF-8 \
     --add-location=file --package-name=revela \
     --output=po/revela.pot crates/revela/src/*.rs "$names"
 # our own header instead of the template's placeholders

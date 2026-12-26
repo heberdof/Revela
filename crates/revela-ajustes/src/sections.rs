@@ -66,10 +66,27 @@ impl Section {
             Section::Effects => (to.grain, to.vignette) = (from.grain, from.vignette),
             Section::Look => to.look = from.look.clone(),
             Section::Crop => to.crop = from.crop,
-            Section::Masks => to.masks = from.masks.clone(),
+            // a map is of the photo it was found in: it is not taken to another, and the other keeps its own; with
+            // nothing to take, the other keeps all it has
+            Section::Masks if no_mask_travels(from) => {}
+            Section::Masks => {
+                let own: Vec<_> = to.masks.drain(..).filter(|m| m.shape.map().is_some()).collect();
+                to.masks = from.masks.iter().filter(|m| m.shape.map().is_none()).take(crate::MAX_MASKS.saturating_sub(own.len())).cloned().collect();
+                to.masks.extend(own);
+            }
             Section::Healing => to.healing = from.healing.clone(),
         }
     }
+}
+
+/// True when `from` has masks and none of them can go to another photo: all are made of a map.
+pub fn no_mask_travels(from: &Edits) -> bool {
+    !from.masks.is_empty() && from.masks.iter().all(|m| m.shape.map().is_some())
+}
+
+/// True when `from` has masks made of a map and `sections` ask for the masks: those stay behind.
+pub fn leaves_maps(from: &Edits, sections: &[Section]) -> bool {
+    sections.contains(&Section::Masks) && from.masks.iter().any(|m| m.shape.map().is_some())
 }
 
 /// `to` with the `sections` of `from`.
@@ -167,6 +184,45 @@ mod tests {
         let ticked: Vec<_> = Section::ALL.into_iter().filter(|s| s.ticked_at_first()).collect();
         assert_eq!(ticked.len(), 10);
         assert!(!ticked.contains(&Section::Crop) && !ticked.contains(&Section::Healing));
+    }
+
+    #[test]
+    fn a_map_stays_with_its_photo_and_a_paste_keeps_the_one_of_the_photo_it_goes_to() {
+        use crate::{Found, Mask, Shape};
+        let found = |of, name: &str, map: &str| Mask { name: name.into(), shape: Shape::Map { of, map: map.into(), corrected: false, invert: false, strokes: vec![] }, ..Default::default() };
+        let mut from = edited();
+        from.masks.push(found(Found::Sky, "Céu", "a"));
+        from.masks.push(found(Found::Person, "Pessoa", "c"));
+        let mine = Edits { masks: vec![found(Found::Person, "Meu", "b"), Mask { name: "Radial 9".into(), ..Default::default() }], ..Default::default() };
+        let names = |e: &Edits| e.masks.iter().map(|m| m.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&paste(&from, &mine, &[Section::Masks])), ["Radial 1", "Meu"]);
+        assert_eq!(names(&paste(&from, &mine, &[Section::Light])), ["Meu", "Radial 9"]);
+        assert!(crate::Preset::new("p", &from, &Section::ALL).edits.masks.iter().all(|m| m.shape.map().is_none()));
+        assert!(leaves_maps(&from, &Section::ALL) && !leaves_maps(&from, &[Section::Light]) && !leaves_maps(&edited(), &Section::ALL));
+        // a full photo keeps its own map
+        from.masks = vec![Mask::default(); crate::MAX_MASKS];
+        let full = paste(&from, &mine, &[Section::Masks]);
+        assert_eq!((full.masks.len(), full.masks.last().unwrap().name.as_str()), (crate::MAX_MASKS, "Meu"));
+    }
+
+    #[test]
+    fn masks_that_cannot_travel_take_nothing_away() {
+        use crate::{Found, Mask, Preset, Shape};
+        let found = |of, name: &str| Mask { name: name.into(), shape: Shape::Map { of, map: name.into(), corrected: false, invert: false, strokes: vec![] }, ..Default::default() };
+        let from = Edits { exposure: 0.5, masks: vec![found(Found::Sky, "Céu"), found(Found::Person, "Pessoa")], ..Default::default() };
+        let mine = Edits { masks: vec![Mask { name: "Radial 1".into(), ..Default::default() }, found(Found::Sky, "Meu")], ..Default::default() };
+        let pasted = paste(&from, &mine, &Section::ALL);
+        assert_eq!((pasted.exposure, &pasted.masks), (0.5, &mine.masks));
+        // a preset of such a photo holds the other sections, and no word about the masks
+        let preset = Preset::new("p", &from, &Section::ALL);
+        assert!(preset.edits.masks.is_empty() && !preset.sections.contains(&Section::Masks) && preset.sections.len() == Section::ALL.len() - 1);
+        assert_eq!(preset.apply(&mine), pasted);
+        assert!(Preset::new("p", &from, &[Section::Masks]).sections.is_empty());
+        // a photo with no mask at all still takes them away, pasted or by a preset
+        let bare = Edits { exposure: 0.5, ..Default::default() };
+        assert_eq!(paste(&bare, &mine, &[Section::Masks]).masks.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["Meu"]);
+        assert!(Preset::new("p", &bare, &Section::ALL).sections.contains(&Section::Masks));
+        assert!(no_mask_travels(&from) && !no_mask_travels(&bare) && !no_mask_travels(&mine));
     }
 
     #[test]

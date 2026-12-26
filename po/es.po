@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: revela\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-21 13:54-0300\n"
+"POT-Creation-Date: 2026-12-25 08:29-0300\n"
 "PO-Revision-Date: 2026-12-20 21:30-0300\n"
 "Last-Translator: Revela\n"
 "Language-Team: Revela\n"
@@ -38,6 +38,42 @@ msgid "Exportando {i} de {n}"
 msgstr "Exportando {i} de {n}"
 
 #: crates/revela/src/batch_export.rs
+msgid "Há uma exportação em andamento"
+msgstr "Hay una exportación en curso"
+
+#: crates/revela/src/batch_export.rs
+msgid ""
+"Se a exportação continuar, o Revela a termina sem janela. Se for cancelada, "
+"as fotos já exportadas ficam na pasta, e as outras não são exportadas."
+msgstr ""
+"Si la exportación continúa, Revela la termina sin ventana. Si se cancela, "
+"las fotos ya exportadas se quedan en la carpeta y las demás no se exportan."
+
+#: crates/revela/src/batch_export.rs
+msgid "Voltar"
+msgstr "Volver"
+
+#: crates/revela/src/batch_export.rs
+msgid "Cancelar a exportação e fechar"
+msgstr "Cancelar la exportación y cerrar"
+
+#: crates/revela/src/batch_export.rs
+msgid "Continuar exportando e fechar"
+msgstr "Seguir exportando y cerrar"
+
+#: crates/revela/src/batch_export.rs
+msgid "A exportação terminou"
+msgstr "La exportación ha terminado"
+
+#: crates/revela/src/batch_export.rs crates/revela/src/main.rs
+msgid "A foto não pôde ser exportada."
+msgstr "No se pudo exportar la foto."
+
+#: crates/revela/src/batch_export.rs
+msgid "Nenhuma das {n} fotos pôde ser exportada."
+msgstr "No se pudo exportar ninguna de las {n} fotos."
+
+#: crates/revela/src/batch_export.rs
 msgid "1 foto exportada"
 msgstr "1 foto exportada"
 
@@ -45,7 +81,8 @@ msgstr "1 foto exportada"
 msgid "{n} fotos exportadas"
 msgstr "{n} fotos exportadas"
 
-#: crates/revela/src/batch_export.rs
+#: crates/revela/src/batch_export.rs crates/revela/src/export.rs
+#: crates/revela/src/main.rs
 msgid "Exportação cancelada"
 msgstr "Exportación cancelada"
 
@@ -58,13 +95,33 @@ msgid "{n} não puderam ser exportadas."
 msgstr "{n} no se pudieron exportar."
 
 #: crates/revela/src/batch_export.rs
+msgid "1 saiu sem alguma máscara."
+msgstr "1 salió sin alguna máscara."
+
+#: crates/revela/src/batch_export.rs
+msgid "{n} saíram sem alguma máscara."
+msgstr "{n} salieron sin alguna máscara."
+
+#: crates/revela/src/batch_export.rs
 msgid "Fotos que não foram exportadas"
 msgstr "Fotos que no se exportaron"
 
+#: crates/revela/src/batch_export.rs
+msgid "Ver quais"
+msgstr "Ver cuáles"
+
+#: crates/revela/src/batch_export.rs
+msgid "Fotos que saíram sem alguma máscara"
+msgstr "Fotos que salieron sin alguna máscara"
+
+#: crates/revela/src/batch_export.rs
+msgid "Fotos que não foram exportadas ou saíram sem alguma máscara"
+msgstr "Fotos que no se exportaron o salieron sin alguna máscara"
+
 #: crates/revela/src/compare.rs crates/revela/src/cull.rs
 #: crates/revela/src/survey.rs
-msgid "Não foi possível gravar a marca:"
-msgstr "No se pudo guardar la marca:"
+msgid "Não foi possível gravar a marca."
+msgstr "No se pudo guardar la marca."
 
 #: crates/revela/src/compare.rs crates/revela/src/cull.rs
 msgid "Não foi possível ler esta foto."
@@ -89,8 +146,8 @@ msgstr ""
 msgid "Luz"
 msgstr "Luz"
 
-#: crates/revela/src/copy.rs crates/revela/src/main.rs
-#: crates/revela/src/masks_tool.rs
+#: crates/revela/src/copy.rs crates/revela/src/library_view.rs
+#: crates/revela/src/main.rs crates/revela/src/masks_tool.rs
 msgid "Cor"
 msgstr "Color"
 
@@ -129,8 +186,8 @@ msgstr "Look"
 msgid "Recorte e endireitar"
 msgstr "Recorte y enderezado"
 
-#: crates/revela/src/copy.rs crates/revela/src/masks_tool.rs
-#: crates/revela/src/palette.rs
+#: crates/revela/src/copy.rs crates/revela/src/library_view.rs
+#: crates/revela/src/masks_tool.rs crates/revela/src/palette.rs
 msgid "Máscaras"
 msgstr "Máscaras"
 
@@ -140,8 +197,44 @@ msgid "Corretivo"
 msgstr "Corrector"
 
 #: crates/revela/src/copy.rs
+msgid ""
+"As máscaras encontradas pelo Revela não foram junto: cada uma só vale na "
+"foto em que foi encontrada."
+msgstr ""
+"Las máscaras que encontró Revela no se copiaron: cada una solo vale en la "
+"foto en la que se encontró."
+
+#: crates/revela/src/copy.rs
+msgid ""
+"As máscaras de céu não foram junto: cada uma só vale na foto em que foi "
+"encontrada."
+msgstr ""
+"Las máscaras de cielo no se copiaron: cada una solo vale en la foto en la "
+"que se encontró."
+
+#: crates/revela/src/copy.rs
+msgid ""
+"As máscaras de pessoa não foram junto: cada uma só vale na foto em que foi "
+"encontrada."
+msgstr ""
+"Las máscaras de persona no se copiaron: cada una solo vale en la foto en la "
+"que se encontró."
+
+#: crates/revela/src/copy.rs
+msgid ""
+"As máscaras de céu e de pessoa não foram junto: cada uma só vale na foto em "
+"que foi encontrada."
+msgstr ""
+"Las máscaras de cielo y de persona no se copiaron: cada una solo vale en la "
+"foto en la que se encontró."
+
+#: crates/revela/src/copy.rs
+msgid "As máscaras que já havia no destino ficaram como estavam."
+msgstr "Las máscaras que ya había en el destino quedaron como estaban."
+
+#: crates/revela/src/copy.rs
 msgid "Selecione uma só foto na grade: são os ajustes dela que valem."
-msgstr "Seleccione una sola foto en la cuadrícula: valen sus ajustes."
+msgstr "Selecciona una sola foto en la cuadrícula: valen sus ajustes."
 
 #: crates/revela/src/copy.rs
 msgid "Os ajustes guardados desta foto não puderam ser lidos."
@@ -169,7 +262,7 @@ msgstr "Aún no se ha copiado nada: Ctrl+Shift+C copia los ajustes de una foto."
 
 #: crates/revela/src/copy.rs
 msgid "Selecione as fotos que vão receber os ajustes."
-msgstr "Seleccione las fotos que recibirán los ajustes."
+msgstr "Selecciona las fotos que recibirán los ajustes."
 
 #: crates/revela/src/copy.rs
 msgid "Ajustes colados em 1 foto"
@@ -180,8 +273,25 @@ msgid "Ajustes colados em {n} fotos"
 msgstr "Ajustes pegados en {n} fotos"
 
 #: crates/revela/src/copy.rs
-msgid "{n} não puderam ser gravadas."
-msgstr "{n} no se pudieron guardar."
+msgid ""
+"A pasta dela não aceita gravação: os ajustes ficam guardados neste "
+"computador."
+msgstr ""
+"No se puede escribir en su carpeta: los ajustes se guardan en este equipo."
+
+#: crates/revela/src/copy.rs
+msgid ""
+"Em {n} delas, a pasta não aceita gravação: os ajustes ficam guardados neste "
+"computador."
+msgstr ""
+"En {n} de ellas no se puede escribir en la carpeta: los ajustes se guardan "
+"en este equipo."
+
+#: crates/revela/src/copy.rs
+msgid "{n} não pôde ser gravada."
+msgid_plural "{n} não puderam ser gravadas."
+msgstr[0] "{n} no se pudo guardar."
+msgstr[1] "{n} no se pudieron guardar."
 
 #: crates/revela/src/copy.rs
 msgid "{n} fotos não puderam voltar como estavam."
@@ -196,8 +306,44 @@ msgid "Guardar"
 msgstr "Guardar"
 
 #: crates/revela/src/copy.rs
+msgid ""
+"A predefinição não foi guardada: esta foto só tem máscaras encontradas pelo "
+"Revela, e cada uma só vale na foto em que foi encontrada."
+msgstr ""
+"El ajuste preestablecido no se guardó: esta foto solo tiene máscaras que "
+"encontró Revela, y cada una solo vale en la foto en la que se encontró."
+
+#: crates/revela/src/copy.rs
+msgid ""
+"A predefinição não foi guardada: esta foto só tem máscaras de céu, e cada "
+"uma só vale na foto em que foi encontrada."
+msgstr ""
+"El ajuste preestablecido no se guardó: esta foto solo tiene máscaras de "
+"cielo, y cada una solo vale en la foto en la que se encontró."
+
+#: crates/revela/src/copy.rs
+msgid ""
+"A predefinição não foi guardada: esta foto só tem máscaras de pessoa, e cada "
+"uma só vale na foto em que foi encontrada."
+msgstr ""
+"El ajuste preestablecido no se guardó: esta foto solo tiene máscaras de "
+"persona, y cada una solo vale en la foto en la que se encontró."
+
+#: crates/revela/src/copy.rs
+msgid ""
+"A predefinição não foi guardada: esta foto só tem máscaras de céu e de "
+"pessoa, e cada uma só vale na foto em que foi encontrada."
+msgstr ""
+"El ajuste preestablecido no se guardó: esta foto solo tiene máscaras de "
+"cielo y de persona, y cada una solo vale en la foto en la que se encontró."
+
+#: crates/revela/src/copy.rs
 msgid "A predefinição não pôde ser guardada."
 msgstr "No se pudo guardar el ajuste preestablecido."
+
+#: crates/revela/src/copy.rs
+msgid "Esta predefinição não mexe nas máscaras."
+msgstr "Este ajuste preestablecido no toca las máscaras."
 
 #: crates/revela/src/copy.rs
 msgid "Renomear predefinição"
@@ -255,18 +401,18 @@ msgstr "Rechazada"
 msgid "RGB"
 msgstr "RGB"
 
-#: crates/revela/src/curve_editor.rs crates/revela/src/library_view.rs
-#: crates/revela/src/main.rs
+#: crates/revela/src/curve_editor.rs crates/revela/src/main.rs
+#: crates/revela/src/told.rs
 msgid "Vermelho"
 msgstr "Rojo"
 
-#: crates/revela/src/curve_editor.rs crates/revela/src/library_view.rs
-#: crates/revela/src/main.rs
+#: crates/revela/src/curve_editor.rs crates/revela/src/main.rs
+#: crates/revela/src/told.rs
 msgid "Verde"
 msgstr "Verde"
 
-#: crates/revela/src/curve_editor.rs crates/revela/src/library_view.rs
-#: crates/revela/src/main.rs
+#: crates/revela/src/curve_editor.rs crates/revela/src/main.rs
+#: crates/revela/src/told.rs
 msgid "Azul"
 msgstr "Azul"
 
@@ -278,11 +424,273 @@ msgstr "Canal de la curva"
 msgid ""
 "Um perfil CMYK só pode ser gravado em TIFF: JPEG e PNG não guardam as quatro "
 "tintas. Escolha TIFF ou o perfil sRGB."
-msgstr "Un perfil CMYK solo se puede guardar en TIFF: JPEG y PNG no guardan las cuatro tintas. Elija TIFF o el perfil sRGB."
+msgstr ""
+"Un perfil CMYK solo se puede guardar en TIFF: JPEG y PNG no guardan las "
+"cuatro tintas. Elige TIFF o el perfil sRGB."
 
 #: crates/revela/src/export.rs
 msgid "A foto é grande demais para um TIFF CMYK. Exporte num tamanho menor."
-msgstr "La foto es demasiado grande para un TIFF CMYK. Expórtela en un tamaño menor."
+msgstr ""
+"La foto es demasiado grande para un TIFF CMYK. Expórtala en un tamaño menor."
+
+#: crates/revela/src/found.rs
+msgid "Céu"
+msgstr "Cielo"
+
+#: crates/revela/src/found.rs
+msgid "Céu: o Revela encontra o céu da foto e faz a máscara dele"
+msgstr "Cielo: Revela encuentra el cielo de la foto y hace su máscara"
+
+#: crates/revela/src/found.rs
+msgid "Procurando o céu… Você pode continuar trabalhando."
+msgstr "Buscando el cielo… Puedes seguir trabajando."
+
+#: crates/revela/src/found.rs
+msgid "Nenhum céu foi encontrado nesta foto."
+msgstr "No se encontró ningún cielo en esta foto."
+
+#: crates/revela/src/found.rs
+msgid ""
+"O Revela não achou uma placa de vídeo que possa usar para encontrar o céu. "
+"As outras máscaras continuam funcionando."
+msgstr ""
+"Revela no encontró una tarjeta gráfica que pueda usar para encontrar el "
+"cielo. Las demás máscaras siguen funcionando."
+
+#: crates/revela/src/found.rs
+msgid ""
+"Os arquivos que o Revela usa para encontrar o céu não estão no lugar ou "
+"foram alterados. Instale o Revela de novo. As outras máscaras continuam "
+"funcionando."
+msgstr ""
+"Los archivos que Revela usa para encontrar el cielo no están en su lugar o "
+"fueron modificados. Instala Revela de nuevo. Las demás máscaras siguen "
+"funcionando."
+
+#: crates/revela/src/found.rs
+msgid ""
+"A placa de vídeo não conseguiu encontrar o céu; a memória dela pode ter "
+"acabado. Feche outros programas que usam a placa e tente de novo."
+msgstr ""
+"La tarjeta gráfica no pudo encontrar el cielo; puede que se haya quedado sin "
+"memoria. Cierra otros programas que usen la tarjeta e inténtalo de nuevo."
+
+#: crates/revela/src/found.rs
+msgid "Não foi possível procurar o céu nesta foto."
+msgstr "No se pudo buscar el cielo en esta foto."
+
+#: crates/revela/src/found.rs
+msgid "A máscara do céu não pôde ser guardada, e por isso não foi feita."
+msgstr "La máscara del cielo no se pudo guardar, así que no se hizo."
+
+#: crates/revela/src/found.rs
+msgid ""
+"Esta máscara não pode ser mostrada: a correção da lente da câmera mudou "
+"depois que o céu foi encontrado, e as bordas não estão mais no mesmo lugar. "
+"Deixe a correção como estava, ou apague esta máscara e use Céu de novo."
+msgstr ""
+"Esta máscara no se puede mostrar: la corrección del objetivo de la cámara "
+"cambió después de encontrar el cielo, y los bordes ya no están en el mismo "
+"lugar. Deja la corrección como estaba, o borra esta máscara y usa Cielo de "
+"nuevo."
+
+#: crates/revela/src/found.rs
+msgid ""
+"Esta máscara não pode ser mostrada: o arquivo com o desenho dela não está "
+"mais junto da foto ou foi alterado. O resto da edição continua valendo. Para "
+"refazer, apague esta máscara e use Céu de novo."
+msgstr ""
+"Esta máscara no se puede mostrar: el archivo con su forma ya no está junto a "
+"la foto o fue modificado. El resto de la edición sigue valiendo. Para "
+"rehacerla, borra esta máscara y usa Cielo de nuevo."
+
+#: crates/revela/src/found.rs
+msgid "Pessoa"
+msgstr "Persona"
+
+#: crates/revela/src/found.rs
+msgid "Pessoa: o Revela encontra as pessoas da foto e faz a máscara delas"
+msgstr "Persona: Revela encuentra a las personas de la foto y hace su máscara"
+
+#: crates/revela/src/found.rs
+msgid "Procurando pessoas… Você pode continuar trabalhando."
+msgstr "Buscando personas… Puedes seguir trabajando."
+
+#: crates/revela/src/found.rs
+msgid "Nenhuma pessoa foi encontrada nesta foto."
+msgstr "No se encontró ninguna persona en esta foto."
+
+#: crates/revela/src/found.rs
+msgid ""
+"O Revela não achou uma placa de vídeo que possa usar para encontrar pessoas. "
+"As outras máscaras continuam funcionando."
+msgstr ""
+"Revela no encontró una tarjeta gráfica que pueda usar para encontrar "
+"personas. Las demás máscaras siguen funcionando."
+
+#: crates/revela/src/found.rs
+msgid ""
+"O arquivo que o Revela usa para encontrar pessoas não está no lugar ou foi "
+"alterado. Instale o Revela de novo. As outras máscaras continuam funcionando."
+msgstr ""
+"El archivo que Revela usa para encontrar personas no está en su lugar o fue "
+"modificado. Instala Revela de nuevo. Las demás máscaras siguen funcionando."
+
+#: crates/revela/src/found.rs
+msgid ""
+"A placa de vídeo não conseguiu procurar pessoas; a memória dela pode ter "
+"acabado. Feche outros programas que usam a placa e tente de novo."
+msgstr ""
+"La tarjeta gráfica no pudo buscar personas; puede que se haya quedado sin "
+"memoria. Cierra otros programas que usen la tarjeta e inténtalo de nuevo."
+
+#: crates/revela/src/found.rs
+msgid "Não foi possível procurar pessoas nesta foto."
+msgstr "No se pudo buscar personas en esta foto."
+
+#: crates/revela/src/found.rs
+msgid "A máscara de pessoa não pôde ser guardada, e por isso não foi feita."
+msgstr "La máscara de persona no se pudo guardar, así que no se hizo."
+
+#: crates/revela/src/found.rs
+msgid ""
+"Esta máscara não pode ser mostrada: a correção da lente da câmera mudou "
+"depois que a pessoa foi encontrada, e as bordas não estão mais no mesmo "
+"lugar. Deixe a correção como estava, ou apague esta máscara e use Pessoa de "
+"novo."
+msgstr ""
+"Esta máscara no se puede mostrar: la corrección del objetivo de la cámara "
+"cambió después de encontrar a la persona, y los bordes ya no están en el "
+"mismo lugar. Deja la corrección como estaba, o borra esta máscara y usa "
+"Persona de nuevo."
+
+#: crates/revela/src/found.rs
+msgid ""
+"Esta máscara não pode ser mostrada: o arquivo com o desenho dela não está "
+"mais junto da foto ou foi alterado. O resto da edição continua valendo. Para "
+"refazer, apague esta máscara e use Pessoa de novo."
+msgstr ""
+"Esta máscara no se puede mostrar: el archivo con su forma ya no está junto a "
+"la foto o fue modificado. El resto de la edición sigue valiendo. Para "
+"rehacerla, borra esta máscara y usa Persona de nuevo."
+
+#: crates/revela/src/found.rs
+msgid "Assunto"
+msgstr "Sujeto"
+
+#: crates/revela/src/found.rs
+msgid ""
+"Assunto: o Revela encontra o que mais se destaca na foto e faz a máscara dele"
+msgstr ""
+"Sujeto: Revela encuentra lo que más destaca en la foto y hace su máscara"
+
+#: crates/revela/src/found.rs
+msgid "Procurando o assunto… Você pode continuar trabalhando."
+msgstr "Buscando el sujeto… Puedes seguir trabajando."
+
+#: crates/revela/src/found.rs
+msgid "Nada se destaca nesta foto: nenhum assunto foi encontrado."
+msgstr "Nada destaca en esta foto: no se encontró ningún sujeto."
+
+#: crates/revela/src/found.rs
+msgid ""
+"O Revela não achou uma placa de vídeo que possa usar para encontrar o "
+"assunto. As outras máscaras continuam funcionando."
+msgstr ""
+"Revela no encontró una tarjeta gráfica que pueda usar para encontrar el "
+"sujeto. Las demás máscaras siguen funcionando."
+
+#: crates/revela/src/found.rs
+msgid ""
+"O arquivo que o Revela usa para encontrar o assunto não está no lugar ou foi "
+"alterado. Instale o Revela de novo. As outras máscaras continuam funcionando."
+msgstr ""
+"El archivo que Revela usa para encontrar el sujeto no está en su lugar o fue "
+"modificado. Instala Revela de nuevo. Las demás máscaras siguen funcionando."
+
+#: crates/revela/src/found.rs
+msgid ""
+"A placa de vídeo não conseguiu encontrar o assunto; a memória dela pode ter "
+"acabado. Feche outros programas que usam a placa e tente de novo."
+msgstr ""
+"La tarjeta gráfica no pudo encontrar el sujeto; puede que se haya quedado "
+"sin memoria. Cierra otros programas que usen la tarjeta e inténtalo de nuevo."
+
+#: crates/revela/src/found.rs
+msgid "Não foi possível procurar o assunto nesta foto."
+msgstr "No se pudo buscar el sujeto en esta foto."
+
+#: crates/revela/src/found.rs
+msgid "A máscara do assunto não pôde ser guardada, e por isso não foi feita."
+msgstr "La máscara del sujeto no se pudo guardar, así que no se hizo."
+
+#: crates/revela/src/found.rs
+msgid ""
+"Esta máscara não pode ser mostrada: a correção da lente da câmera mudou "
+"depois que o assunto foi encontrado, e as bordas não estão mais no mesmo "
+"lugar. Deixe a correção como estava, ou apague esta máscara e use Assunto de "
+"novo."
+msgstr ""
+"Esta máscara no se puede mostrar: la corrección del objetivo de la cámara "
+"cambió después de encontrar el sujeto, y los bordes ya no están en el mismo "
+"lugar. Deja la corrección como estaba, o borra esta máscara y usa Sujeto de "
+"nuevo."
+
+#: crates/revela/src/found.rs
+msgid ""
+"Esta máscara não pode ser mostrada: o arquivo com o desenho dela não está "
+"mais junto da foto ou foi alterado. O resto da edição continua valendo. Para "
+"refazer, apague esta máscara e use Assunto de novo."
+msgstr ""
+"Esta máscara no se puede mostrar: el archivo con su forma ya no está junto a "
+"la foto o fue modificado. El resto de la edición sigue valiendo. Para "
+"rehacerla, borra esta máscara y usa Sujeto de nuevo."
+
+#: crates/revela/src/found.rs
+msgid ""
+"A placa de vídeo tem pouca memória livre agora para encontrar o assunto: é "
+"preciso 1 GB. Feche outros programas que usam a placa e tente de novo. As "
+"outras máscaras continuam funcionando."
+msgstr ""
+"La tarjeta gráfica tiene ahora poca memoria libre para encontrar el sujeto: "
+"hace falta 1 GB. Cierra otros programas que usen la tarjeta e inténtalo de "
+"nuevo. Las demás máscaras siguen funcionando."
+
+#: crates/revela/src/found.rs crates/revela/src/masks_tool.rs
+msgid "Já são 16 máscaras: apague uma para fazer outra"
+msgstr "Ya hay 16 máscaras: borra una para hacer otra"
+
+#: crates/revela/src/found.rs
+msgid ""
+"Exportada sem a máscara {nome}, que não pôde ser aplicada. Abra a foto e "
+"escolha a máscara para ver por quê."
+msgstr ""
+"Exportada sin la máscara {nome}, que no se pudo aplicar. Abre la foto y "
+"elige la máscara para ver por qué."
+
+#: crates/revela/src/found.rs
+msgid ""
+"Exportada sem estas máscaras, que não puderam ser aplicadas: {nomes}. Abra a "
+"foto e escolha cada uma para ver por quê."
+msgstr ""
+"Exportada sin estas máscaras, que no se pudieron aplicar: {nomes}. Abre la "
+"foto y elige cada una para ver por qué."
+
+#: crates/revela/src/found.rs
+msgid "Esta foto tem uma máscara que não pode ser mostrada."
+msgstr "Esta foto tiene una máscara que no se puede mostrar."
+
+#: crates/revela/src/found.rs
+msgid "Esta foto tem {n} máscaras que não podem ser mostradas."
+msgstr "Esta foto tiene {n} máscaras que no se pueden mostrar."
+
+#: crates/revela/src/found.rs
+msgid "Escolha a máscara na lista para ver por quê."
+msgstr "Elige la máscara en la lista para ver por qué."
+
+#: crates/revela/src/found.rs
+msgid "A escolha da máscara Assunto não pôde ser guardada."
+msgstr "No se pudo guardar la elección de la máscara Sujeto."
 
 #: crates/revela/src/healing_tool.rs
 msgid "Corrigir"
@@ -419,15 +827,7 @@ msgstr "Marca de elección"
 msgid "Qualquer etiqueta"
 msgstr "Cualquier etiqueta"
 
-#: crates/revela/src/library_view.rs crates/revela/src/main.rs
-msgid "Amarelo"
-msgstr "Amarillo"
-
-#: crates/revela/src/library_view.rs crates/revela/src/main.rs
-msgid "Roxo"
-msgstr "Morado"
-
-#: crates/revela/src/library_view.rs
+#: crates/revela/src/library_view.rs crates/revela/src/told.rs
 msgid "Etiqueta de cor"
 msgstr "Etiqueta de color"
 
@@ -464,12 +864,12 @@ msgid "Acrescentar pasta"
 msgstr "Añadir carpeta"
 
 #: crates/revela/src/library_view.rs
-msgid "Não foi possível guardar a lista de pastas:"
-msgstr "No se pudo guardar la lista de carpetas:"
+msgid "Não foi possível guardar a lista de pastas."
+msgstr "No se pudo guardar la lista de carpetas."
 
 #: crates/revela/src/library_view.rs
 msgid "Acrescente uma pasta para ver as fotos dela."
-msgstr "Añada una carpeta para ver sus fotos."
+msgstr "Añade una carpeta para ver sus fotos."
 
 #: crates/revela/src/library_view.rs
 msgid "Nenhuma foto nesta pasta."
@@ -526,6 +926,69 @@ msgstr "Sin etiqueta"
 #: crates/revela/src/library_view.rs
 msgid "Estrelas"
 msgstr "Estrellas"
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid "Os ajustes não puderam ser guardados. Uma cópia deles ficou em {path}."
+msgstr ""
+"No se pudieron guardar los ajustes. Quedó una copia de ellos en {path}."
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+#: crates/revela/src/palette.rs
+msgid "Desfazer"
+msgstr "Deshacer"
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid ""
+"A pasta desta foto não aceita gravação: os ajustes dela ficam guardados "
+"neste computador."
+msgstr ""
+"No se puede escribir en la carpeta de esta foto: sus ajustes se guardan en "
+"este equipo."
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid ""
+"A pasta desta foto não aceita gravação: as marcas dela ficam guardadas neste "
+"computador."
+msgstr ""
+"No se puede escribir en la carpeta de esta foto: sus marcas se guardan en "
+"este equipo."
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid ""
+"A pasta {pasta} não aceita gravação: as marcas das fotos dela ficam "
+"guardadas neste computador."
+msgstr ""
+"No se puede escribir en la carpeta {pasta}: las marcas de sus fotos se "
+"guardan en este equipo."
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid ""
+"Em {n} delas, a pasta não aceita gravação: as marcas ficam guardadas neste "
+"computador."
+msgstr ""
+"En {n} de ellas no se puede escribir en la carpeta: las marcas se guardan en "
+"este equipo."
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid "Os ajustes não puderam ser guardados."
+msgstr "No se pudieron guardar los ajustes."
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+#: crates/revela/src/proof_window.rs
+msgid "Fechar"
+msgstr "Cerrar"
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid "Selecione duas ou mais fotos para exportar de uma vez."
+msgstr "Selecciona dos o más fotos para exportarlas de una vez."
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid ""
+"Os ajustes guardados desta foto não puderam ser lidos, e ela abre sem eles. "
+"O arquivo antigo foi guardado no mesmo lugar, com .unread no nome."
+msgstr ""
+"No se pudieron leer los ajustes guardados de esta foto, y se abre sin ellos. "
+"El archivo antiguo se guardó en el mismo lugar, con .unread en el nombre."
 
 #: crates/revela/src/looks_strip.rs
 msgid "a foto como está"
@@ -701,10 +1164,6 @@ msgid "Ajusta a luz e a cor pela foto (A)"
 msgstr "Ajusta la luz y el color según la foto (A)"
 
 #: crates/revela/src/main.rs crates/revela/src/palette.rs
-msgid "Desfazer"
-msgstr "Deshacer"
-
-#: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Refazer"
 msgstr "Rehacer"
 
@@ -764,6 +1223,10 @@ msgstr "Prueba de papel…"
 #: crates/revela/src/proof_window.rs
 msgid "Prova de papel"
 msgstr "Prueba de papel"
+
+#: crates/revela/src/main.rs crates/revela/src/palette.rs
+msgid "Máscara Assunto"
+msgstr "Máscara Sujeto"
 
 #: crates/revela/src/main.rs crates/revela/src/palette.rs
 msgid "Sobre o Revela"
@@ -854,9 +1317,17 @@ msgstr "Propiedad de HSL"
 msgid "Laranja"
 msgstr "Naranja"
 
+#: crates/revela/src/main.rs crates/revela/src/told.rs
+msgid "Amarelo"
+msgstr "Amarillo"
+
 #: crates/revela/src/main.rs
 msgid "Ciano"
 msgstr "Cian"
+
+#: crates/revela/src/main.rs crates/revela/src/told.rs
+msgid "Roxo"
+msgstr "Morado"
 
 #: crates/revela/src/main.rs
 msgid "Magenta"
@@ -971,10 +1442,6 @@ msgid "Cada look muda o tom e a cor da foto. A Intensidade decide quanto."
 msgstr ""
 "Cada look cambia el tono y el color de la foto. La Intensidad decide cuánto."
 
-#: crates/revela/src/main.rs crates/revela/src/proof_window.rs
-msgid "Fechar"
-msgstr "Cerrar"
-
 #: crates/revela/src/main.rs
 msgid "Para comparar, a grade precisa de ao menos duas fotos."
 msgstr "Para comparar, la cuadrícula necesita al menos dos fotos."
@@ -1021,18 +1488,24 @@ msgstr ""
 
 #: crates/revela/src/main.rs
 msgid ""
+"Os ajustes guardados desta foto não puderam ser lidos, e ela abre sem eles. "
+"Na primeira mudança, o arquivo antigo é guardado no mesmo lugar, com .unread "
+"no nome."
+msgstr ""
+"No se pudieron leer los ajustes guardados de esta foto, y se abre sin ellos. "
+"Con el primer cambio, el archivo antiguo se guarda en el mismo lugar, "
+"con .unread en el nombre."
+
+#: crates/revela/src/main.rs
+msgid ""
 "Este RAW não pode ser revelado. Mostrando só a prévia que vem dentro dele."
 msgstr ""
 "Este RAW no se puede revelar. Se muestra solo la vista previa incrustada en "
 "él."
 
 #: crates/revela/src/main.rs
-msgid "Não foi possível abrir a foto"
-msgstr "No se pudo abrir la foto"
-
-#: crates/revela/src/main.rs
-msgid "Selecione duas ou mais fotos para exportar de uma vez."
-msgstr "Seleccione dos o más fotos para exportarlas de una vez."
+msgid "Não foi possível abrir a foto."
+msgstr "No se pudo abrir la foto."
 
 #: crates/revela/src/main.rs
 msgid "Uma exportação já está em andamento."
@@ -1119,12 +1592,31 @@ msgid "Exportada:"
 msgstr "Exportada:"
 
 #: crates/revela/src/main.rs
-msgid "A foto não pôde ser exportada."
-msgstr "No se pudo exportar la foto."
+msgid ""
+"A placa de vídeo não deu conta da foto; a memória dela pode ter acabado. "
+"Feche outros programas que usam a placa e tente de novo."
+msgstr ""
+"La tarjeta gráfica no pudo con la foto; puede que se haya quedado sin "
+"memoria. Cierra otros programas que usen la tarjeta e inténtalo de nuevo."
 
 #: crates/revela/src/main.rs
-msgid "Os ajustes não puderam ser guardados."
-msgstr "No se pudieron guardar los ajustes."
+msgid ""
+"Esta foto foi mudada em outro lugar, e aquela mudança ficou. Os ajustes "
+"desta janela foram guardados no mesmo lugar, com .unread no nome."
+msgid_plural ""
+"Estas fotos foram mudadas em outro lugar, e aquelas mudanças ficaram. Os "
+"ajustes desta janela foram guardados no mesmo lugar, com .unread no nome."
+msgstr[0] ""
+"Esta foto se cambió en otro lugar, y ese cambio se mantuvo. Los ajustes de "
+"esta ventana se guardaron en el mismo lugar, con .unread en el nombre."
+msgstr[1] ""
+"Estas fotos se cambiaron en otro lugar, y esos cambios se mantuvieron. Los "
+"ajustes de esta ventana se guardaron en el mismo lugar, con .unread en el "
+"nombre."
+
+#: crates/revela/src/main.rs
+msgid "{names} e mais {n}"
+msgstr "{names} y {n} más"
 
 #: crates/revela/src/main.rs
 msgid ""
@@ -1224,7 +1716,7 @@ msgid ""
 "Arraste para desenhar até 4 linhas que deveriam ficar retas; Delete apaga a "
 "escolhida"
 msgstr ""
-"Arrastre para dibujar hasta 4 líneas que deberían quedar rectas; Supr borra "
+"Arrastra para dibujar hasta 4 líneas que deberían quedar rectas; Supr borra "
 "la elegida"
 
 #: crates/revela/src/main.rs
@@ -1244,24 +1736,32 @@ msgid "Gradiente"
 msgstr "Degradado"
 
 #: crates/revela/src/masks_tool.rs
-msgid "Radial"
-msgstr "Radial"
-
-#: crates/revela/src/masks_tool.rs
-msgid "Pincel"
-msgstr "Pincel"
-
-#: crates/revela/src/masks_tool.rs
 msgid "Gradiente linear: cheio no começo, nada no fim"
 msgstr "Degradado lineal: lleno al comienzo, nada al final"
+
+#: crates/revela/src/masks_tool.rs
+msgid "Radial"
+msgstr "Radial"
 
 #: crates/revela/src/masks_tool.rs
 msgid "Radial: uma elipse, com o centro e dois raios"
 msgstr "Radial: una elipse, con el centro y dos radios"
 
 #: crates/revela/src/masks_tool.rs
+msgid "Pincel"
+msgstr "Pincel"
+
+#: crates/revela/src/masks_tool.rs
 msgid "Pincel: pinta a máscara na foto"
 msgstr "Pincel: pinta la máscara sobre la foto"
+
+#: crates/revela/src/masks_tool.rs
+msgid ""
+"Assunto vem desligado, porque usa muita memória da placa de vídeo. Para "
+"ligar, marque Máscara Assunto no menu da janela."
+msgstr ""
+"Sujeto viene desactivado, porque usa mucha memoria de la tarjeta gráfica. "
+"Para activarlo, marca Máscara Sujeto en el menú de la ventana."
 
 #: crates/revela/src/masks_tool.rs
 msgid "Máscaras da foto"
@@ -1289,7 +1789,7 @@ msgstr "Borrador"
 
 #: crates/revela/src/masks_tool.rs
 msgid "Apaga o que o pincel pintou (ou segure Alt ao pintar)"
-msgstr "Borra lo que pintó el pincel (o mantenga Alt al pintar)"
+msgstr "Borra lo que pintó el pincel (o mantén Alt al pintar)"
 
 #: crates/revela/src/masks_tool.rs
 msgid "O diâmetro do pincel, em parte do lado maior da foto ([ e ] mudam)"
@@ -1329,7 +1829,7 @@ msgstr "Cuentagotas"
 msgid ""
 "Clique numa cor da foto: a máscara fica só nela e no que se parece com ela"
 msgstr ""
-"Haga clic en un color de la foto: la máscara queda solo en él y en lo que se "
+"Haz clic en un color de la foto: la máscara queda solo en él y en lo que se "
 "le parece"
 
 #: crates/revela/src/masks_tool.rs
@@ -1345,10 +1845,6 @@ msgid "Tolerância"
 msgstr "Tolerancia"
 
 #: crates/revela/src/masks_tool.rs
-msgid "Já são 16 máscaras: apague uma para fazer outra"
-msgstr "Ya hay 16 máscaras: borre una para hacer otra"
-
-#: crates/revela/src/masks_tool.rs
 msgid "Mostrar ou esconder esta máscara"
 msgstr "Mostrar u ocultar esta máscara"
 
@@ -1359,6 +1855,10 @@ msgstr "Doble clic para cambiar el nombre"
 #: crates/revela/src/masks_tool.rs
 msgid "Apagar esta máscara"
 msgstr "Borrar esta máscara"
+
+#: crates/revela/src/masks_tool.rs
+msgid "Esta máscara não pode ser mostrada"
+msgstr "Esta máscara no se puede mostrar"
 
 #: crates/revela/src/palette.rs
 msgid "Buscar um comando, look, predefinição ou controle…"
@@ -1405,6 +1905,18 @@ msgid "Nova máscara: Pincel"
 msgstr "Nueva máscara: Pincel"
 
 #: crates/revela/src/palette.rs
+msgid "Nova máscara: Céu"
+msgstr "Nueva máscara: Cielo"
+
+#: crates/revela/src/palette.rs
+msgid "Nova máscara: Pessoa"
+msgstr "Nueva máscara: Persona"
+
+#: crates/revela/src/palette.rs
+msgid "Nova máscara: Assunto"
+msgstr "Nueva máscara: Sujeto"
+
+#: crates/revela/src/palette.rs
 msgid "Perspectiva automática: Nível"
 msgstr "Perspectiva automática: Nivel"
 
@@ -1447,13 +1959,17 @@ msgstr "Este archivo no es un perfil de color ICC."
 #: crates/revela/src/proof.rs
 msgid ""
 "A prova de papel só usa perfis de cor RGB ou CMYK. Este é de outro tipo."
-msgstr "La prueba de papel solo usa perfiles de color RGB o CMYK. Este es de otro tipo."
+msgstr ""
+"La prueba de papel solo usa perfiles de color RGB o CMYK. Este es de otro "
+"tipo."
 
 #: crates/revela/src/proof.rs
 msgid ""
 "Este perfil não descreve um dispositivo de cor (uma impressora, uma tela). "
 "Ele não serve para a prova."
-msgstr "Este perfil no describe un dispositivo de color (una impresora, una pantalla). No sirve para la prueba."
+msgstr ""
+"Este perfil no describe un dispositivo de color (una impresora, una "
+"pantalla). No sirve para la prueba."
 
 #: crates/revela/src/proof_window.rs
 msgid "O perfil {nome} não pôde ser usado: a prova ficou desligada."
@@ -1467,7 +1983,9 @@ msgstr "Prueba de papel: {perfil}"
 msgid ""
 "Nenhum perfil escolhido. O Revela não traz perfis: escolha o arquivo .icc "
 "ou .icm do papel e da impressora."
-msgstr "Ningún perfil elegido. Revela no trae perfiles: elija el archivo .icc o .icm del papel y de la impresora."
+msgstr ""
+"Ningún perfil elegido. Revela no trae perfiles: elige el archivo .icc o .icm "
+"del papel y de la impresora."
 
 #: crates/revela/src/proof_window.rs
 msgid "Perfis de cor ICC"
@@ -1500,6 +2018,60 @@ msgstr "Mostrar los colores fuera del papel"
 #: crates/revela/src/proof_window.rs
 msgid "Encaixe das cores"
 msgstr "Ajuste de los colores"
+
+#: crates/revela/src/reason.rs
+msgid "Detalhe técnico: {}"
+msgstr "Detalle técnico: {}"
+
+#: crates/revela/src/reason.rs
+msgid "O sistema respondeu: {motivo}."
+msgstr "El sistema respondió: {motivo}."
+
+#: crates/revela/src/reason.rs
+msgid ""
+"Outra exportação está gravando neste mesmo lugar. Tente de novo em instantes."
+msgstr ""
+"Otra exportación está escribiendo en este mismo lugar. Inténtalo de nuevo en "
+"unos instantes."
+
+#: crates/revela/src/reason.rs
+msgid ""
+"Os ajustes e as marcas desta foto foram gravados por uma versão mais nova do "
+"Revela. Atualize o Revela para usá-los."
+msgstr ""
+"Los ajustes y las marcas de esta foto los guardó una versión más nueva de "
+"Revela. Actualiza Revela para usarlos."
+
+#: crates/revela/src/reason.rs
+msgid "O arquivo de ajustes desta foto está danificado."
+msgstr "El archivo de ajustes de esta foto está dañado."
+
+#: crates/revela/src/reason.rs
+msgid "Arquivo que não pôde ser lido: {path}"
+msgstr "Archivo que no se pudo leer: {path}"
+
+#: crates/revela/src/reason.rs
+msgid ""
+"Os ajustes guardados não puderam ser lidos quando a foto foi aberta. Abra a "
+"foto de novo."
+msgstr ""
+"No se pudieron leer los ajustes guardados al abrir la foto. Ábrela de nuevo."
+
+#: crates/revela/src/reason.rs
+msgid "Arquivo que não pôde ser gravado: {path}"
+msgstr "Archivo que no se pudo guardar: {path}"
+
+#: crates/revela/src/reason.rs
+msgid "Este arquivo não é uma foto que o Revela saiba abrir."
+msgstr "Este archivo no es una foto que Revela pueda abrir."
+
+#: crates/revela/src/reason.rs
+msgid "Este RAW não pode ser revelado."
+msgstr "Este RAW no se puede revelar."
+
+#: crates/revela/src/reason.rs
+msgid "O arquivo da foto pode estar danificado ou incompleto."
+msgstr "El archivo de la foto puede estar dañado o incompleto."
 
 #: crates/revela/src/scopes.rs
 msgid "Aviso dos pretos"

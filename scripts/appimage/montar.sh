@@ -4,7 +4,7 @@
 #
 # What goes inside: the program, GTK and what it was compiled with (/opt/revela), Ubuntu's libheif with its
 # HEVC decoder (the HEIC photos of phones), every library these link, the Adwaita icons, the settings schemas
-# and the translations. What stays the computer's own, because its graphics drivers link it too and a copy
+# the translations and the networks of the masks. What stays the computer's own, because its graphics drivers link it too and a copy
 # older than the computer's would break them, or because it carries the computer's own configuration: the C
 # and C++ libraries, the graphics libraries (libGL, libEGL, libgbm, libdrm, and the Vulkan loader, which
 # Revela opens at run time to reach the graphics card), zlib, zstd, expat, fontconfig, FreeType and the X11
@@ -51,6 +51,10 @@ install -m644 data/org.koema.Revela.desktop "$app/usr/share/applications/"
 install -m644 data/org.koema.Revela.metainfo.xml "$app/usr/share/metainfo/"
 cp data/org.koema.Revela.desktop data/icons/hicolor/scalable/apps/org.koema.Revela.svg "$app/"
 cp data/icons/hicolor/scalable/apps/org.koema.Revela.svg "$app/.DirIcon"
+# the networks of the Sky, Person and Subject masks, each with its licence files beside it
+for net in sky person subject; do
+  install -Dm644 "data/masks/$net"/* -t "$app/usr/share/revela/masks/$net"
+done
 install -Dm644 LICENSE -t "$app/usr/share/licenses/revela"
 
 # The licences of everything inside, in usr/share/licenses: what was compiled in the base (/opt/revela),

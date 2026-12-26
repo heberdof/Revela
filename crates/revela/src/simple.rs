@@ -49,7 +49,8 @@ pub struct SimpleBar {
     /// The Intensity's row, above the looks of the open family; the window puts the bar in it.
     pub intensity: gtk::Box,
     /// The four bars, side by side; the window puts them in.
-    pub bars: gtk::Box,
+    /// Two by two, so that they wrap as pairs.
+    pub bars: [gtk::Box; 2],
     pub auto: gtk::Button,
     /// The Intensity and the looks of the open family; hidden while no family is open.
     tray: gtk::Box,
@@ -58,6 +59,11 @@ pub struct SimpleBar {
     looks: Rc<Vec<(String, gtk::ToggleButton, gtk::Picture)>>,
     /// True while the code sets what is shown, so it does not count as the person's choice.
     quiet: Rc<Cell<bool>>,
+}
+
+/// So many side by side, and on another line what a large text leaves no room for.
+fn in_lines(most: u32, gap: u32) -> gtk::FlowBox {
+    gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).column_spacing(gap).row_spacing(6).max_children_per_line(most).build()
 }
 
 impl SimpleBar {
@@ -111,10 +117,10 @@ impl SimpleBar {
         tray.set_visible(false);
 
         // one family open at a time; clicking the open one closes it
-        let names = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        let names = in_lines(7, 2);
         names.set_halign(gtk::Align::Center);
         for (family, button) in families.iter() {
-            names.append(button);
+            names.append(&gtk::FlowBoxChild::builder().child(button).focusable(false).build());
             let (family, all, tray, stack, quiet) = (family.clone(), families.clone(), tray.clone(), family_stack.clone(), quiet.clone());
             button.connect_toggled(move |b| {
                 if quiet.get() {
@@ -153,12 +159,17 @@ impl SimpleBar {
         auto.set_tooltip_text(Some(&gettext("Ajusta a luz e a cor pela foto (A)")));
         auto.set_valign(gtk::Align::Center);
         auto.add_css_class("auto-simples");
-        let bars = gtk::Box::new(gtk::Orientation::Horizontal, 16);
-        bars.set_homogeneous(true);
-        bars.set_hexpand(true);
+        let bars = [(); 2].map(|_| gtk::Box::builder().spacing(16).homogeneous(true).build());
+        let pairs = in_lines(2, 16);
+        pairs.set_homogeneous(true);
+        pairs.set_hexpand(true);
+        pairs.set_valign(gtk::Align::Center);
+        for pair in &bars {
+            pairs.append(&gtk::FlowBoxChild::builder().child(pair).focusable(false).build());
+        }
         let bottom = gtk::Box::new(gtk::Orientation::Horizontal, 16);
         bottom.append(&auto);
-        bottom.append(&bars);
+        bottom.append(&pairs);
         let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
         root.add_css_class("simples");
         root.append(&tray);

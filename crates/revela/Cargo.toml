@@ -9,6 +9,7 @@ license.workspace = true
 revela-ajustes = { path = "../revela-ajustes" }
 revela-abrir = { path = "../revela-abrir" }
 revela-render = { path = "../revela-render" }
+revela-mascaras = { path = "../revela-mascaras" }
 gtk4 = { version = "0.11.5", features = ["v4_22"] }
 gettext-rs = { version = "0.8.0", features = ["gettext-system"] }
 async-channel = "2.5.0"
@@ -19,4 +20,6 @@ serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.2"
 
 [dev-dependencies]
+revela-ajustes = { path = "../revela-ajustes", features = ["probe"] }
+revela-render = { path = "../revela-render", features = ["test-end"] }
 tempfile = "3.27.0"

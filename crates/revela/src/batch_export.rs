@@ -19,12 +19,14 @@ pub struct Bar {
     progress: gtk::ProgressBar,
     cancel: gtk::Button,
     folder: gtk::Button,
-    failed: gtk::Button,
+    pub failed: gtk::Button,
     /// The flag the thread looks at before each photo; there while a batch runs.
     running: RefCell<Option<Arc<AtomicBool>>>,
     /// Where the last batch wrote, and the photos it could not export with the reason.
     target: RefCell<PathBuf>,
     failures: RefCell<Vec<(PathBuf, String)>>,
+    /// What the window with the list is called.
+    title: RefCell<String>,
 }
 
 /// What the shared bar is showing.
@@ -54,6 +56,7 @@ impl Bar {
             running: RefCell::new(None),
             target: RefCell::new(PathBuf::new()),
             failures: RefCell::new(Vec::new()),
+            title: Default::default(),
         }
     }
 
@@ -125,6 +128,7 @@ enum Msg {
 pub fn start(ui: &Rc<Ui>, batch: Batch, long_edge: Option<u32>) {
     let cancel = Arc::new(AtomicBool::new(false));
     *ui.export_bar.running.borrow_mut() = Some(cancel.clone());
+    ui.answered.set(false);
     *ui.export_bar.target.borrow_mut() = batch.dir.clone();
     ui.export_bar.failures.borrow_mut().clear();
     let total = batch.photos.len();
@@ -141,12 +145,15 @@ pub fn start(ui: &Rc<Ui>, batch: Batch, long_edge: Option<u32>) {
                     let _ = tx.send_blocking(Msg::At(i));
                 })
             }
-            Err(e) => Report { failed: batch.photos.iter().map(|p| (p.clone(), e.to_string())).collect(), ..Default::default() },
+            Err(e) => Report { failed: batch.photos.iter().map(|p| (p.clone(), crate::card_failed(&e))).collect(), ..Default::default() },
         };
         let _ = tx.send_blocking(Msg::Done(report));
     });
+    // the window may be closed meanwhile: the program ends after the last photo
+    let hold = ui.window.application().map(|app| app.hold());
     let ui = ui.clone();
     glib::MainContext::default().spawn_local(async move {
+        let _hold = hold;
         while let Ok(m) = rx.recv().await {
             match m {
                 Msg::At(i) => progress(&ui, i, total),
@@ -167,28 +174,157 @@ fn progress(ui: &Rc<Ui>, at: usize, total: usize) {
     ui.export_bar.progress.set_fraction(at as f64 / total.max(1) as f64);
 }
 
-fn finish(ui: &Rc<Ui>, report: Report) {
-    let bar = &ui.export_bar;
-    *bar.running.borrow_mut() = None;
-    bar.mode(&ui.bar_undo, Mode::Done);
-    let n = report.exported;
+/// Asks whether to go on with an export in progress, or cancel it, before the window closes; false when there is
+/// nothing to ask. Closing the question is going back.
+pub fn ask_before_closing(ui: &Rc<Ui>) -> bool {
+    if ui.answered.get() || !(ui.export_bar.running() || !ui.exporting.borrow().is_empty()) {
+        return false;
+    }
+    if let Some(w) = &*ui.asking.borrow() {
+        w.present();
+        return true;
+    }
+    let window = gtk::Window::builder().transient_for(&ui.window).modal(true).title(gettext("Há uma exportação em andamento")).resizable(false).build();
+    crate::dress_dialog(&window, true);
+    let page = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    page.set_margin_top(18);
+    page.set_margin_bottom(18);
+    page.set_margin_start(18);
+    page.set_margin_end(18);
+    let text = gtk::Label::new(Some(&gettext("Se a exportação continuar, o Revela a termina sem janela. Se for cancelada, as fotos já exportadas ficam na pasta, e as outras não são exportadas.")));
+    text.set_wrap(true);
+    text.set_max_width_chars(62);
+    text.set_xalign(0.0);
+    page.append(&text);
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    buttons.set_halign(gtk::Align::End);
+    let back = gtk::Button::with_label(&gettext("Voltar"));
+    let cancel = gtk::Button::with_label(&gettext("Cancelar a exportação e fechar"));
+    cancel.add_css_class("destructive-action");
+    let go_on = gtk::Button::with_label(&gettext("Continuar exportando e fechar"));
+    go_on.add_css_class("suggested-action");
+    for b in [&back, &cancel, &go_on] {
+        buttons.append(b);
+    }
+    page.append(&buttons);
+    window.set_child(Some(&page));
+    window.set_default_widget(Some(&go_on));
+    go_on.grab_focus();
+    back.connect_clicked(glib::clone!(#[weak] window, move |_| window.close()));
+    for (b, cancelled) in [(cancel, true), (go_on, false)] {
+        b.connect_clicked(glib::clone!(#[weak] ui, move |_| {
+            if cancelled {
+                for c in ui.exporting.borrow().iter().chain(ui.export_bar.running.borrow().iter()) {
+                    c.store(true, Ordering::Relaxed);
+                }
+            }
+            // the window may stay a while more, for the disk or because of it
+            let asked = ui.asking.take();
+            if let Some(w) = asked {
+                w.destroy();
+            }
+            ui.answered.set(true);
+            ui.window.close();
+        }));
+    }
+    let keys = gtk::EventControllerKey::new();
+    keys.connect_key_pressed(glib::clone!(#[weak] window, #[upgrade_or] glib::Propagation::Proceed, move |_, key, _, _| {
+        if key != gtk::gdk::Key::Escape {
+            return glib::Propagation::Proceed;
+        }
+        window.close();
+        glib::Propagation::Stop
+    }));
+    window.add_controller(keys);
+    window.connect_close_request(glib::clone!(#[weak] ui, #[upgrade_or] glib::Propagation::Proceed, move |_| {
+        ui.asking.take();
+        glib::Propagation::Proceed
+    }));
+    window.present();
+    ui.asking.replace(Some(window));
+    true
+}
+
+/// An export ended: with none left there is nothing to ask, and the window stays, with how it went.
+pub fn ended(ui: &Rc<Ui>) {
+    if ui.export_bar.running() || !ui.exporting.borrow().is_empty() {
+        return;
+    }
+    let asking = ui.asking.take();
+    if let Some(w) = asking {
+        w.destroy();
+    }
+}
+
+/// Says in a notice of the system that an export ended, when its window was closed: there is no other place to say it.
+pub fn tell_outside(ui: &Rc<Ui>, what: &str) {
+    if !ui.closed.get() {
+        return;
+    }
+    #[cfg(test)]
+    TOLD.with_borrow_mut(|told| told.push(what.into()));
+    let notice = gio::Notification::new(&gettext("A exportação terminou"));
+    notice.set_body(Some(what));
+    // the tests say nothing to whoever is at the computer
+    if let Some(app) = gio::Application::default().filter(|_| !cfg!(test)) {
+        app.send_notification(None, &notice);
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// What was said outside the windows.
+    pub static TOLD: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(vec![]) };
+}
+
+/// The sentences of the end of a batch, for the bar and for the system's notice.
+fn how_it_went(report: &Report) -> String {
+    let (n, lost) = (report.exported, report.failed.len());
+    if n == 0 && lost > 0 && !report.cancelled {
+        return if lost == 1 { gettext("A foto não pôde ser exportada.") } else { gettext("Nenhuma das {n} fotos pôde ser exportada.").replace("{n}", &lost.to_string()) };
+    }
     let done = if n == 1 { gettext("1 foto exportada") } else { gettext("{n} fotos exportadas").replace("{n}", &n.to_string()) };
     let mut text = if report.cancelled { format!("{}. {done}", gettext("Exportação cancelada")) } else { done };
-    let lost = report.failed.len();
     if lost > 0 {
         let sentence = if lost == 1 { gettext("1 não pôde ser exportada.") } else { gettext("{n} não puderam ser exportadas.").replace("{n}", &lost.to_string()) };
         text = format!("{text}. {sentence}");
     }
+    let without = report.without.len();
+    if without > 0 {
+        let sentence = if without == 1 { gettext("1 saiu sem alguma máscara.") } else { gettext("{n} saíram sem alguma máscara.").replace("{n}", &without.to_string()) };
+        text = format!("{}. {sentence}", text.trim_end_matches('.'));
+    }
+    text
+}
+
+fn finish(ui: &Rc<Ui>, report: Report) {
+    let bar = &ui.export_bar;
+    *bar.running.borrow_mut() = None;
+    ended(ui);
+    bar.mode(&ui.bar_undo, Mode::Done);
+    let text = how_it_went(&report);
+    let (n, lost, without) = (report.exported, report.failed.len(), report.without.len());
     ui.bar_text.set_text(&text);
+    // cancelled by the person, who knows
+    if !report.cancelled {
+        tell_outside(ui, &text);
+    }
     bar.folder.set_visible(n > 0);
-    bar.failed.set_visible(lost > 0);
-    *bar.failures.borrow_mut() = report.failed;
+    bar.failed.set_visible(lost + without > 0);
+    let (label, title) = match (lost > 0, without > 0) {
+        (true, false) => (gettext("Ver as que falharam"), gettext("Fotos que não foram exportadas")),
+        (false, _) => (gettext("Ver quais"), gettext("Fotos que saíram sem alguma máscara")),
+        (true, true) => (gettext("Ver quais"), gettext("Fotos que não foram exportadas ou saíram sem alguma máscara")),
+    };
+    bar.failed.set_label(&label);
+    *bar.title.borrow_mut() = title;
+    *bar.failures.borrow_mut() = report.failed.into_iter().chain(report.without).collect();
     ui.bar.set_visible(true);
 }
 
 /// Every photo that failed, with the reason.
 fn show_failures(ui: &Rc<Ui>) {
-    let dialog = gtk::Window::builder().transient_for(&ui.window).modal(true).title(gettext("Fotos que não foram exportadas")).default_width(520).default_height(320).build();
+    let dialog = gtk::Window::builder().transient_for(&ui.window).modal(true).title(&*ui.export_bar.title.borrow()).default_width(520).default_height(320).build();
     crate::dress_dialog(&dialog, true);
     let list = gtk::Box::new(gtk::Orientation::Vertical, 10);
     list.set_margin_top(14);
@@ -209,4 +345,23 @@ fn show_failures(ui: &Rc<Ui>) {
     }
     dialog.set_child(Some(&gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&list).build()));
     dialog.present();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_batch_with_nothing_exported_says_only_that() {
+        let report = |exported, lost, cancelled| Report { exported, cancelled, failed: vec![("a.jpg".into(), String::new()); lost], ..Default::default() };
+        for (report, said) in [
+            (report(0, 3, false), "Nenhuma das 3 fotos pôde ser exportada."),
+            (report(0, 1, false), "A foto não pôde ser exportada."),
+            (report(2, 1, false), "2 fotos exportadas. 1 não pôde ser exportada."),
+            (report(3, 0, false), "3 fotos exportadas"),
+            (report(0, 2, true), "Exportação cancelada. 0 fotos exportadas. 2 não puderam ser exportadas."),
+        ] {
+            assert_eq!(how_it_went(&report), said);
+        }
+    }
 }

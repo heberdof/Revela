@@ -178,7 +178,7 @@ pub fn build(
     bars[0].set_tooltip_text(Some(&gettext("O diâmetro da correção, em parte do lado maior da foto ([ e ] mudam)")));
     bars[1].set_tooltip_text(Some(&gettext("Quanto da borda cai aos poucos")));
 
-    let outlines = gtk::CheckButton::with_label(&gettext("Mostrar as correções"));
+    let outlines = crate::check_in_a_column(&gettext("Mostrar as correções"));
     outlines.set_active(true);
     outlines.add_css_class("controle");
     outlines.set_tooltip_text(Some(&gettext("Mostra o contorno de cada correção e a sua origem sobre a foto")));
@@ -202,6 +202,11 @@ pub fn build(
 // ---- state the window reads ----
 
 impl HealingTools {
+    /// True in the middle of a drag over the photo.
+    pub fn dragging(&self) -> bool {
+        self.drag.borrow().is_some()
+    }
+
     /// The two mode buttons and the check that shows the outlines (the proofs press them).
     #[cfg(test)]
     pub fn controls(&self) -> (&[gtk::ToggleButton; 2], &gtk::CheckButton) {
@@ -547,7 +552,9 @@ fn update(ui: &Rc<Ui>, (x0, y0): (f64, f64), dx: f64, dy: f64) {
 fn end(ui: &Rc<Ui>) {
     let Some(drag) = ui.healing.drag.borrow_mut().take() else { return };
     match drag {
-        Drag::Source(_) => crate::settle(ui),
+        Drag::Source(_) => {
+            crate::settle(ui);
+        }
         Drag::Stroke(points) => add(ui, points),
     }
     ui.healing.frame.queue_draw();

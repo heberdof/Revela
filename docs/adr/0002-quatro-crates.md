@@ -13,6 +13,7 @@ O Revela vive como o Onda: privado no repositório atual (`fotos/`), depois num 
 - `revela-abrir`: FlashRaw, formatos comuns, EXIF, ICC.
 - `revela-render`: o pipeline wgpu e os shaders WGSL.
 - `revela`: o aplicativo GTK e as traduções.
+- `revela-mascaras` (2026-12-22): as máscaras automáticas, calculadas no computador, sem rede. Sem GTK; tem o seu próprio dispositivo na placa, separado do da renderização.
 - O catálogo ganha a sua crate na v0.2.
 
 ## Alternativas

@@ -14,6 +14,10 @@ use crate::look::{self, Look};
 thread_local! {
     static PROVIDER: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
     static CURRENT: Cell<Option<Look>> = const { Cell::new(None) };
+    /// The size of the text on GTK's settings was put there by us, and hides the desktop's.
+    static DPI_IS_OURS: Cell<bool> = const { Cell::new(false) };
+    /// The look is being taken in: what changes on GTK's settings meanwhile is our own doing.
+    static APPLYING: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The folder of KoemaOS's own settings, which Revela only reads.
@@ -46,7 +50,15 @@ pub fn start() {
     PROVIDER.set(Some(provider));
     apply(&current_look());
     if let Some(settings) = gtk::Settings::default() {
-        settings.connect_gtk_interface_color_scheme_notify(|_| apply(&current_look()));
+        // not at once: [`apply`] sets these two and says them again, and GTK never comes out of that while it is still
+        // telling of the change; what comes of it is not another change
+        let changed = || {
+            if !APPLYING.get() {
+                glib::idle_add_local_once(|| apply(&current_look()));
+            }
+        };
+        settings.connect_gtk_interface_color_scheme_notify(move |_| changed());
+        settings.connect_gtk_xft_dpi_notify(move |_| changed());
     }
     if let Ok(monitor) = gio::File::for_path(koema_dir()).monitor_directory(gio::FileMonitorFlags::NONE, None::<&gio::Cancellable>) {
         monitor.connect_changed(|_, _, _, _| apply(&current_look()));
@@ -58,6 +70,26 @@ pub fn start() {
 /// Takes the look in: the sheet, the classes of the windows, light or dark, the size of the text and
 /// whether anything animates.
 fn apply(look: &Look) {
+    if APPLYING.replace(true) {
+        return;
+    }
+    let mut look = *look;
+    // before the sheet, which takes the size from it
+    if let Some(settings) = gtk::Settings::default() {
+        if look.text_of_desktop {
+            if DPI_IS_OURS.replace(false) {
+                settings.reset_property("gtk-xft-dpi");
+            }
+            look.text_scale = scale_of(settings.gtk_xft_dpi());
+        } else {
+            DPI_IS_OURS.set(true);
+            let dpi = (NORMAL_DPI * look.text_scale).round() as i32;
+            if settings.gtk_xft_dpi() != dpi {
+                settings.set_gtk_xft_dpi(dpi);
+            }
+        }
+    }
+    let look = &look;
     CURRENT.set(Some(*look));
     PROVIDER.with_borrow(|p| {
         if let Some(p) = p {
@@ -82,8 +114,20 @@ fn apply(look: &Look) {
             settings.set_gtk_theme_name(Some("Default"));
         }
         settings.set_gtk_enable_animations(look.animates());
-        settings.set_gtk_xft_dpi((96.0 * 1024.0 * look.text_scale).round() as i32);
+        // said after the sheet, even when it is the same: a text that was hidden when the sheet changed keeps its old
+        // size until then
+        settings.notify("gtk-xft-dpi");
     }
+    APPLYING.set(false);
+}
+
+/// The text's size at 100%, as `gtk-xft-dpi` counts it: 96 dots per inch, in 1024ths.
+const NORMAL_DPI: f64 = 96.0 * 1024.0;
+
+/// How many times larger than usual the desktop asks the text to be. Nothing said is the usual size; the limits
+/// are those of GNOME's own `text-scaling-factor`.
+fn scale_of(dpi: i32) -> f64 {
+    if dpi <= 0 { 1.0 } else { (f64::from(dpi) / NORMAL_DPI).clamp(0.5, 3.0) }
 }
 
 /// The classes of the look on a window (a dialog too, when it is made).

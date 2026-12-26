@@ -1,5 +1,8 @@
 //! The GPU pipeline that develops a photo: linear Rec. 2020 in, display sRGB out.
 
+mod alone;
+pub use alone::alone;
+use alone::Alone;
 mod auto;
 pub use auto::{Stats, auto};
 mod heal;
@@ -8,16 +11,20 @@ mod proof;
 pub use proof::ProofLut;
 pub use oklab::{band_centres, oklch_to_srgb};
 mod worker;
-pub use worker::{Clipped, Developed, Exported, Histogram, Region, Request, Thumbnail, ThumbnailsReply, View, Waveform, Worker, clipped, histogram, waveform};
+#[cfg(any(test, feature = "test-end"))]
+pub mod test_end;
+pub use worker::{END_WAIT, wait_for, Clipped, Developed, Exported, Histogram, Region, Request, Thumbnail, ThumbnailsReply, View, Waveform, Worker, clipped, histogram, waveform};
 
 use revela_ajustes::Edits;
 use wgpu::util::DeviceExt;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Error {
     /// No GPU with the needed features (Vulkan on Linux).
     NoGpu(String),
     Gpu(String),
+    /// The card went (its driver started over, its memory ended) and is there again, with nothing on it.
+    Lost,
 }
 
 impl std::fmt::Display for Error {
@@ -25,6 +32,7 @@ impl std::fmt::Display for Error {
         match self {
             Error::NoGpu(e) => write!(f, "no usable GPU: {e}"),
             Error::Gpu(e) => write!(f, "GPU error: {e}"),
+            Error::Lost => write!(f, "GPU error: the card was lost"),
         }
     }
 }
@@ -133,11 +141,16 @@ struct GpuMask {
     noise: [f32; 4],
 }
 
-/// The masks the shader develops with, in order, hidden ones left out: each as the shader reads it,
-/// with the strokes of the brush ones (their layer is their place in the list). The one shown in
-/// red, `overlay`, is an index into the masks of the edits; it comes back as an index into the
+/// Strokes and the weight they are painted over: nothing (0) or all (1), see [`revela_ajustes::raster_over`].
+type Painted<'a> = (usize, &'a [revela_ajustes::Stroke]);
+/// What tells one painted picture from another: the weight it is over and the key of its strokes.
+type PaintedKey = (usize, u64);
+
+/// The masks the shader develops with, in order, left out the hidden ones and those whose map is not in
+/// `maps` (the names of the maps the card has, in the order of their layers): each as the shader reads
+/// it, with the strokes to paint (their layer is their place in the list). The one shown in red, `overlay`, is an index into the masks of the edits; it comes back as an index into the
 /// ones kept (-1 when it is hidden or there is none).
-fn gpu_masks(edits: &Edits, overlay: Option<usize>) -> (Vec<GpuMask>, Vec<&[revela_ajustes::Stroke]>, f32) {
+fn gpu_masks<'a>(edits: &'a Edits, maps: &[String], overlay: Option<usize>) -> (Vec<GpuMask>, Vec<Painted<'a>>, f32) {
     use revela_ajustes::Shape;
     let (mut out, mut brushes, mut shown) = (vec![], vec![], -1.0);
     for (i, m) in edits.masks.iter().enumerate().take(revela_ajustes::MAX_MASKS) {
@@ -157,7 +170,15 @@ fn gpu_masks(edits: &Edits, overlay: Option<usize>) -> (Vec<GpuMask>, Vec<&[reve
             }
             Shape::Brush { strokes } => {
                 g.kind = [2.0, 0.0, brushes.len() as f32, 0.0];
-                brushes.push(strokes.as_slice());
+                brushes.push((0, strokes.as_slice()));
+            }
+            Shape::Map { map, invert, strokes, .. } => {
+                let Some(layer) = maps.iter().position(|m| m == map) else { continue };
+                let painted = if strokes.is_empty() { -1.0 } else { brushes.len() as f32 };
+                g.kind = [3.0, *invert as u32 as f32, painted, layer as f32];
+                if !strokes.is_empty() {
+                    brushes.extend([(0, strokes.as_slice()), (1, strokes.as_slice())]);
+                }
             }
         }
         if let Some(l) = &m.luminance {
@@ -180,25 +201,25 @@ fn gpu_masks(edits: &Edits, overlay: Option<usize>) -> (Vec<GpuMask>, Vec<&[reve
     (out, brushes, shown)
 }
 
-/// How many brush pictures (8 bits) the renderer keeps painted, one per brush mask a photo may carry
-/// (our own design: at the brush's picture size they are a few megabytes each).
+/// How many brush pictures (8 bits) the renderer keeps painted, two per mask a photo may carry (our own design: at the brush's picture size they are a few megabytes each).
 const BRUSH_CACHE: usize = revela_ajustes::MAX_MASKS * 2;
 
 /// The brush pictures already painted, and the picture of all the strokes but the last of the
-/// brush that was painted last (so a stroke that grows is painted over it, not from the start).
+/// brush that was painted last (so a stroke that grows is painted over it, not from the start), one for
+/// each weight they are painted over.
 #[derive(Default)]
 struct BrushCache {
     uses: u64,
     /// (key, last use, weights 0 to 255)
-    pictures: Vec<(u64, u64, std::sync::Arc<Vec<u8>>)>,
-    base: Option<(u64, std::sync::Arc<Vec<f32>>)>,
+    pictures: Vec<(PaintedKey, u64, std::sync::Arc<Vec<u8>>)>,
+    base: [Option<(u64, std::sync::Arc<Vec<f32>>)>; 2],
 }
 
 /// The brushes' pictures as the card holds them: one layer for each brush mask, and which strokes each
 /// layer was painted from, so a layer is sent again only when its strokes change.
 struct BrushLayers {
     size: (u32, u32),
-    keys: Vec<Option<u64>>,
+    keys: Vec<Option<PaintedKey>>,
     texture: wgpu::Texture,
 }
 
@@ -206,12 +227,47 @@ struct BrushLayers {
 /// make the texture again.
 const LAYER_STEP: usize = 4;
 
+/// The maps on the card: their names, in the order of the layers of the texture.
+struct MapLayers {
+    ids: Vec<String>,
+    view: wgpu::TextureView,
+}
+
+/// A layer of `map` for each level of its texture: the map, then each half the size of the one before,
+/// a place the mean of the four it covers.
+fn map_levels(map: &revela_ajustes::Map, levels: u32) -> Vec<Vec<u8>> {
+    let mut out = vec![map.values.clone()];
+    let (mut w, mut h) = (map.width as usize, map.height as usize);
+    for _ in 1..levels {
+        let from = out.last().expect("the map");
+        let (sw, sh) = ((w / 2).max(1), (h / 2).max(1));
+        let at = |x: usize, y: usize| u32::from(from[y.min(h - 1) * w + x.min(w - 1)]);
+        let small = (0..sw * sh).map(|i| {
+            let (x, y) = (i % sw * 2, i / sw * 2);
+            ((at(x, y) + at(x + 1, y) + at(x, y + 1) + at(x + 1, y + 1) + 2) / 4) as u8
+        });
+        let small = small.collect();
+        out.push(small);
+        (w, h) = (sw, sh);
+    }
+    out
+}
+
 fn halves(v: [f32; 8]) -> [[f32; 4]; 2] {
     [[v[0], v[1], v[2], v[3]], [v[4], v[5], v[6], v[7]]]
 }
 
-/// The GPU and the develop pipeline. One per program, owned by the render thread.
-pub struct Renderer {
+/// The GPU and the develop pipeline, owned by the render thread.
+pub struct Renderer(Alone<Card>);
+
+impl std::ops::Deref for Renderer {
+    type Target = Card;
+    fn deref(&self) -> &Card {
+        &self.0
+    }
+}
+
+pub struct Card {
     device: wgpu::Device,
     queue: wgpu::Queue,
     pipeline: wgpu::ComputePipeline,
@@ -221,11 +277,15 @@ pub struct Renderer {
     /// The healing pass (see [`heal`]) and the copies of the photo it made.
     heal: wgpu::ComputePipeline,
     healed: std::sync::Mutex<Option<heal::Healed>>,
+    /// The first error of the card nobody has been told of yet (see [`Renderer::check`]).
+    wrong: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    lost: std::sync::Arc<std::sync::atomic::AtomicBool>,
     sampler: wgpu::Sampler,
     /// The brushes' pictures, painted again only when a stroke changes (see [`BrushCache`]), and the
     /// card's copy of them.
     brushes: std::sync::Mutex<BrushCache>,
     layers: std::sync::Mutex<Option<BrushLayers>>,
+    maps: std::sync::Mutex<MapLayers>,
     /// The paper proof's table on the card, when there is one, and the empty one the shader is given when
     /// there is none.
     proof: std::sync::Mutex<Option<proof::ProofGpu>>,
@@ -234,7 +294,7 @@ pub struct Renderer {
 
 /// A photo uploaded to the GPU: linear Rec. 2020, half floats.
 pub struct Source {
-    texture: wgpu::Texture,
+    texture: Alone<wgpu::Texture>,
     /// Tells this photo from another, for the copies the healing keeps.
     id: u64,
     /// Size of the stored pixels.
@@ -340,6 +400,13 @@ fn instance_descriptor() -> wgpu::InstanceDescriptor {
 
 impl Renderer {
     pub fn new() -> Result<Self, Error> {
+        let r = Renderer(Self::connect()?.into());
+        r.check()?;
+        Ok(r)
+    }
+
+    fn connect() -> Result<Card, Error> {
+        let _alone = alone();
         let instance = wgpu::Instance::new(instance_descriptor());
         let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
             .map_err(|e| Error::NoGpu(e.to_string()))?;
@@ -349,6 +416,17 @@ impl Renderer {
             ..Default::default()
         }))
             .map_err(|e| Error::NoGpu(e.to_string()))?;
+        #[cfg(any(test, feature = "test-end"))]
+        test_end::leave_before_the_driver();
+        // wgpu ends the thread at an error nobody takes; here it is kept for whoever asked for the work
+        let wrong = std::sync::Arc::new(std::sync::Mutex::new(None));
+        let kept = wrong.clone();
+        device.on_uncaptured_error(std::sync::Arc::new(move |e: wgpu::Error| {
+            kept.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(e.to_string());
+        }));
+        let lost = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let gone = lost.clone();
+        device.set_device_lost_callback(move |_, _| gone.store(true, std::sync::atomic::Ordering::Relaxed));
         let make = |source: String, label: &str| {
             let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some(label),
@@ -375,7 +453,24 @@ impl Renderer {
             ..Default::default()
         });
         let no_proof = proof::blank(&device);
-        Ok(Renderer { device, queue, pipeline, pipeline16, mip, heal, healed: Default::default(), sampler, brushes: Default::default(), layers: Default::default(), proof: Default::default(), no_proof })
+        let maps = MapLayers { ids: vec![], view: map_texture(&device, 1, 1, 1).create_view(&ARRAY) }.into();
+        Ok(Card { wrong, lost, maps, device, queue, pipeline, pipeline16, mip, heal, healed: Default::default(), sampler, brushes: Default::default(), layers: Default::default(), proof: Default::default(), no_proof })
+    }
+
+    /// The card is gone for this renderer: only a new one draws again.
+    pub(crate) fn lost(&self) -> bool {
+        self.lost.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Whether the card did all it was asked since the last time this was called: a full card, or anything it
+    /// refused, is an error here. What was being kept for the next picture may be the very thing that was not
+    /// made, and goes.
+    pub(crate) fn check(&self) -> Result<(), Error> {
+        let wrong = self.wrong.lock().unwrap_or_else(|e| e.into_inner()).take();
+        let Some(wrong) = wrong else { return Ok(()) };
+        *self.layers.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.healed.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        Err(Error::Gpu(wrong))
     }
 
     /// Uploads linear Rec. 2020 RGB (three f32 per pixel, row by row), with its mipmaps (each
@@ -409,7 +504,43 @@ impl Renderer {
         self.queue.submit([enc.finish()]);
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Source { texture, id, width, height, orientation, base_exposure: 0.0, scene: false, haze: haze_light(width, height, rgb), stats: Stats::measure(width, height, rgb), grey: small_grey(width, height, orientation, rgb) }
+        Source { texture: texture.into(), id, width, height, orientation, base_exposure: 0.0, scene: false, haze: haze_light(width, height, rgb), stats: Stats::measure(width, height, rgb), grey: small_grey(width, height, orientation, rgb) }
+    }
+
+    /// Gives the card the maps the masks of the photo name, all of one size, in place of those it had; on an
+    /// error it has none. A name is one map's for ever (the hash of its file): the same names again send
+    /// nothing. A mask whose map is not here does nothing.
+    pub fn set_maps(&self, maps: &[(String, std::sync::Arc<revela_ajustes::Map>)]) -> Result<(), Error> {
+        let size = maps.first().map_or((1, 1), |(_, m)| (m.width, m.height));
+        let mut held = self.maps.lock().unwrap_or_else(|e| e.into_inner());
+        if held.ids.iter().eq(maps.iter().map(|m| &m.0)) {
+            return Ok(());
+        }
+        let (w, h) = size;
+        // the ones before leave the card first
+        held.ids.clear();
+        held.view = map_texture(&self.device, 1, 1, 1).create_view(&ARRAY);
+        if maps.iter().any(|(_, m)| (m.width, m.height) != size || m.values.len() != w as usize * h as usize || m.values.is_empty()) {
+            return Err(Error::Gpu("the maps are not of one size".into()));
+        }
+        self.check()?;
+        let texture = map_texture(&self.device, w, h, maps.len().max(1) as u32);
+        self.check()?;
+        for (layer, (_, map)) in maps.iter().enumerate() {
+            for (level, bytes) in map_levels(map, texture.mip_level_count()).iter().enumerate() {
+                let (w, h) = ((w >> level).max(1), (h >> level).max(1));
+                self.queue.write_texture(
+                    wgpu::TexelCopyTextureInfo { texture: &texture, mip_level: level as u32, origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 }, aspect: wgpu::TextureAspect::All },
+                    bytes,
+                    wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w), rows_per_image: Some(h) },
+                    wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                );
+            }
+        }
+        let view = texture.create_view(&ARRAY);
+        self.check()?;
+        *held = MapLayers { ids: maps.iter().map(|m| m.0.clone()).collect(), view };
+        Ok(())
     }
 
     /// Develops the photo upright at `w` × `h` (see [`Source::fit`]) and reads it back: RGBA,
@@ -480,6 +611,7 @@ impl Renderer {
         let slice = readback.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
         self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| Error::Gpu(e.to_string()))?;
+        self.check()?;
         let data = slice.get_mapped_range().map_err(|e| Error::Gpu(e.to_string()))?;
         let at = |i: usize| half::f16::from_le_bytes([data[i * 2], data[i * 2 + 1]]).to_f32();
         Ok([at(0), at(1), at(2)])
@@ -487,8 +619,8 @@ impl Renderer {
 
     /// The weights of the brush strokes on a `w` × `h` picture, 8 bits, from the cache when they were
     /// painted already, or painted over the picture of the strokes before the last one.
-    fn brush_layer(&self, strokes: &[revela_ajustes::Stroke], w: u32, h: u32) -> (u64, std::sync::Arc<Vec<u8>>) {
-        let key = revela_ajustes::raster_key(strokes, w, h);
+    fn brush_layer(&self, (ground, strokes): Painted, w: u32, h: u32) -> (PaintedKey, std::sync::Arc<Vec<u8>>) {
+        let key = (ground, revela_ajustes::raster_key(strokes, w, h));
         let mut cache = self.brushes.lock().unwrap_or_else(|e| e.into_inner());
         cache.uses += 1;
         let used = cache.uses;
@@ -501,11 +633,11 @@ impl Renderer {
             None => (strokes, None),
         };
         let base_key = revela_ajustes::raster_key(rest, w, h);
-        let base = match &cache.base {
+        let base = match &cache.base[ground] {
             Some((k, b)) if *k == base_key => b.clone(),
             _ => {
-                let b = std::sync::Arc::new(revela_ajustes::raster(rest, w, h));
-                cache.base = Some((base_key, b.clone()));
+                let b = std::sync::Arc::new(revela_ajustes::raster_over(ground as f32, rest, w, h));
+                cache.base[ground] = Some((base_key, b.clone()));
                 b
             }
         };
@@ -525,7 +657,7 @@ impl Renderer {
 
     /// The card's copy of the brushes' pictures, with each layer made current (a layer is sent only when the
     /// strokes it holds are not the ones asked for), as a view over the array.
-    fn brush_view(&self, brushes: &[&[revela_ajustes::Stroke]], size: (u32, u32)) -> wgpu::TextureView {
+    fn brush_view(&self, brushes: &[Painted], size: (u32, u32)) -> wgpu::TextureView {
         let mut held = self.layers.lock().unwrap_or_else(|e| e.into_inner());
         let wanted = brushes.len().max(1);
         if held.as_ref().is_none_or(|l| l.size != size || l.keys.len() < wanted) {
@@ -544,7 +676,7 @@ impl Renderer {
         }
         let l = held.as_mut().expect("made above");
         for (slot, strokes) in brushes.iter().enumerate() {
-            let (key, bytes) = self.brush_layer(strokes, size.0, size.1);
+            let (key, bytes) = self.brush_layer(*strokes, size.0, size.1);
             if l.keys[slot] != Some(key) {
                 self.queue.write_texture(
                     wgpu::TexelCopyTextureInfo { texture: &l.texture, mip_level: 0, origin: wgpu::Origin3d { x: 0, y: 0, z: slot as u32 }, aspect: wgpu::TextureAspect::All },
@@ -588,7 +720,11 @@ impl Renderer {
         let intensity = intensity.clamp(0.0, 1.0);
         let (uw, uh) = src.upright();
         let geometry = revela_ajustes::Geometry::new(&edits.crop, edits.lens.distortion, uw, uh);
-        let (masks, brushes, shown) = gpu_masks(edits, overlay);
+        let (map_ids, map_view) = {
+            let held = self.maps.lock().unwrap_or_else(|e| e.into_inner());
+            (held.ids.clone(), held.view.clone())
+        };
+        let (masks, brushes, shown) = gpu_masks(edits, &map_ids, overlay);
         let proof = self.proof.lock().unwrap_or_else(|e| e.into_inner()).clone().filter(|_| screen);
         let params = Params { exposure: edits.exposure,
             orientation: src.orientation as u32,
@@ -661,6 +797,7 @@ impl Renderer {
                 wgpu::BindGroupEntry { binding: 5, resource: mask_buffer.as_entire_binding() },
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&brush_view) },
                 wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::TextureView(proof.as_ref().map_or(&self.no_proof, |p| &p.view)) },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&map_view) },
             ],
         });
         let row = (w * px).div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
@@ -689,6 +826,7 @@ impl Renderer {
         let slice = readback.slice(..);
         slice.map_async(wgpu::MapMode::Read, |_| {});
         self.device.poll(wgpu::PollType::wait_indefinitely()).map_err(|e| Error::Gpu(e.to_string()))?;
+        self.check()?;
         let data = slice.get_mapped_range().map_err(|e| Error::Gpu(e.to_string()))?;
         let mut pixels = Vec::with_capacity((w * h * px) as usize);
         for r in data.chunks(row as usize).take(h as usize) {
@@ -696,6 +834,32 @@ impl Renderer {
         }
         Ok(pixels)
     }
+}
+
+const ARRAY: wgpu::TextureViewDescriptor = wgpu::TextureViewDescriptor {
+    label: Some("maps"),
+    format: None,
+    dimension: Some(wgpu::TextureViewDimension::D2Array),
+    usage: None,
+    aspect: wgpu::TextureAspect::All,
+    base_mip_level: 0,
+    mip_level_count: None,
+    base_array_layer: 0,
+    array_layer_count: None,
+};
+
+/// An array of `layers` maps of one size, with all their mipmaps.
+fn map_texture(device: &wgpu::Device, width: u32, height: u32, layers: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("maps"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: layers },
+        mip_level_count: 32 - width.max(height).leading_zeros(),
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    })
 }
 
 /// How many blocks across the long side the colour picker averages (our own design: a block is
@@ -743,11 +907,88 @@ fn haze_light(width: u32, height: u32, rgb: &[f32]) -> [f32; 3] {
     [0, 1, 2].map(|j| ((s[j] / n) as f32).max(1e-3))
 }
 
+/// What a test does with no card: it fails, unless the environment says this machine has none on purpose;
+/// then it is skipped, and says so. An error of any other kind is a card that failed, and fails the test.
+#[cfg(test)]
+fn no_card(e: &Error) {
+    assert!(matches!(e, Error::NoGpu(_)), "not for want of a card: {e}");
+    assert!(std::env::var_os("REVELA_TESTS_WITHOUT_CARD").is_some(), "this test needs a card: {e}");
+    // not by `eprintln!`: what that says of a test that passes is not shown
+    let _ = std::io::Write::write_fmt(&mut std::io::stderr(), format_args!("skipped, this machine has no card: {e}\n"));
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_test_program_that_used_the_card_ends_before_the_driver_is_taken_down() {
+        crate::test_end::alone("tests::ends");
+    }
+
+    #[test]
+    #[ignore = "run by a_test_program_that_used_the_card_ends_before_the_driver_is_taken_down"]
+    fn ends() {
+        crate::test_end::abort_if_the_driver_is_taken_down();
+        if let Err(e) = super::Renderer::new() {
+            super::no_card(&e);
+            // nothing was loaded to be taken down
+            crate::test_end::leave_before_the_driver();
+        }
+    }
+
     use super::*;
 
-    /// The tests need a GPU; on a machine without one they say so and pass.
+    /// What NVIDIA's driver may spin at for ever (620.85.02): several connections made and closed at the same moment.
+    #[test]
+    fn many_connections_open_and_close_at_once() {
+        let Some(_) = renderer() else { return };
+        let (tx, rx) = std::sync::mpsc::channel();
+        for _ in 0..8 {
+            let tx = tx.clone();
+            std::thread::spawn(move || {
+                for _ in 0..3 {
+                    let r = Renderer::new().unwrap();
+                    let src = r.upload(64, 64, 1, &[0.2; 64 * 64 * 3]);
+                    r.develop(&src, &Edits::default(), 32, 32).unwrap();
+                }
+                tx.send(()).unwrap();
+            });
+        }
+        for _ in 0..8 {
+            rx.recv_timeout(std::time::Duration::from_secs(60)).expect("a connection made or closed within a minute");
+        }
+    }
+
+    /// While one is made or closed, the others wait; to draw, nobody does.
+    #[test]
+    fn a_connection_is_made_and_closed_alone() {
+        let Some(r) = renderer() else { return };
+        let src = r.upload(64, 64, 1, &[0.2; 64 * 64 * 3]);
+        let one = crate::alone();
+        let (tx, drawn) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            r.develop(&src, &Edits::default(), 32, 32).unwrap();
+            tx.send((r, src)).unwrap();
+        });
+        // far longer than a drawing takes
+        let (r, src) = drawn.recv_timeout(std::time::Duration::from_secs(30)).expect("drawing waits for nobody");
+        let (tx, made) = std::sync::mpsc::channel();
+        let makes = std::thread::spawn(move || {
+            let r = Renderer::new();
+            // told before it is closed, which waits too
+            tx.send(()).unwrap();
+            drop(r);
+        });
+        let closes = std::thread::spawn(move || drop(r));
+        let lets_the_photo_go = std::thread::spawn(move || drop(src));
+        // either takes far less with nobody in its way
+        std::thread::sleep(std::time::Duration::from_secs(2));
+        assert_eq!([made.try_recv().is_ok(), closes.is_finished(), lets_the_photo_go.is_finished()], [false; 3]);
+        drop(one);
+        for t in [makes, closes, lets_the_photo_go] {
+            t.join().unwrap();
+        }
+    }
+
     #[test]
     fn only_vulkan_is_asked_for() {
         assert_eq!(super::instance_descriptor().backends, wgpu::Backends::VULKAN);
@@ -757,7 +998,7 @@ mod tests {
         match Renderer::new() {
             Ok(r) => Some(r),
             Err(e) => {
-                eprintln!("skipped: {e}");
+                crate::no_card(&e);
                 None
             }
         }

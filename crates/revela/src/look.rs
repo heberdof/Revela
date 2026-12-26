@@ -71,8 +71,10 @@ pub const LIGHT_HIGH_CONTRAST: Palette = Palette {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Look {
     pub dark: bool,
-    /// 1.0, 1.25 or 1.5.
+    /// 1.0, 1.25 or 1.5 from the settings panel, or what the desktop asks for.
     pub text_scale: f64,
+    /// The settings panel says nothing of the text: its size is the desktop's.
+    pub text_of_desktop: bool,
     pub high_contrast: bool,
     pub reduce_motion: bool,
     /// How many times faster than usual, from 0.25 to 4.
@@ -86,6 +88,7 @@ impl Look {
         Self {
             dark,
             text_scale: 1.0,
+            text_of_desktop: true,
             high_contrast: false,
             reduce_motion: false,
             motion_speed: 1.0,
@@ -147,10 +150,9 @@ pub fn read(koema_dir: &Path, desktop_dark: bool) -> Look {
     {
         let a = file.accessibility;
         // the sizes the settings panel offers, and nothing else
-        look.text_scale = a
-            .text_scale
-            .filter(|s| [1.0, 1.25, 1.5].contains(s))
-            .unwrap_or(1.0);
+        let said = a.text_scale.filter(|s| [1.0, 1.25, 1.5].contains(s));
+        look.text_scale = said.unwrap_or(1.0);
+        look.text_of_desktop = said.is_none();
         look.high_contrast = a.high_contrast.unwrap_or(false);
         look.reduce_motion = a.reduce_motion.unwrap_or(false);
         look.motion_off = file.motion.level.as_deref() == Some("none");
@@ -347,6 +349,7 @@ mod tests {
         assert!(read(none.path(), true).dark);
         assert!(!read(none.path(), false).dark);
         assert_eq!(read(none.path(), false).text_scale, 1.0);
+        assert!(read(none.path(), false).text_of_desktop);
     }
 
     #[test]
@@ -360,7 +363,7 @@ mod tests {
         ]);
         let look = read(light.path(), true);
         assert!(!look.dark, "the theme wins over the desktop");
-        assert_eq!(look.text_scale, 1.5);
+        assert_eq!((look.text_scale, look.text_of_desktop), (1.5, false));
         assert!(look.high_contrast && look.reduce_motion && look.motion_off);
         assert_eq!(look.motion_speed, 2.0);
         assert_eq!(look.palette(), LIGHT_HIGH_CONTRAST);
@@ -375,7 +378,7 @@ mod tests {
         // values the panel does not offer are the defaults
         let odd = koema_dir(&[("appearance.toml", "[accessibility]\ntext_scale = 7.0\n[motion]\nspeed = 99.0\n")]);
         let look = read(odd.path(), true);
-        assert_eq!((look.text_scale, look.motion_speed), (1.0, 1.0));
+        assert_eq!((look.text_scale, look.text_of_desktop, look.motion_speed), (1.0, true, 1.0));
     }
 
     #[test]

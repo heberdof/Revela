@@ -2,12 +2,14 @@
 //! the person chose for the paper proof.
 
 use std::io::Write;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 use image::{ExtendedColorType, ImageEncoder};
 use revela_render::Exported;
 
 use crate::i18n::gettext;
+use crate::reason;
 pub use crate::proof::Output;
 use crate::proof::{Converted, Kind};
 
@@ -35,19 +37,90 @@ pub fn suggested_name(photo: &Path, format: Format) -> String {
     format!("{stem}-revela.{}", format.extension())
 }
 
-/// Where one photo of a batch export goes in `dir`: its suggested name, or `-2`, `-3`… before the
-/// extension when a file is there already or another photo of the same batch took the name (`foto.ARW`
-/// and `foto.jpg` both give `foto-revela.jpg`). Nothing is ever overwritten. `taken` holds the names
-/// given so far in this batch.
-pub fn batch_path(dir: &Path, photo: &Path, format: Format, taken: &mut std::collections::HashSet<PathBuf>) -> PathBuf {
-    let name = suggested_name(photo, format);
-    let stem = name.strip_suffix(&format!(".{}", format.extension())).unwrap_or(&name).to_owned();
-    let path = (1..)
-        .map(|n| dir.join(if n == 1 { name.clone() } else { format!("{stem}-{n}.{}", format.extension()) }))
-        .find(|p| !p.exists() && !taken.contains(p))
-        .expect("some name is free");
-    taken.insert(path.clone());
-    path
+/// The file to write a photo in before it has its name, the path of that file, and the name it will have: `wanted`, or
+/// `-2`, `-3`… before the extension when a file is there already (`foto.ARW` and `foto.jpg` both give
+/// `foto-revela.jpg`). Only with `replace` does a file that is there give way. While the temporary file of a name is
+/// there and whoever writes it alive, no other export takes that name, in this window or in another program. One whose
+/// writer is not alive goes first, unless `unseen`: there is somebody here whose lock is not seen.
+///
+/// The end `.part.tmp` is not to be changed back to `.tmp`: version 0.5.0 writes there without a lock, empties what it
+/// finds and looks at nothing before it gives the name, so the two would name each other's halves. What it left behind
+/// under that end holds no name and is not cleaned.
+fn reserve(wanted: &Path, replace: bool, unseen: bool) -> std::io::Result<(std::fs::File, PathBuf, PathBuf)> {
+    use std::io::ErrorKind::AlreadyExists;
+    // what was to be replaced may be gone by now, and its name taken by another export
+    let replace = replace && wanted.exists();
+    let mut not_ours = vec![];
+    for n in 1u32.. {
+        if not_ours.len() == TRIES {
+            break;
+        }
+        let mut target = wanted.to_owned();
+        if n > 1 && !replace {
+            let mut name = wanted.file_stem().unwrap_or_default().to_owned();
+            name.push(format!("-{n}"));
+            if let Some(e) = wanted.extension() {
+                name.push(".");
+                name.push(e);
+            }
+            target.set_file_name(name);
+        }
+        let mut tmp = target.clone().into_os_string();
+        tmp.push(if n > 1 && replace { format!(".{n}.part.tmp") } else { ".part.tmp".into() });
+        let tmp = PathBuf::from(tmp);
+        // also under a name that is taken, or it would stay there for good
+        if !unseen {
+            clear_abandoned(&tmp);
+        }
+        if !replace && target.exists() {
+            continue;
+        }
+        match std::fs::File::create_new(&tmp) {
+            // another took it for abandoned before it was locked, and it may be gone
+            Ok(file) if matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)) || !is_at(&file, &tmp) => not_ours.push(tmp),
+            // the one that had this name may have ended just before
+            Ok(_) if !replace && target.exists() => std::fs::remove_file(&tmp)?,
+            Ok(file) => return Ok((file, tmp, target)),
+            Err(e) if e.kind() == AlreadyExists => {}
+            Err(e) => return Err(e),
+        }
+    }
+    // a folder that does not give the same numbers to a file open and to its name: the files, all empty, are of this call.
+    // Should one be of another export, just begun, that one finds it gone and writes again
+    for tmp in not_ours.iter().filter(|tmp| tmp.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == 0)) {
+        let _ = std::fs::remove_file(tmp);
+    }
+    Err(std::io::ErrorKind::ResourceBusy.into())
+}
+
+/// How many times in a row a temporary file just made may not be there any more, before the folder is given up (our own
+/// design: more than the exports anybody runs at once).
+const TRIES: usize = 16;
+/// The same for one already written, which is a whole photo each time.
+const TRIES_WRITTEN: usize = 3;
+
+/// Takes away what an export cut in the middle left at `tmp`: nobody has it locked, as whoever writes one does.
+// shortcut: a disk that has no locks keeps what was left there, and its name goes to nobody; ask the person if that is ever in the way.
+fn clear_abandoned(tmp: &Path) {
+    // a pipe or a link there is not ours, and opening it could wait for ever
+    if !tmp.symlink_metadata().is_ok_and(|m| m.is_file()) {
+        return;
+    }
+    let Ok(file) = std::fs::File::options().write(true).open(tmp) else { return };
+    // the lock may be of one that has just been given its name, or taken away, with another in its place
+    if file.try_lock().is_ok() && is_at(&file, tmp) {
+        let _ = std::fs::remove_file(tmp);
+    }
+}
+
+/// True while `path` is that very file.
+fn is_at(file: &std::fs::File, path: &Path) -> bool {
+    #[cfg(test)]
+    if file.metadata().is_ok_and(|m| m.len() >= tests::NUMBERS_DIFFER.get()) {
+        return false;
+    }
+    let of = |m: std::io::Result<std::fs::Metadata>| m.ok().map(|m| (m.dev(), m.ino()));
+    of(file.metadata()).is_some_and(|f| of(path.symlink_metadata()) == Some(f))
 }
 
 /// What the export of many photos does, on its own thread.
@@ -60,26 +133,27 @@ pub struct Batch {
     pub color: Option<Output>,
 }
 
-/// How a batch ended: the photos written, the ones that failed with the reason, and whether it was
+/// How a batch ended: the photos written, those of them `without` a mask of theirs and which, the ones that
+/// failed with the reason, and whether it was
 /// cancelled before the last photo.
 #[derive(Debug, Default)]
 pub struct Report {
     pub exported: usize,
+    pub without: Vec<(PathBuf, String)>,
     pub failed: Vec<(PathBuf, String)>,
     pub cancelled: bool,
 }
 
-/// Exports the photos of `batch` one by one, each as `develop` gives it (the picture and the photo's
-/// EXIF). A photo that fails is noted and the others go on; `cancel` is looked at before each photo, so
-/// the files already written stay and none is left half done. `at(i)` is told when photo `i` starts.
+/// Exports the photos of `batch` one by one, each as `develop` gives it (the picture, the photo's
+/// EXIF, and what is said of a mask left out). A photo that fails is noted and the others go on; `cancel` is looked at before each photo and
+/// before its file is written, so the files already written stay and none is left half done. `at(i)` is told when photo `i` starts.
 pub fn run_batch(
     batch: &Batch,
     cancel: &std::sync::atomic::AtomicBool,
-    mut develop: impl FnMut(&Path) -> Result<(Exported, Option<Vec<u8>>), String>,
+    mut develop: impl FnMut(&Path) -> Result<Out, String>,
     mut at: impl FnMut(usize),
 ) -> Report {
     let mut report = Report::default();
-    let mut taken = std::collections::HashSet::new();
     for (i, photo) in batch.photos.iter().enumerate() {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             report.cancelled = true;
@@ -87,37 +161,56 @@ pub fn run_batch(
         }
         at(i);
         // the name is chosen once the photo is developed, so a failed photo takes none
-        let done = develop(photo).and_then(|(picture, exif)| {
-            let target = batch_path(&batch.dir, photo, batch.format, &mut taken);
-            write(&target, &picture, batch.format, exif.as_deref(), batch.keep_gps, batch.color.as_ref())
+        let done = develop(photo).and_then(|(picture, exif, without)| {
+            write_unless(cancel, &batch.dir.join(suggested_name(photo, batch.format)), false, &picture, batch.format, exif.as_deref(), batch.keep_gps, batch.color.as_ref())?;
+            Ok(without)
         });
+        if done.is_err() && cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            report.cancelled = true;
+            break;
+        }
         match done {
-            Ok(()) => report.exported += 1,
+            Ok(without) => {
+                report.exported += 1;
+                report.without.extend(without.map(|what| (photo.clone(), what)));
+            }
             Err(e) => report.failed.push((photo.clone(), e)),
         }
     }
     report
 }
 
+/// A photo developed for a file: the picture, the photo's EXIF, and, when a mask of its edits could not be
+/// applied, what the person is told.
+type Out = (Exported, Option<Vec<u8>>, Option<String>);
+
 /// Develops one photo of a batch on `worker`, with the edits saved for it (none: as it is).
-pub fn develop(worker: &revela_render::Worker, data: &Path, long_edge: Option<u32>, path: &Path) -> Result<(Exported, Option<Vec<u8>>), String> {
-    let edits = revela_ajustes::EditsFile::new(path, data).load().map_err(|e| e.to_string())?.unwrap_or_default();
+pub fn develop(worker: &revela_render::Worker, data: &Path, long_edge: Option<u32>, path: &Path) -> Result<Out, String> {
+    let file = revela_ajustes::EditsFile::new(path, data);
+    let edits = file.load().map_err(|e| reason::of_the_edits(&e))?.unwrap_or_default();
     // the camera's lens correction is part of how the file is opened
-    let photo = revela_abrir::open_with(path, edits.lens.camera).map_err(|e| e.to_string())?;
+    let photo = crate::read_photo(path, edits.lens.camera).map_err(|e| reason::of_a_photo(&e))?;
     let scene = photo.kind == revela_abrir::Kind::Raw;
+    // a mask whose map cannot be had does nothing here, as in the window, and it is told
+    let moved = photo.points_moved();
+    let maps = crate::found::maps_for(&crate::found::maps_of(&file, &edits, photo.upright(), moved), &edits, moved);
+    let without = crate::found::left_out(&edits, &maps, moved);
     worker.set_photo(photo.width, photo.height, photo.orientation, photo.base_exposure, scene, photo.rgb);
-    let picture = worker.export(edits, long_edge).recv().map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
-    Ok((picture, photo.exif))
+    worker.set_maps(maps);
+    let picture = worker.export(edits, long_edge).recv().map_err(reason::technical)?.map_err(|e| crate::card_failed(&e))?;
+    Ok((picture, photo.exif, without))
 }
 
-/// Encodes and writes the file whole (a temporary file, then renamed over), so a failure
-/// leaves no half-written photo.
+/// Encodes and writes the file whole (a temporary file of its own, then renamed), so a failure leaves no half-written
+/// photo; gives the name it has, which is another when a file is at `path` and `replace` is not set (see [`reserve`]).
 /// `exif` is the source photo's EXIF block; it goes out rewritten (see `revela_abrir::exif`),
 /// with the GPS only when `keep_gps`. A block that cannot be rewritten is left out.
 // shortcut: the TIFF encoder of the image crate takes no EXIF, so a TIFF export has none; write the tag in the TIFF ourselves when people ask for it.
 /// `color`: the profile to convert the colours to and to write in the file (`None`: sRGB). A CMYK
 /// profile goes in a TIFF only.
-pub fn write(path: &Path, picture: &Exported, format: Format, exif: Option<&[u8]>, keep_gps: bool, color: Option<&Output>) -> Result<(), String> {
+/// Nothing is written once `cancel` is set.
+#[allow(clippy::too_many_arguments)] // what is written, where and how, each used once
+pub fn write_unless(cancel: &std::sync::atomic::AtomicBool, path: &Path, replace: bool, picture: &Exported, format: Format, exif: Option<&[u8]>, keep_gps: bool, color: Option<&Output>) -> Result<PathBuf, String> {
     let (w, h) = (picture.width, picture.height);
     if color.is_some_and(|c| c.profile.kind == Kind::Cmyk) && !matches!(format, Format::Tiff { .. }) {
         return Err(cmyk_needs_tiff());
@@ -134,7 +227,7 @@ pub fn write(path: &Path, picture: &Exported, format: Format, exif: Option<&[u8]
     }
     let icc = match icc {
         Some(i) => i,
-        None => moxcms::ColorProfile::new_srgb().encode().map_err(|e| e.to_string())?,
+        None => moxcms::ColorProfile::new_srgb().encode().map_err(reason::technical)?,
     };
     let rgb8: Vec<u8> = rgb16.iter().map(|&v| ((v as u32 + 128) / 257) as u8).collect();
     let bytes16: Vec<u8> = rgb16.iter().flat_map(|v| v.to_ne_bytes()).collect();
@@ -176,21 +269,53 @@ pub fn write(path: &Path, picture: &Exported, format: Format, exif: Option<&[u8]
         }
         },
     };
-    r.map_err(|e| e.to_string())?;
+    r.map_err(reason::technical)?;
 
-    let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let tmp = PathBuf::from(tmp);
-    let result = (|| {
-        let mut f = std::fs::File::create(&tmp)?;
-        f.write_all(&out)?;
-        f.sync_all()?;
-        std::fs::rename(&tmp, path)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
+    // as in `reserve`: with the very bytes of this photo in it, it is of this call
+    let clear = |lost: &[PathBuf]| {
+        for tmp in lost.iter().filter(|tmp| tmp.symlink_metadata().is_ok_and(|m| m.is_file()) && std::fs::read(tmp).is_ok_and(|b| b == out)) {
+            let _ = std::fs::remove_file(tmp);
+        }
+    };
+    let mut lost = vec![];
+    loop {
+        // before a name is taken, or its temporary file would stay
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) {
+            clear(&lost);
+            return Err(gettext("Exportação cancelada"));
+        }
+        let (mut f, tmp, target) = reserve(path, replace, !lost.is_empty()).map_err(|e| reason::of_the_system(&e))?;
+        let mut taken = false;
+        let result = f.write_all(&out).and_then(|()| f.sync_all()).and_then(|()| {
+            #[cfg(test)]
+            tests::BEFORE_THE_NAME.with_borrow_mut(|f| f.take().map_or((), |f| f()));
+            // another program may have put a file of this name there meanwhile
+            taken = target.exists() && !(replace && target == path);
+            // or, where no lock of ours is seen, one of its own in the place of the temporary file
+            let ours = is_at(&f, &tmp);
+            if !ours {
+                lost.push(tmp.clone());
+                if lost.len() == TRIES_WRITTEN {
+                    clear(&lost);
+                    taken = false;
+                    return Err(std::io::ErrorKind::ResourceBusy.into());
+                }
+            }
+            taken |= !ours;
+            if taken { Ok(()) } else { std::fs::rename(&tmp, &target) }
+        });
+        if (result.is_err() || taken) && is_at(&f, &tmp) {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        if !taken {
+            return result.map(|()| target).map_err(|e| reason::of_the_system(&e));
+        }
     }
-    result.map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+pub fn write(path: &Path, replace: bool, picture: &Exported, format: Format, exif: Option<&[u8]>, keep_gps: bool, color: Option<&Output>) -> Result<PathBuf, String> {
+    write_unless(&Default::default(), path, replace, picture, format, exif, keep_gps, color)
 }
 
 /// Why a CMYK profile cannot go to a JPEG or a PNG.
@@ -253,17 +378,159 @@ mod tests {
     use super::*;
     use crate::proof::Kind;
 
+    thread_local! {
+        /// Run once, with the next photo of this thread written and not yet given its name.
+        pub static BEFORE_THE_NAME: std::cell::RefCell<Option<Box<dyn FnOnce()>>> = const { std::cell::RefCell::new(None) };
+        /// A folder that gives a file of this length or more one number when it is open and another by its name.
+        pub static NUMBERS_DIFFER: std::cell::Cell<u64> = const { std::cell::Cell::new(u64::MAX) };
+    }
+
+    /// The file of an export that is at it for as long as this is kept, and is abandoned after.
+    fn writing(tmp: &Path) -> std::fs::File {
+        let f = std::fs::File::create_new(tmp).unwrap();
+        f.try_lock().unwrap();
+        (&f).write_all(b"half").unwrap();
+        f
+    }
+
     #[test]
-    fn a_batch_never_overwrites_and_never_gives_one_name_twice() {
+    fn a_file_that_is_there_or_being_written_keeps_its_name() {
         let d = tempfile::tempdir().unwrap();
-        std::fs::write(d.path().join("a-revela.jpg"), b"old").unwrap();
-        let mut taken = std::collections::HashSet::new();
-        let names: Vec<_> = ["x/a.ARW", "y/a.jpg", "b.png", "x/a.dng"]
-            .iter()
-            .map(|p| batch_path(d.path(), Path::new(p), Format::Jpeg(92), &mut taken).file_name().unwrap().to_string_lossy().into_owned())
-            .collect();
-        assert_eq!(names, ["a-revela-2.jpg", "a-revela-3.jpg", "b-revela.jpg", "a-revela-4.jpg"]);
-        assert_eq!(std::fs::read(d.path().join("a-revela.jpg")).unwrap(), b"old");
+        let at = |n: &str| d.path().join(n);
+        let out = |name: &str, replace| write(&at(name), replace, &picture(), Format::Png { sixteen: false }, None, false, None).unwrap();
+        std::fs::write(at("a.png"), b"old").unwrap();
+        // another export is writing this one now
+        let two = writing(&at("a-2.png.part.tmp"));
+        assert_eq!([out("a.png", false), out("a.png", false), out("b", false), out("b", false)], ["a-3.png", "a-4.png", "b", "b-2"].map(at));
+        assert_eq!((std::fs::read(at("a.png")).unwrap(), std::fs::read(at("a-2.png.part.tmp")).unwrap()), (b"old".to_vec(), b"half".to_vec()));
+        // the person said it may be replaced; so did another export, which is at it
+        let one = writing(&at("a.png.part.tmp"));
+        assert_eq!(out("a.png", true), at("a.png"));
+        assert!(image::open(at("a.png")).is_ok() && std::fs::read(at("a.png.part.tmp")).unwrap() == b"half");
+        // it is gone meanwhile, and another export is writing one of the name
+        std::fs::remove_file(at("a.png")).unwrap();
+        assert_eq!(out("a.png", true), at("a-5.png"));
+        // however old they look, by a clock that is wrong
+        for n in ["a.png.part.tmp", "a-2.png.part.tmp"] {
+            std::fs::File::options().write(true).open(at(n)).unwrap().set_modified(std::time::SystemTime::UNIX_EPOCH).unwrap();
+        }
+        assert_eq!(out("a.png", false), at("a-6.png"));
+        // whoever was writing them is gone, and just now
+        drop((one, two));
+        for n in ["a.png.part.tmp", "a-2.png.part.tmp"] {
+            std::fs::File::options().write(true).open(at(n)).unwrap().set_modified(std::time::SystemTime::now()).unwrap();
+        }
+        assert_eq!([out("a.png", false), out("a.png", false)], ["a.png", "a-2.png"].map(at));
+        assert!(files_in(d.path()).iter().all(|n| !n.ends_with(".tmp")));
+        // one left where the name is taken goes too
+        std::fs::write(at("a.png.part.tmp"), b"half").unwrap();
+        assert_eq!(out("a.png", false), at("a-7.png"));
+        assert!(!at("a.png.part.tmp").exists());
+        // what is not a file is not opened, nor waited for
+        let pipe = at("p.png.part.tmp");
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        assert_eq!(out("p.png", false), at("p-2.png"));
+        assert!(pipe.symlink_metadata().is_ok());
+    }
+
+    /// Another program puts a file of that name there while the photo is written.
+    #[test]
+    fn a_file_that_comes_while_the_photo_is_written_stays() {
+        let d = tempfile::tempdir().unwrap();
+        let (path, other) = (d.path().join("a.png"), d.path().join("b.png"));
+        let out = |path: &Path, replace| write(path, replace, &picture(), Format::Png { sixteen: false }, None, false, None).unwrap();
+        let comes = |path: &Path| {
+            let path = path.to_owned();
+            BEFORE_THE_NAME.set(Some(Box::new(move || std::fs::write(path, b"theirs").unwrap())));
+        };
+        comes(&path);
+        let went = out(&path, false);
+        assert_eq!(std::fs::read(&path).unwrap(), b"theirs");
+        assert!(went == d.path().join("a-2.png") && image::open(&went).is_ok());
+        // the person said that this one may be replaced
+        std::fs::write(&other, b"old").unwrap();
+        comes(&other);
+        assert_eq!(out(&other, true), other);
+        assert!(image::open(&other).is_ok());
+        // cancelled before the other name is taken: nothing of this photo stays, not even a temporary file
+        let there = files_in(d.path());
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (c, path) = (cancel.clone(), d.path().join("c.png"));
+        BEFORE_THE_NAME.set(Some(Box::new({ let path = path.clone(); move || { c.store(true, std::sync::atomic::Ordering::Relaxed); std::fs::write(path, b"theirs").unwrap() } })));
+        assert!(write_unless(&cancel, &path, false, &picture(), Format::Png { sixteen: false }, None, false, None).is_err());
+        assert!(write_unless(&cancel, &d.path().join("d.png"), false, &picture(), Format::Png { sixteen: false }, None, false, None).is_err());
+        assert_eq!(files_in(d.path()).len(), there.len() + 1, "{:?}", files_in(d.path()));
+        assert_eq!(files_in(d.path()), ["a-2.png", "a.png", "b.png", "c.png"]);
+    }
+
+    /// One that locks nothing, or in another computer where the lock is not seen, takes the temporary file for its own.
+    #[test]
+    fn a_temporary_file_that_another_put_in_the_place_of_ours_is_neither_named_nor_deleted() {
+        let d = tempfile::tempdir().unwrap();
+        let at = |name: &str| d.path().join(name);
+        let out = |name: &str, replace| write(&at(name), replace, &picture(), Format::Png { sixteen: false }, None, false, None).unwrap();
+        let comes = |name: &str| {
+            let tmp = at(name);
+            BEFORE_THE_NAME.set(Some(Box::new(move || {
+                std::fs::remove_file(&tmp).unwrap();
+                std::fs::write(&tmp, b"theirs, half").unwrap();
+            })));
+        };
+        comes("a.png.part.tmp");
+        let went = out("a.png", false);
+        assert!(!at("a.png").exists(), "half a photo of another under the name");
+        assert!(went == at("a-2.png") && image::open(&went).is_ok());
+        assert_eq!(std::fs::read(at("a.png.part.tmp")).unwrap(), b"theirs, half");
+        std::fs::write(at("b.png"), b"old").unwrap();
+        comes("b.png.part.tmp");
+        assert_eq!(out("b.png", true), at("b.png"));
+        assert!(image::open(at("b.png")).is_ok());
+        assert_eq!(std::fs::read(at("b.png.part.tmp")).unwrap(), b"theirs, half");
+        // only taken away
+        let tmp = at("c.png.part.tmp");
+        BEFORE_THE_NAME.set(Some(Box::new(move || std::fs::remove_file(tmp).unwrap())));
+        assert_eq!(out("c.png", false), at("c.png"));
+        assert!(image::open(at("c.png")).is_ok());
+        assert_eq!(files_in(d.path()), ["a-2.png", "a.png.part.tmp", "b.png", "b.png.part.tmp", "c.png"]);
+    }
+
+    #[test]
+    fn a_folder_where_no_file_is_the_one_just_made_is_given_up() {
+        let d = tempfile::tempdir().unwrap();
+        let out = |replace| write(&d.path().join("a.png"), replace, &picture(), Format::Png { sixteen: false }, None, false, None);
+        std::fs::write(d.path().join("a.png"), b"old").unwrap();
+        // from the start, or once something is written
+        for (replace, from) in [(false, 0), (true, 0), (false, 1), (true, 1)] {
+            NUMBERS_DIFFER.set(from);
+            assert_eq!(out(replace).unwrap_err(), "Outra exportação está gravando neste mesmo lugar. Tente de novo em instantes.");
+            assert_eq!(files_in(d.path()), ["a.png"], "nothing is left behind");
+            NUMBERS_DIFFER.set(u64::MAX);
+        }
+        assert_eq!(std::fs::read(d.path().join("a.png")).unwrap(), b"old");
+    }
+
+    /// The version published before this one: it calls its temporary file by the name and `.tmp`, empties what is there, locks
+    /// nothing and looks at nothing before it gives the name.
+    #[test]
+    fn an_export_of_the_published_version_and_ours_do_not_touch_each_others_temporary_files() {
+        for replace in [false, true] {
+            for before in [true, false] {
+                let d = tempfile::tempdir().unwrap();
+                let (path, tmp) = (d.path().join("a.png"), d.path().join("a.png.tmp"));
+                if replace {
+                    std::fs::write(&path, b"old").unwrap();
+                }
+                let t = tmp.clone();
+                let begins = move || std::fs::File::create(t).unwrap().write_all(b"theirs, half").unwrap();
+                if before { begins() } else { BEFORE_THE_NAME.set(Some(Box::new(begins))) }
+                let went = write(&path, replace, &picture(), Format::Png { sixteen: false }, None, false, None).unwrap();
+                let whole = std::fs::read(&path).is_ok_and(|b| image::load_from_memory(&b).is_ok());
+                let said = format!("replace: {replace}, theirs first: {before}");
+                assert!(went == path && whole, "{said}: ours is whole");
+                assert_eq!(std::fs::read(&tmp).ok().as_deref(), Some(b"theirs, half".as_slice()), "{said}: theirs is left alone");
+                assert_eq!(files_in(d.path()), ["a.png", "a.png.tmp"], "{said}");
+            }
+        }
     }
 
     fn picture() -> Exported {
@@ -272,11 +539,27 @@ mod tests {
     }
 
     #[test]
+    fn a_link_left_at_the_temporary_name_is_not_written_through() {
+        let d = tempfile::tempdir().unwrap();
+        let other = d.path().join("other");
+        std::fs::write(&other, "not ours").unwrap();
+        std::os::unix::fs::symlink(&other, d.path().join("x.png.part.tmp")).unwrap();
+        let photo = write(&d.path().join("x.png"), false, &picture(), Format::Png { sixteen: false }, None, false, None).unwrap();
+        assert_eq!(std::fs::read(&other).unwrap(), b"not ours");
+        assert!(!photo.symlink_metadata().unwrap().is_symlink() && image::open(&photo).is_ok());
+        // the index and the pictures of the Library
+        std::os::unix::fs::symlink(&other, d.path().join(".i.txt.tmp")).unwrap();
+        crate::library::write_whole(&d.path().join("i.txt"), b"index").unwrap();
+        assert_eq!(std::fs::read(&other).unwrap(), b"not ours");
+        assert_eq!(std::fs::read(d.path().join("i.txt")).unwrap(), b"index");
+    }
+
+    #[test]
     fn each_format_writes_a_file_that_reads_back() {
         let d = tempfile::tempdir().unwrap();
         for f in [Format::Jpeg(95), Format::Png { sixteen: true }, Format::Png { sixteen: false }, Format::Tiff { sixteen: true }, Format::Tiff { sixteen: false }] {
             let p = d.path().join(format!("x-{f:?}.{}", f.extension()));
-            write(&p, &picture(), f, None, false, None).unwrap();
+            write(&p, false, &picture(), f, None, false, None).unwrap();
             let back = image::open(&p).unwrap().into_rgb16();
             assert_eq!(back.dimensions(), (2, 1), "{f:?}");
             let red = back.get_pixel(1, 0);
@@ -310,8 +593,8 @@ mod tests {
         let out = paper();
         for f in [Format::Jpeg(95), Format::Png { sixteen: true }, Format::Png { sixteen: false }, Format::Tiff { sixteen: true }, Format::Tiff { sixteen: false }] {
             let (plain, proofed) = (d.path().join(format!("a-{f:?}.{}", f.extension())), d.path().join(format!("b-{f:?}.{}", f.extension())));
-            write(&plain, &picture(), f, None, false, None).unwrap();
-            write(&proofed, &picture(), f, None, false, Some(&out)).unwrap();
+            write(&plain, false, &picture(), f, None, false, None).unwrap();
+            write(&proofed, false, &picture(), f, None, false, Some(&out)).unwrap();
             assert_eq!(profile_of(&proofed).as_deref(), Some(&out.profile.bytes[..]), "{f:?}: the file carries the chosen profile");
             assert_ne!(profile_of(&plain).as_deref(), Some(&out.profile.bytes[..]), "{f:?}: sRGB stays the default");
             let (a, b) = (image::open(&plain).unwrap().into_rgb16(), image::open(&proofed).unwrap().into_rgb16());
@@ -327,7 +610,7 @@ mod tests {
         let out = Output { profile: crate::proof::Loaded { bytes: link, name: "tintas".into(), kind: Kind::Cmyk }, intent: crate::proof::Intent::Relative };
         for f in [Format::Jpeg(90), Format::Png { sixteen: true }, Format::Png { sixteen: false }] {
             let p = d.path().join(format!("c.{}", f.extension()));
-            let e = write(&p, &picture(), f, None, false, Some(&out)).unwrap_err();
+            let e = write(&p, false, &picture(), f, None, false, Some(&out)).unwrap_err();
             assert!(e.contains("TIFF"), "{f:?}: {e}");
             assert!(!p.exists(), "nothing is written");
         }
@@ -377,7 +660,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         for sixteen in [false, true] {
             let p = d.path().join(format!("cmyk-{sixteen}.tif"));
-            write(&p, &picture(), Format::Tiff { sixteen }, None, false, Some(&out)).unwrap();
+            write(&p, false, &picture(), Format::Tiff { sixteen }, None, false, Some(&out)).unwrap();
             let t = std::fs::read(&p).unwrap();
             let tags = tiff_tags(&t);
             assert_eq!((tags[&277].2, tags[&262].2), (4, 5));
@@ -404,7 +687,7 @@ mod tests {
         let d = tempfile::tempdir().unwrap();
         for (f, keep) in [(Format::Jpeg(90), false), (Format::Jpeg(90), true), (Format::Png { sixteen: false }, false), (Format::Png { sixteen: true }, true)] {
             let p = d.path().join(format!("e-{f:?}-{keep}.{}", f.extension()));
-            write(&p, &picture(), f, Some(&x), keep, None).unwrap();
+            write(&p, false, &picture(), f, Some(&x), keep, None).unwrap();
             let mut dec = image::ImageReader::open(&p).unwrap().with_guessed_format().unwrap().into_decoder().unwrap();
             let block = dec.exif_metadata().unwrap().expect("EXIF written");
             assert_eq!(dec.orientation().unwrap().to_exif(), 1, "{f:?}");
@@ -414,15 +697,15 @@ mod tests {
         }
         // A broken block exports without EXIF.
         let p = d.path().join("broken.jpg");
-        write(&p, &picture(), Format::Jpeg(90), Some(b"nonsense"), true, None).unwrap();
+        write(&p, false, &picture(), Format::Jpeg(90), Some(b"nonsense"), true, None).unwrap();
         let mut dec = image::ImageReader::open(&p).unwrap().with_guessed_format().unwrap().into_decoder().unwrap();
         assert!(dec.exif_metadata().unwrap().is_none());
     }
 
     /// A small photo as the batch's stand-in for the GPU: the file read back as the picture.
-    fn read_back(path: &Path) -> Result<(Exported, Option<Vec<u8>>), String> {
+    fn read_back(path: &Path) -> Result<Out, String> {
         let img = image::open(path).map_err(|e| e.to_string())?.into_rgba16();
-        Ok((Exported { width: img.width(), height: img.height(), pixels: img.into_raw() }, None))
+        Ok((Exported { width: img.width(), height: img.height(), pixels: img.into_raw() }, None, None))
     }
 
     /// 100 photos, `a.jpg` and `a.png` among them from two folders, and a file already in the target.
@@ -468,6 +751,47 @@ mod tests {
     }
 
     #[test]
+    fn exports_at_once_to_one_folder_lose_no_photo_and_show_none_half_written() {
+        let d = tempfile::tempdir().unwrap();
+        let b = batch(d.path(), hundred(d.path()));
+        std::fs::write(b.dir.join("a-revela.jpg"), b"mine").unwrap();
+        let (ended, start) = (std::sync::atomic::AtomicBool::new(false), std::sync::Barrier::new(3));
+        let half = std::thread::scope(|s| {
+            let look = s.spawn(|| {
+                let mut half = std::collections::BTreeSet::new();
+                while !ended.load(std::sync::atomic::Ordering::Relaxed) {
+                    half.extend(files_in(&b.dir).into_iter().filter(|n| n != "a-revela.jpg" && !n.ends_with(".tmp") && image::open(b.dir.join(n)).is_err()));
+                }
+                half
+            });
+            let exports = [(); 3].map(|()| {
+                s.spawn(|| {
+                    start.wait();
+                    run_batch(&b, &std::sync::atomic::AtomicBool::new(false), read_back, |_| {})
+                })
+            });
+            let said = exports.map(|e| e.join().unwrap());
+            ended.store(true, std::sync::atomic::Ordering::Relaxed);
+            for r in said {
+                assert_eq!((r.exported, r.failed), (100, vec![]));
+            }
+            look.join().unwrap()
+        });
+        assert!(half.is_empty(), "half written for a moment: {half:?}");
+        assert_eq!(files_in(&b.dir).len(), 301, "every photo of the three, and the file that was there");
+        assert_eq!(std::fs::read(b.dir.join("a-revela.jpg")).unwrap(), b"mine");
+        assert!(files_in(&b.dir).iter().all(|n| !n.ends_with(".tmp")));
+    }
+
+    #[test]
+    fn a_photo_out_without_a_mask_of_its_own_counts_as_exported_and_is_in_the_list() {
+        let d = tempfile::tempdir().unwrap();
+        let b = batch(d.path(), hundred(d.path()).into_iter().take(3).collect());
+        let r = run_batch(&b, &std::sync::atomic::AtomicBool::new(false), |p| read_back(p).map(|(picture, exif, _)| (picture, exif, (p == b.photos[1]).then(|| "Céu".into()))), |_| {});
+        assert_eq!((r.exported, r.failed.len(), r.without), (3, 0, vec![(b.photos[1].clone(), "Céu".into())]));
+    }
+
+    #[test]
     fn cancelling_in_the_middle_leaves_only_whole_files() {
         let d = tempfile::tempdir().unwrap();
         let b = batch(d.path(), hundred(d.path()));
@@ -480,9 +804,10 @@ mod tests {
             }
             read_back(p)
         }, |_| {});
-        assert_eq!((r.exported, r.cancelled), (10, true));
+        // the tenth was being developed: it is not written
+        assert_eq!((r.exported, r.cancelled), (9, true));
         let names = files_in(&b.dir);
-        assert_eq!(names.len(), 10);
+        assert_eq!(names.len(), 9);
         for n in names {
             assert_eq!(image::open(b.dir.join(&n)).unwrap().width(), 8, "{n}");
         }
