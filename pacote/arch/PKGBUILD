@@ -48,7 +48,7 @@ options=(!debug !lto)
 # subject.bin, the network of the Subject mask, is too large for the source: it is attached to each release after 0.5.0
 source=("Revela-$pkgver.tar.gz::https://github.com/heberdof/Revela/archive/refs/tags/v$pkgver.tar.gz"
         "Revela-$pkgver-subject.bin::https://github.com/heberdof/Revela/releases/download/v$pkgver/subject.bin")
-sha256sums=('SUM-OF-THE-SOURCE-OF-v0.7.0-GOES-HERE-ONCE-ITS-TAG-IS-PUBLIC'
+sha256sums=('749e74ca5fb843db58965d779a549c2e4ceeacb823edde94e693290a35ad87b6'
             'b9dca8bf46b46fe756f7d7e001ca2af348ef1ecced034ab0b411e3046d070a83')
 
 prepare() {
