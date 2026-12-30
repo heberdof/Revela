@@ -35,10 +35,19 @@ const STRETCH: (f32, f32) = (0.1, 0.6);
 type Small = Vec<f32>;
 
 /// The weights (0 to 255) of `answer`, a plane of `from` (width, height), over the photo `rgba` of `size`.
-pub fn follow(edge: Edge, answer: &[f32], from: (usize, usize), rgba: &[u8], size: (usize, usize)) -> Vec<u8> {
+pub fn follow(
+    edge: Edge,
+    answer: &[f32],
+    from: (usize, usize),
+    rgba: &[u8],
+    size: (usize, usize),
+) -> Vec<u8> {
     let (w, h) = size;
     let k = (WORK as f32 / w.max(h) as f32).min(1.0);
-    let small = (((w as f32 * k).round() as usize).max(1), ((h as f32 * k).round() as usize).max(1));
+    let small = (
+        ((w as f32 * k).round() as usize).max(1),
+        ((h as f32 * k).round() as usize).max(1),
+    );
     let guide = reduced(rgba, size, small);
     let part = if edge == Edge::Branches { REACH } else { REACH_HAIR };
     let reach = ((part * small.0.max(small.1) as f32).round() as usize).max(1);
@@ -66,8 +75,16 @@ pub fn follow(edge: Edge, answer: &[f32], from: (usize, usize), rgba: &[u8], siz
                     let y = part * rows + y;
                     let (y0, y1, fy) = between(y, h, small.1);
                     // the four planes at this height, then along the row
-                    let at: [Small; 4] = std::array::from_fn(|c| (0..small.0).map(|x| last[c][y0 * small.0 + x] * (1.0 - fy) + last[c][y1 * small.0 + x] * fy).collect());
-                    for (x, (o, px)) in row.iter_mut().zip(rgba[y * w * 4..].as_chunks::<4>().0).enumerate() {
+                    let at: [Small; 4] = std::array::from_fn(|c| {
+                        (0..small.0)
+                            .map(|x| last[c][y0 * small.0 + x] * (1.0 - fy) + last[c][y1 * small.0 + x] * fy)
+                            .collect()
+                    });
+                    for (x, (o, px)) in row
+                        .iter_mut()
+                        .zip(rgba[y * w * 4..].as_chunks::<4>().0)
+                        .enumerate()
+                    {
                         let (x0, x1, fx) = between(x, w, small.0);
                         let line = |c: usize| at[c][x0] * (1.0 - fx) + at[c][x1] * fx;
                         let v = line(3) + (0..3).map(|c| line(c) * f32::from(px[c]) / 255.0).sum::<f32>();
@@ -98,7 +115,11 @@ fn reduced(rgba: &[u8], (w, h): (usize, usize), to: (usize, usize)) -> [Small; 3
             }
         }
     }
-    std::array::from_fn(|c| sums.iter().map(|s| s[c] as f32 / (s[3].max(1) as f32 * 255.0)).collect())
+    std::array::from_fn(|c| {
+        sums.iter()
+            .map(|s| s[c] as f32 / (s[3].max(1) as f32 * 255.0))
+            .collect()
+    })
 }
 
 /// For each place, the three slopes and the offset of the line that gives `mask` from the colours of
@@ -119,7 +140,10 @@ fn lines(guide: &[Small; 3], mask: &[f32], size: (usize, usize), reach: usize) -
         let y: [f32; 3] = std::array::from_fn(|c| with_mask[c][i] - g[c][i] * m[i]);
         let top = [d * f - e * e, c * e - b * f, b * e - c * d];
         let whole = a * top[0] + b * top[1] + c * top[2];
-        let (mid, low) = ([top[1], a * f - c * c, b * c - a * e], [top[2], b * c - a * e, a * d - b * b]);
+        let (mid, low) = (
+            [top[1], a * f - c * c, b * c - a * e],
+            [top[2], b * c - a * e, a * d - b * b],
+        );
         let slopes = [top, mid, low].map(|r| (r[0] * y[0] + r[1] * y[1] + r[2] * y[2]) / whole);
         for c in 0..3 {
             out[c][i] = slopes[c];
@@ -138,7 +162,8 @@ fn window_mean(v: &[f32], (w, h): (usize, usize), reach: usize) -> Small {
         let (mut from, mut to) = (0, 0);
         for x in 0..w {
             let (a, b) = window(x, w);
-            sum += row[to..b].iter().map(|v| f64::from(*v)).sum::<f64>() - row[from..a].iter().map(|v| f64::from(*v)).sum::<f64>();
+            sum += row[to..b].iter().map(|v| f64::from(*v)).sum::<f64>()
+                - row[from..a].iter().map(|v| f64::from(*v)).sum::<f64>();
             (from, to) = (a, b);
             across.push((sum / (b - a) as f64) as f32);
         }

@@ -9,12 +9,21 @@ fn main() {
         match revela_abrir::open(path) {
             Ok(p) => {
                 let ms = t.elapsed().as_secs_f64() * 1000.0;
-                let (lo, hi) = p.rgb.iter().fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
+                let (lo, hi) = p
+                    .rgb
+                    .iter()
+                    .fold((f32::MAX, f32::MIN), |(a, b), &v| (a.min(v), b.max(v)));
                 let mean = p.rgb.iter().map(|&v| v as f64).sum::<f64>() / p.rgb.len() as f64;
-                println!("{name}: {:?} {}x{} orientation {} in {ms:.0} ms, values {lo:.3}..{hi:.3}, mean {mean:.3}", p.kind, p.width, p.height, p.orientation);
+                println!(
+                    "{name}: {:?} {}x{} orientation {} in {ms:.0} ms, values {lo:.3}..{hi:.3}, mean {mean:.3}",
+                    p.kind, p.width, p.height, p.orientation
+                );
             }
             Err(revela_abrir::Error::RawNotDeveloped { reason, preview }) => {
-                println!("{name}: not developed ({reason}); embedded preview: {} bytes", preview.map_or(0, |p| p.len()))
+                println!(
+                    "{name}: not developed ({reason}); embedded preview: {} bytes",
+                    preview.map_or(0, |p| p.len())
+                )
             }
             Err(e) => println!("{name}: {e}"),
         }

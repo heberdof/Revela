@@ -173,10 +173,30 @@ fn base_curve(c: vec3<f32>) -> vec3<f32> {
 }
 
 // Contrast as a power curve around middle grey: grey stays put, the rest spreads or gathers.
-fn tone(c: vec3<f32>, a: Adjust) -> vec3<f32> {
-    let k = 1.0 + a.tone.x;
-    let x = max(c, vec3<f32>(0.0)) / MIDDLE_GREY;
-    return MIDDLE_GREY * pow(x, vec3<f32>(k)) + min(c, vec3<f32>(0.0));
+fn contrasted(c: vec3<f32>, a: Adjust) -> vec3<f32> {
+    return MIDDLE_GREY * pow(max(c, vec3<f32>(0.0)) / MIDDLE_GREY, vec3<f32>(1.0 + a.tone.x)) + min(c, vec3<f32>(0.0));
+}
+
+// How far down `regions` takes white, as a gain (1 or more): Highlights and Whites have their whole
+// weight there. When together they lift, 1: white that is lifted on purpose still burns.
+fn lowered(a: Adjust) -> f32 {
+    return exp2(max(-(a.tone.y * HIGHLIGHTS_STOPS + a.tone.w * WHITES_STOPS), 0.0));
+}
+
+// A photo made for a screen is full up to white, and more contrast would cut its light tones there:
+// from BASE_KNEE on, the light bends, with the same slope at the knee, so that `white` (where white
+// is before this step) ends at `end`: 1, or above it by as much as Highlights and Whites take away
+// after it, which then find the light tones still apart. Contrast that leaves white under `end`
+// bends nothing. Scene light (RAW) is not bent here: contrast on it can still cut at white.
+fn tone(c: vec3<f32>, a: Adjust, white: f32, end: f32) -> vec3<f32> {
+    let y = contrasted(c, a);
+    let top = contrasted(vec3<f32>(white), a).x;
+    if (p.scene == 1u || a.tone.x <= 0.0 || top <= end) { return y; }
+    // how much of the room above the knee white has to fit in
+    let room = (end - BASE_KNEE) / (top - BASE_KNEE);
+    let u = (y - BASE_KNEE) / (top - BASE_KNEE);
+    let bent = BASE_KNEE + (end - BASE_KNEE) * u / (room + (1.0 - room) * u);
+    return select(y, bent, y > vec3<f32>(BASE_KNEE));
 }
 
 // Highlights, Shadows, Whites and Blacks: each a change of light, in stops, weighted by where
@@ -184,14 +204,17 @@ fn tone(c: vec3<f32>, a: Adjust) -> vec3<f32> {
 // other). The colour is scaled as a whole, so its hue stays. The weights are smooth ramps over
 // the perceptual brightness (the luminance raised to 1/2.2, near how the eye spaces tones);
 // the ranges and strengths are our own design, chosen by eye.
+const HIGHLIGHTS_STOPS: f32 = 1.5;
+const WHITES_STOPS: f32 = 0.75;
+
 fn regions(c: vec3<f32>, a: Adjust) -> vec3<f32> {
     let l = pow(max(dot(c, LUMA), 0.0), 1.0 / 2.2);
     let shadows = 1.0 - smoothstep(0.0, 0.5, l);
     let highlights = smoothstep(0.5, 1.0, l);
     let blacks = 1.0 - smoothstep(0.0, 0.2, l);
     let whites = smoothstep(0.75, 1.0, l);
-    let stops = a.tone.z * 1.5 * shadows + a.tone.y * 1.5 * highlights
-        + a.more.x * 1.0 * blacks + a.tone.w * 0.75 * whites;
+    let stops = a.tone.z * 1.5 * shadows + a.tone.y * HIGHLIGHTS_STOPS * highlights
+        + a.more.x * 1.0 * blacks + a.tone.w * WHITES_STOPS * whites;
     return c * exp2(stops);
 }
 
@@ -279,7 +302,8 @@ fn from_oklab(lab: vec3<f32>) -> vec3<f32> {
     return p.from_lms * (lms * lms * lms);
 }
 
-fn hsl(c: vec3<f32>, a: Adjust) -> vec3<f32> {
+// `white` is where white is before this step, 1 or above it (see `tone`).
+fn hsl(c: vec3<f32>, a: Adjust, white: f32) -> vec3<f32> {
     let lab = to_oklab(c);
     let chroma = length(lab.yz);
     let h = degrees(atan2(lab.z, lab.y));
@@ -301,7 +325,18 @@ fn hsl(c: vec3<f32>, a: Adjust) -> vec3<f32> {
     let k = smoothstep(0.0, HSL_GREY, chroma);
     let ang = radians(h + turn * HSL_TURN * k);
     let ch = chroma * (1.0 + sat * k);
-    let l = lab.x * exp2(lum * k / 3.0);
+    var l = lab.x * exp2(lum * k / 3.0);
+    // In black and white, a colour raised would put its lights past white all at once: from BASE_KNEE on they bend, as
+    // in `tone`, so that what was at white ends there, and never under the light it had before it was raised. In colour
+    // it stays as it was, and so does a RAW, which has its own shoulder.
+    let light = l * l * l;
+    if (a.colour.y > 0.0 && p.scene != 1u && lum * k > 0.0 && light > BASE_KNEE) {
+        let top = white * exp2(lum * k);
+        let room = (white - BASE_KNEE) / (top - BASE_KNEE);
+        let u = (light - BASE_KNEE) / (top - BASE_KNEE);
+        let bent = BASE_KNEE + (white - BASE_KNEE) * u / (room + (1.0 - room) * u);
+        l = mix(l, max(pow(bent, 1.0 / 3.0), lab.x), min(a.colour.y, 1.0));
+    }
     return from_oklab(vec3<f32>(l, ch * cos(ang), ch * sin(ang)));
 }
 
@@ -820,12 +855,19 @@ fn main(@builtin(global_invocation_id) id: vec3<u32>) {
     c = lens_vignette(c, back);
     c = base_curve(balance(light(c, lo.tone.x), me));
     // The look, after the person's exposure and white balance, under the rest (ADR 0011).
+    let end = lowered(me);
+    var white = 1.0;
     if (p.look > 0.0) {
         let k = p.adjust[1];
-        let styled = grade(mono(hsl(colour(curve(regions(tone(balance(c, k), k), k), k), k), k), k), k);
+        // where the look's contrast leaves white, for the look's own colours and for the person's
+        let left = max(min(contrasted(vec3<f32>(1.0), k).x / lowered(k), end), 1.0);
+        let toned = regions(tone(balance(c, k), k, 1.0, end * lowered(k)), k);
+        let styled = grade(mono(hsl(colour(curve(toned, k), k), k, left), k), k);
         c = mix(c, styled, p.look);
+        white = mix(1.0, left, p.look);
     }
-    c = grade(mono(hsl(colour(curve(regions(tone(c, me), me), me), me), me), me), me);
+    // the person's Highlights and Whites have taken white back to 1 when their colours are raised
+    c = grade(mono(hsl(colour(curve(regions(tone(c, me, white, end), me), me), me), me, 1.0), me), me);
     // Last, on the framed picture: the vignette, then the grain on the photo's own pixels.
     c = vignette(c, framed);
     c = grain(c, at + canvas * 0.5, p.crop_w * p.view.z * p.canvas_w / f32(size.x));

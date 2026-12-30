@@ -38,7 +38,18 @@ pub const GUIDES: usize = 4;
 
 impl Default for Crop {
     fn default() -> Self {
-        Crop { rect: [0.0, 0.0, 1.0, 1.0], angle: 0.0, turns: 0, mirror: false, vertical: 0.0, horizontal: 0.0, scale: 1.0, aspect: 0.0, guides: [[0.0; 4]; GUIDES], guide_count: 0 }
+        Crop {
+            rect: [0.0, 0.0, 1.0, 1.0],
+            angle: 0.0,
+            turns: 0,
+            mirror: false,
+            vertical: 0.0,
+            horizontal: 0.0,
+            scale: 1.0,
+            aspect: 0.0,
+            guides: [[0.0; 4]; GUIDES],
+            guide_count: 0,
+        }
     }
 }
 
@@ -49,7 +60,11 @@ impl Crop {
 
     /// The canvas in pixels, from the upright photo's size.
     pub fn canvas(&self, w: u32, h: u32) -> (f32, f32) {
-        if self.turns % 2 == 1 { (h as f32, w as f32) } else { (w as f32, h as f32) }
+        if self.turns % 2 == 1 {
+            (h as f32, w as f32)
+        } else {
+            (w as f32, h as f32)
+        }
     }
 
     /// The cropped picture's size in pixels, before any shrinking to a screen.
@@ -71,7 +86,9 @@ impl Crop {
         const STEPS: u32 = 16;
         (0..=STEPS).all(|i| {
             let t = i as f32 / STEPS as f32;
-            [[t, 0.0], [t, 1.0], [0.0, t], [1.0, t]].into_iter().all(|p| Geometry::inside_photo(g.to_source(p), eps))
+            [[t, 0.0], [t, 1.0], [0.0, t], [1.0, t]]
+                .into_iter()
+                .all(|p| Geometry::inside_photo(g.to_source(p), eps))
         })
     }
 
@@ -88,7 +105,11 @@ impl Crop {
             let k = (lo + hi) / 2.0;
             let mut t = *self;
             t.rect = at(k);
-            if t.inside(w, h, distortion) { lo = k } else { hi = k }
+            if t.inside(w, h, distortion) {
+                lo = k
+            } else {
+                hi = k
+            }
         }
         self.rect = at(lo);
     }
@@ -99,11 +120,18 @@ impl Crop {
         let (cw, ch) = self.canvas(w, h);
         let ratio = ratio.unwrap_or(cw / ch);
         // Largest of that shape on the canvas, then shrunk to fit the straightened photo.
-        let (pw, ph) = if cw / ch > ratio { (ch * ratio, ch) } else { (cw, cw / ratio) };
+        let (pw, ph) = if cw / ch > ratio {
+            (ch * ratio, ch)
+        } else {
+            (cw, cw / ratio)
+        };
         // Rounding can make the photo's own shape a hair wider than the photo.
         let (rw, rh) = ((pw / cw).min(1.0), (ph / ch).min(1.0));
         let [x, y, ow, oh] = self.rect;
-        let (mx, my) = ((x + ow / 2.0).max(rw / 2.0).min(1.0 - rw / 2.0), (y + oh / 2.0).max(rh / 2.0).min(1.0 - rh / 2.0));
+        let (mx, my) = (
+            (x + ow / 2.0).max(rw / 2.0).min(1.0 - rw / 2.0),
+            (y + oh / 2.0).max(rh / 2.0).min(1.0 - rh / 2.0),
+        );
         self.rect = [mx - rw / 2.0, my - rh / 2.0, rw, rh];
         self.fit_inside(w, h, distortion);
     }
@@ -118,21 +146,36 @@ mod tests {
         let c = Crop::default();
         assert!(c.is_identity() && c.inside(400, 300, 0.0));
         assert_eq!(c.size(400, 300), (400.0, 300.0));
-        let t = Crop { turns: 1, ..Default::default() };
+        let t = Crop {
+            turns: 1,
+            ..Default::default()
+        };
         assert_eq!(t.canvas(400, 300), (300.0, 400.0));
     }
 
     #[test]
     fn straightening_shrinks_the_crop_until_it_shows_only_the_photo() {
-        let mut c = Crop { angle: 5.0, ..Default::default() };
-        assert!(!c.inside(600, 400, 0.0), "the whole canvas shows corners outside the turned photo");
+        let mut c = Crop {
+            angle: 5.0,
+            ..Default::default()
+        };
+        assert!(
+            !c.inside(600, 400, 0.0),
+            "the whole canvas shows corners outside the turned photo"
+        );
         c.fit_inside(600, 400, 0.0);
         assert!(c.inside(600, 400, 0.0));
         let [_, _, w, h] = c.rect;
-        assert!((w - h).abs() < 1e-4, "same shape as before (both parts shrink alike)");
+        assert!(
+            (w - h).abs() < 1e-4,
+            "same shape as before (both parts shrink alike)"
+        );
         assert!(w > 0.8 && w < 1.0, "{w}");
         // On a large photo the corners land on the edge, not past it.
-        let mut big = Crop { angle: 8.0, ..Default::default() };
+        let mut big = Crop {
+            angle: 8.0,
+            ..Default::default()
+        };
         big.fit_inside(3072, 4096, 0.0);
         let [sx, sy] = Geometry::new(&big, 0.0, 3072, 4096).to_source([0.0, 0.0]);
         assert!(sx > -1e-5 && sy > -1e-5, "{sx} {sy}");
@@ -140,7 +183,10 @@ mod tests {
 
     #[test]
     fn a_zoomed_out_barrel_correction_shrinks_the_crop_to_what_the_lens_shows() {
-        let mut c = Crop { scale: 0.6, ..Default::default() };
+        let mut c = Crop {
+            scale: 0.6,
+            ..Default::default()
+        };
         assert!(!c.inside(600, 400, -0.5));
         c.fit_inside(600, 400, -0.5);
         assert!(c.inside(600, 400, -0.5) && c.rect[2] < 0.9, "{:?}", c.rect);
@@ -160,12 +206,25 @@ mod tests {
 
     #[test]
     fn the_photos_own_shape_never_comes_out_wider_than_the_photo() {
-        for (w, h) in [(2984, 3984), (3984, 2984), (3072, 4096), (1435, 2560), (2268, 4032)] {
+        for (w, h) in [
+            (2984, 3984),
+            (3984, 2984),
+            (3072, 4096),
+            (1435, 2560),
+            (2268, 4032),
+        ] {
             for angle in [0.0, -5.71, 5.71, 12.0] {
-                let mut c = Crop { angle, ..Default::default() };
+                let mut c = Crop {
+                    angle,
+                    ..Default::default()
+                };
                 let (cw, ch) = c.canvas(w, h);
                 c.set_ratio(Some(cw / ch), w, h, 0.0);
-                assert!(c.rect[2] <= 1.0 && c.rect[3] <= 1.0 && c.inside(w, h, 0.0), "{w}x{h} {angle}: {:?}", c.rect);
+                assert!(
+                    c.rect[2] <= 1.0 && c.rect[3] <= 1.0 && c.inside(w, h, 0.0),
+                    "{w}x{h} {angle}: {:?}",
+                    c.rect
+                );
             }
         }
     }

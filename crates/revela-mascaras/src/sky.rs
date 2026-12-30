@@ -51,7 +51,8 @@ impl Sky {
     pub fn load(folder: &Path) -> Result<Self, Error> {
         let (param, bin) = read(folder)?;
         let card = Card(gpu()?);
-        let layers = guarded(|| Ok(parse(&param, &bin, &card.0)))?.ok_or_else(|| Error::File(folder.into(), "not a network this version can run".into()))?;
+        let layers = guarded(|| Ok(parse(&param, &bin, &card.0)))?
+            .ok_or_else(|| Error::File(folder.into(), "not a network this version can run".into()))?;
         Ok(Sky { layers, card })
     }
 
@@ -59,7 +60,13 @@ impl Sky {
     /// ([`Plane::resized`] takes it back). `rgba` is 8-bit sRGB, upright, four bytes a pixel; alpha is not
     /// looked at. The card's memory used on the way is given back before this returns.
     pub fn mask(&self, rgba: &[u8], width: usize, height: usize) -> Result<Plane, Error> {
-        ask(&self.card.0, (rgba, width, height), SIDE, (MEAN, SPREAD), |picture| self.forward(picture))
+        ask(
+            &self.card.0,
+            (rgba, width, height),
+            SIDE,
+            (MEAN, SPREAD),
+            |picture| self.forward(picture),
+        )
     }
 
     /// Every output is used by one layer only (the file has a "Split" where two need it), so each is
@@ -67,7 +74,12 @@ impl Sky {
     fn forward(&self, picture: Tensor<4>) -> Option<Tensor<4>> {
         let mut made = HashMap::from([("", picture)]);
         for l in &self.layers {
-            let mut inputs = l.inputs.iter().map(|n| made.remove(n.as_str())).collect::<Option<Vec<_>>>()?.into_iter();
+            let mut inputs = l
+                .inputs
+                .iter()
+                .map(|n| made.remove(n.as_str()))
+                .collect::<Option<Vec<_>>>()?
+                .into_iter();
             let set = |key, default| l.setting(key, default);
             let out = match l.kind.as_str() {
                 "Input" => made.remove("")?,
@@ -83,9 +95,13 @@ impl Sky {
                         _ => return None,
                     }
                 }
-                "Pooling" => max_pool2d(inputs.next()?, MaxPoolOptions::new([set(1, 2); 2]).with_stride([set(2, 1); 2])),
+                "Pooling" => max_pool2d(
+                    inputs.next()?,
+                    MaxPoolOptions::new([set(1, 2); 2]).with_stride([set(2, 1); 2]),
+                ),
                 "Interp" => {
-                    let options = InterpolateOptions::new(InterpolateMode::Bilinear).with_align_corners(false);
+                    let options =
+                        InterpolateOptions::new(InterpolateMode::Bilinear).with_align_corners(false);
                     interpolate(inputs.next()?, options.with_output_size([set(3, 0), set(4, 0)]))
                 }
                 "Concat" => Tensor::cat(inputs.collect(), 1),
@@ -103,7 +119,10 @@ impl Sky {
 fn read(folder: &Path) -> Result<(String, Vec<u8>), Error> {
     let param = file(folder, "sky.param", PARAM_SUM, FILE_MOST, &AtomicBool::new(false))?;
     let text = String::from_utf8(param).map_err(|e| Error::File(folder.join("sky.param"), e.to_string()))?;
-    Ok((text, file(folder, "sky.bin", BIN_SUM, FILE_MOST, &AtomicBool::new(false))?))
+    Ok((
+        text,
+        file(folder, "sky.bin", BIN_SUM, FILE_MOST, &AtomicBool::new(false))?,
+    ))
 }
 
 /// `None` where the files do not follow their format.
@@ -116,8 +135,19 @@ fn parse(param: &str, mut bin: &[u8], device: &Device) -> Option<Vec<Layer>> {
         let (inputs, outputs): (usize, usize) = (words.nth(1)?.parse().ok()?, words.next()?.parse().ok()?);
         let mut names = |n| words.by_ref().take(n).map(str::to_owned).collect::<Vec<_>>();
         let (inputs, outputs) = (names(inputs), names(outputs));
-        let settings = words.map(|w| w.split_once('=').and_then(|(k, v)| Some((k.parse().ok()?, v.parse().ok()?)))).collect::<Option<_>>()?;
-        let mut layer = Layer { kind, inputs, outputs, settings, weights: None };
+        let settings = words
+            .map(|w| {
+                w.split_once('=')
+                    .and_then(|(k, v)| Some((k.parse().ok()?, v.parse().ok()?)))
+            })
+            .collect::<Option<_>>()?;
+        let mut layer = Layer {
+            kind,
+            inputs,
+            outputs,
+            settings,
+            weights: None,
+        };
         if layer.kind == "Convolution" {
             let (made, kernel, count) = (layer.setting(0, 0), layer.setting(1, 0), layer.setting(6, 0));
             bin = bin.strip_prefix(&HALF_FLOATS)?;
@@ -125,8 +155,19 @@ fn parse(param: &str, mut bin: &[u8], device: &Device) -> Option<Vec<Layer>> {
             let (halves, rest) = bin.split_at_checked((count * 2).next_multiple_of(4))?;
             let (floats, rest) = rest.split_at_checked(made * 4)?;
             bin = rest;
-            let w: Vec<f32> = halves.as_chunks().0.iter().take(count).map(|c| f16::from_le_bytes(*c).to_f32()).collect();
-            let b: Vec<f32> = floats.as_chunks().0.iter().map(|c| f32::from_le_bytes(*c)).collect();
+            let w: Vec<f32> = halves
+                .as_chunks()
+                .0
+                .iter()
+                .take(count)
+                .map(|c| f16::from_le_bytes(*c).to_f32())
+                .collect();
+            let b: Vec<f32> = floats
+                .as_chunks()
+                .0
+                .iter()
+                .map(|c| f32::from_le_bytes(*c))
+                .collect();
             let taken = count.checked_div(made * kernel * kernel)?;
             layer.weights = Some((
                 Tensor::from_data(TensorData::new(w, [made, taken, kernel, kernel]), device),

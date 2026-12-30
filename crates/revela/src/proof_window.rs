@@ -32,15 +32,27 @@ fn read(file: PathBuf) -> State {
         match proof::load(&path) {
             Ok(l) => loaded = Some(l),
             Err(e) => {
-                let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                problem = Some(format!("{} {e}", gettext("O perfil {nome} não pôde ser usado: a prova ficou desligada.").replace("{nome}", &name)));
+                let name = path
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                problem = Some(format!(
+                    "{} {e}",
+                    gettext("O perfil {nome} não pôde ser usado: a prova ficou desligada.")
+                        .replace("{nome}", &name)
+                ));
             }
         }
     }
     if loaded.is_none() {
         settings.on = false;
     }
-    State { file, settings, loaded, problem }
+    State {
+        file,
+        settings,
+        loaded,
+        problem,
+    }
 }
 
 /// What the window keeps of the proof.
@@ -61,7 +73,11 @@ impl Proof {
         note.add_css_class("info-foto");
         note.set_visible(false);
         note.set_ellipsize(gtk::pango::EllipsizeMode::End);
-        Proof { state: RefCell::new(state), note, window: RefCell::new(None) }
+        Proof {
+            state: RefCell::new(state),
+            note,
+            window: RefCell::new(None),
+        }
     }
 
     /// The proof is on, with a profile.
@@ -73,7 +89,10 @@ impl Proof {
     /// The profile the export can convert to (the proof's, on or off) with the intent chosen.
     pub fn output(&self) -> Option<Output> {
         let s = self.state.borrow();
-        s.loaded.clone().map(|profile| Output { profile, intent: s.settings.intent })
+        s.loaded.clone().map(|profile| Output {
+            profile,
+            intent: s.settings.intent,
+        })
     }
 
     #[cfg(test)]
@@ -109,7 +128,9 @@ pub fn apply(ui: &Rc<Ui>) {
     let (lut, name, loaded) = {
         let mut s = ui.proof.state.borrow_mut();
         let mut lut = None;
-        if s.settings.on && let Some(l) = &s.loaded {
+        if s.settings.on
+            && let Some(l) = &s.loaded
+        {
             match proof::table(l, &s.settings) {
                 Ok(t) => lut = Some(t),
                 Err(e) => {
@@ -118,13 +139,25 @@ pub fn apply(ui: &Rc<Ui>) {
                 }
             }
         }
-        (lut, s.loaded.as_ref().map(|l| l.name.clone()).unwrap_or_default(), s.loaded.is_some())
+        (
+            lut,
+            s.loaded.as_ref().map(|l| l.name.clone()).unwrap_or_default(),
+            s.loaded.is_some(),
+        )
     };
     let on = lut.is_some();
     ui.state.borrow().worker.set_proof(lut);
     ui.proof.note.set_visible(on);
-    ui.proof.note.set_text(&if on { gettext("Prova de papel: {perfil}").replace("{perfil}", &name) } else { String::new() });
-    if let Some(a) = ui.window.lookup_action("proof").and_downcast::<gio::SimpleAction>() {
+    ui.proof.note.set_text(&if on {
+        gettext("Prova de papel: {perfil}").replace("{perfil}", &name)
+    } else {
+        String::new()
+    });
+    if let Some(a) = ui
+        .window
+        .lookup_action("proof")
+        .and_downcast::<gio::SimpleAction>()
+    {
         a.set_state(&on.to_variant());
         a.set_enabled(loaded);
     }
@@ -199,11 +232,24 @@ impl Window {
             .settings
             .recent
             .iter()
-            .map(|p| proof::load(p).map(|l| l.name).unwrap_or_else(|_| p.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))
+            .map(|p| {
+                proof::load(p).map(|l| l.name).unwrap_or_else(|_| {
+                    p.file_stem()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_default()
+                })
+            })
             .collect();
-        self.recent.set_model(Some(&gtk::StringList::new(&names.iter().map(String::as_str).collect::<Vec<_>>())));
-        let current = s.settings.profile.as_ref().and_then(|p| s.settings.recent.iter().position(|r| r == p));
-        self.recent.set_selected(current.map_or(gtk::INVALID_LIST_POSITION, |i| i as u32));
+        self.recent.set_model(Some(&gtk::StringList::new(
+            &names.iter().map(String::as_str).collect::<Vec<_>>(),
+        )));
+        let current = s
+            .settings
+            .profile
+            .as_ref()
+            .and_then(|p| s.settings.recent.iter().position(|r| r == p));
+        self.recent
+            .set_selected(current.map_or(gtk::INVALID_LIST_POSITION, |i| i as u32));
         self.recent.set_sensitive(!names.is_empty());
         self.status.set_text(&match (&s.loaded, &s.problem) {
             (_, Some(p)) => p.clone(),
@@ -231,10 +277,16 @@ fn choose_file(ui: &Rc<Ui>, parent: &gtk::Window) {
     }
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&filter);
-    let dialog = gtk::FileDialog::builder().title(gettext("Escolher o perfil de cor")).modal(true).filters(&filters).build();
+    let dialog = gtk::FileDialog::builder()
+        .title(gettext("Escolher o perfil de cor"))
+        .modal(true)
+        .filters(&filters)
+        .build();
     let ui = ui.clone();
     dialog.open(Some(parent), gio::Cancellable::NONE, move |r| {
-        let Some(path) = r.ok().and_then(|f| f.path()) else { return };
+        let Some(path) = r.ok().and_then(|f| f.path()) else {
+            return;
+        };
         if let Err(e) = use_profile(&ui, &path) {
             // the old profile stays; the window says why the new one was refused
             ui.proof.state.borrow_mut().problem = Some(e);
@@ -255,11 +307,22 @@ pub fn open_window(ui: &Rc<Ui>) {
         open.dialog.present();
         return;
     }
-    let dialog = gtk::Window::builder().transient_for(&ui.window).title(gettext("Prova de papel")).resizable(false).build();
+    let dialog = gtk::Window::builder()
+        .transient_for(&ui.window)
+        .title(gettext("Prova de papel"))
+        .resizable(false)
+        .build();
     crate::dress_dialog(&dialog, true);
     // the ring of the keyboard is for the controls: see `.exportar` in the style sheet
     dialog.add_css_class("exportar");
-    let grid = gtk::Grid::builder().row_spacing(10).column_spacing(14).margin_top(18).margin_bottom(18).margin_start(18).margin_end(18).build();
+    let grid = gtk::Grid::builder()
+        .row_spacing(10)
+        .column_spacing(14)
+        .margin_top(18)
+        .margin_bottom(18)
+        .margin_start(18)
+        .margin_end(18)
+        .build();
     grid.set_focusable(false);
     let label = |text: String| {
         let l = gtk::Label::new(Some(&text));
@@ -293,7 +356,16 @@ pub fn open_window(ui: &Rc<Ui>) {
     close.set_halign(gtk::Align::End);
     grid.attach(&close, 0, 6, 2, 1);
     dialog.set_child(Some(&grid));
-    let view = Rc::new(Window { dialog: dialog.clone(), recent, status, intent, paper, gamut, on, quiet: Cell::new(false) });
+    let view = Rc::new(Window {
+        dialog: dialog.clone(),
+        recent,
+        status,
+        intent,
+        paper,
+        gamut,
+        on,
+        quiet: Cell::new(false),
+    });
     view.sync(ui);
 
     let w = view.clone();
@@ -302,7 +374,14 @@ pub fn open_window(ui: &Rc<Ui>) {
         if w.quiet.get() {
             return;
         }
-        let path = ui2.proof.state.borrow().settings.recent.get(d.selected() as usize).cloned();
+        let path = ui2
+            .proof
+            .state
+            .borrow()
+            .settings
+            .recent
+            .get(d.selected() as usize)
+            .cloned();
         if let Some(path) = path
             && let Err(e) = use_profile(&ui2, &path)
         {
@@ -313,7 +392,13 @@ pub fn open_window(ui: &Rc<Ui>) {
     let (w, ui2) = (view.clone(), ui.clone());
     view.intent.connect_selected_notify(move |d| {
         if !w.quiet.get() {
-            change(&ui2, |s| s.intent = if d.selected() == 0 { Intent::Perceptual } else { Intent::Relative });
+            change(&ui2, |s| {
+                s.intent = if d.selected() == 0 {
+                    Intent::Perceptual
+                } else {
+                    Intent::Relative
+                }
+            });
         }
     });
     let (w, ui2) = (view.clone(), ui.clone());
@@ -336,7 +421,11 @@ pub fn open_window(ui: &Rc<Ui>) {
     });
     let (ui2, parent) = (ui.clone(), dialog.clone());
     pick.connect_clicked(move |_| choose_file(&ui2, &parent));
-    close.connect_clicked(glib::clone!(#[weak] dialog, move |_| dialog.close()));
+    close.connect_clicked(glib::clone!(
+        #[weak]
+        dialog,
+        move |_| dialog.close()
+    ));
     let ui2 = ui.clone();
     dialog.connect_close_request(move |_| {
         *ui2.proof.window.borrow_mut() = None;
@@ -354,14 +443,30 @@ mod tests {
     fn a_profile_that_is_gone_leaves_the_proof_off_and_says_why() {
         let d = tempfile::tempdir().unwrap();
         let file = d.path().join("prova.toml");
-        Settings { profile: Some(d.path().join("sumiu.icc")), on: true, ..Default::default() }.save(&file).unwrap();
+        Settings {
+            profile: Some(d.path().join("sumiu.icc")),
+            on: true,
+            ..Default::default()
+        }
+        .save(&file)
+        .unwrap();
         let s = read(file.clone());
         assert!(!s.settings.on && s.loaded.is_none());
-        assert!(s.problem.as_deref().is_some_and(|p| p.contains("sumiu.icc")), "{:?}", s.problem);
+        assert!(
+            s.problem.as_deref().is_some_and(|p| p.contains("sumiu.icc")),
+            "{:?}",
+            s.problem
+        );
         // a profile that is there opens on, as it was left
         let icc = d.path().join("papel.icc");
         std::fs::write(&icc, crate::proof::tests::paper_profile()).unwrap();
-        Settings { profile: Some(icc), on: true, ..Default::default() }.save(&file).unwrap();
+        Settings {
+            profile: Some(icc),
+            on: true,
+            ..Default::default()
+        }
+        .save(&file)
+        .unwrap();
         let s = read(file);
         assert!(s.settings.on && s.loaded.is_some() && s.problem.is_none());
     }

@@ -2,7 +2,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: revela\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-25 08:29-0300\n"
+"POT-Creation-Date: 2026-12-29 01:57-0300\n"
 "PO-Revision-Date: 2026-12-20 21:30-0300\n"
 "Last-Translator: Revela\n"
 "Language-Team: Revela\n"
@@ -125,6 +125,7 @@ msgid "Não foi possível gravar a marca."
 msgstr "The mark could not be written."
 
 #: crates/revela/src/compare.rs crates/revela/src/cull.rs
+#: crates/revela/src/survey.rs
 msgid "Não foi possível ler esta foto."
 msgstr "This photo could not be read."
 
@@ -683,6 +684,30 @@ msgid "Escolha a máscara na lista para ver por quê."
 msgstr "Choose the mask in the list to see why."
 
 #: crates/revela/src/found.rs
+msgid ""
+"Esta máscara não pode ser mostrada: a correção da lente da câmera mudou "
+"depois que o assunto foi encontrado, e as bordas não estão mais no mesmo "
+"lugar. Para ver a máscara de novo, deixe a correção como estava."
+msgstr ""
+"This mask cannot be shown: the camera's lens correction changed after the "
+"subject was found, and the edges are no longer in the same place. To see the "
+"mask again, set the correction back as it was."
+
+#: crates/revela/src/found.rs
+msgid ""
+"Esta máscara não pode ser mostrada: o arquivo com o desenho dela não está "
+"mais junto da foto ou foi alterado. O resto da edição continua valendo. Para "
+"refazer a máscara, abra a foto num computador com placa de vídeo com Vulkan."
+msgstr ""
+"This mask cannot be shown: the file with its shape is no longer beside the "
+"photo, or was changed. The rest of the edits still apply. To make the mask "
+"again, open the photo on a computer that has a graphics card with Vulkan."
+
+#: crates/revela/src/found.rs
+msgid "A máscara Assunto precisa de uma placa de vídeo com Vulkan."
+msgstr "The Subject mask needs a graphics card with Vulkan."
+
+#: crates/revela/src/found.rs
 msgid "A escolha da máscara Assunto não pôde ser guardada."
 msgstr "The choice about the Subject mask could not be saved."
 
@@ -922,6 +947,18 @@ msgid "Estrelas"
 msgstr "Stars"
 
 #: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid ""
+"A foto {foto} está demorando a abrir. O disco ou o cartão de memória onde "
+"ela está pode não estar respondendo."
+msgstr ""
+"The photo {foto} is taking long to open. The disk or memory card it is on "
+"may not be responding."
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid "Não foi possível abrir a foto."
+msgstr "The photo could not be opened."
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
 msgid "Os ajustes não puderam ser guardados. Uma cópia deles ficou em {path}."
 msgstr "The edits could not be saved. A copy of them is in {path}."
 
@@ -929,6 +966,10 @@ msgstr "The edits could not be saved. A copy of them is in {path}."
 #: crates/revela/src/palette.rs
 msgid "Desfazer"
 msgstr "Undo"
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid "Os ajustes não puderam ser guardados."
+msgstr "The edits could not be saved."
 
 #: crates/revela/src/library_view.rs crates/revela/src/main.rs
 msgid ""
@@ -954,6 +995,24 @@ msgstr ""
 "The folder {pasta} cannot be written to: the marks of its photos are kept on "
 "this computer."
 
+#: crates/revela/src/library_view.rs crates/revela/src/reason.rs
+msgid ""
+"Os ajustes guardados não puderam ser lidos quando a foto foi aberta. Abra a "
+"foto de novo."
+msgstr ""
+"The saved edits could not be read when the photo was opened. Open the photo "
+"again."
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid "Os ajustes de {foto} não puderam ser guardados."
+msgstr "The edits of {foto} could not be saved."
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid ""
+"Os ajustes de {foto} não puderam ser guardados. Uma cópia deles ficou em "
+"{path}."
+msgstr "The edits of {foto} could not be saved. A copy of them is in {path}."
+
 #: crates/revela/src/library_view.rs crates/revela/src/main.rs
 msgid ""
 "Em {n} delas, a pasta não aceita gravação: as marcas ficam guardadas neste "
@@ -963,13 +1022,33 @@ msgstr ""
 "computer."
 
 #: crates/revela/src/library_view.rs crates/revela/src/main.rs
-msgid "Os ajustes não puderam ser guardados."
-msgstr "The edits could not be saved."
-
-#: crates/revela/src/library_view.rs crates/revela/src/main.rs
 #: crates/revela/src/proof_window.rs
 msgid "Fechar"
 msgstr "Close"
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid ""
+"O Revela não encontrou uma placa de vídeo com Vulkan. Ele está usando o "
+"processador e pode ficar lento."
+msgstr ""
+"Revela found no graphics card with Vulkan. It is using the processor and may "
+"be slow."
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid ""
+"Os ajustes guardados neste computador são de outra versão desta foto, ou de "
+"outra foto com o mesmo nome, e por isso não aparecem."
+msgstr ""
+"The edits kept on this computer are of another version of this photo, or of "
+"another photo with the same name, so they are not shown."
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid ""
+"O arquivo desta foto foi trocado por outro enquanto ela estava aberta. Os "
+"ajustes não foram gravados junto dele: uma cópia deles ficou em {caminho}."
+msgstr ""
+"This photo's file was replaced by another while it was open. The edits were "
+"not saved with it: a copy of them is in {caminho}."
 
 #: crates/revela/src/library_view.rs crates/revela/src/main.rs
 msgid "Selecione duas ou mais fotos para exportar de uma vez."
@@ -1120,6 +1199,11 @@ msgid ""
 "O Revela precisa de uma placa de vídeo com Vulkan e não encontrou nenhuma."
 msgstr ""
 "Revela needs a graphics card with Vulkan support and could not find one."
+
+#: crates/revela/src/main.rs
+msgid "Instale o driver Vulkan da sua placa de vídeo e abra o Revela de novo."
+msgstr ""
+"Install the Vulkan driver for your graphics card and open Revela again."
 
 #: crates/revela/src/main.rs
 msgid "Abrir"
@@ -1496,9 +1580,9 @@ msgid ""
 "Este RAW não pode ser revelado. Mostrando só a prévia que vem dentro dele."
 msgstr "This RAW cannot be developed. Showing only the preview embedded in it."
 
-#: crates/revela/src/main.rs
-msgid "Não foi possível abrir a foto."
-msgstr "The photo could not be opened."
+#: crates/revela/src/main.rs crates/revela/src/reason.rs
+msgid "Este RAW não pode ser revelado."
+msgstr "This RAW cannot be developed."
 
 #: crates/revela/src/main.rs
 msgid "Uma exportação já está em andamento."
@@ -1593,6 +1677,10 @@ msgstr ""
 "Close other programs that use the card and try again."
 
 #: crates/revela/src/main.rs
+msgid "{names} e mais {n}"
+msgstr "{names} and {n} more"
+
+#: crates/revela/src/main.rs
 msgid ""
 "Esta foto foi mudada em outro lugar, e aquela mudança ficou. Os ajustes "
 "desta janela foram guardados no mesmo lugar, com .unread no nome."
@@ -1605,10 +1693,6 @@ msgstr[0] ""
 msgstr[1] ""
 "These photos were changed somewhere else, and those changes stayed. The "
 "edits from this window were kept in the same place, with .unread in the name."
-
-#: crates/revela/src/main.rs
-msgid "{names} e mais {n}"
-msgstr "{names} and {n} more"
 
 #: crates/revela/src/main.rs
 msgid ""
@@ -1627,6 +1711,14 @@ msgstr "Free software, under the {licença}, with no warranty."
 #: crates/revela/src/main.rs
 msgid "Os arquivos RAW são lidos pelo {flashraw}."
 msgstr "RAW files are read by {flashraw}."
+
+#: crates/revela/src/main.rs
+msgid ""
+"Os ajustes desta foto foram mudados em outro lugar, e são esses que "
+"aparecem. Os que estavam guardados neste computador continuam nele."
+msgstr ""
+"This photo's edits were changed somewhere else, and those are the ones "
+"shown. The ones kept on this computer are still here."
 
 #: crates/revela/src/main.rs
 msgid "Original"
@@ -2037,14 +2129,6 @@ msgid "Arquivo que não pôde ser lido: {path}"
 msgstr "File that could not be read: {path}"
 
 #: crates/revela/src/reason.rs
-msgid ""
-"Os ajustes guardados não puderam ser lidos quando a foto foi aberta. Abra a "
-"foto de novo."
-msgstr ""
-"The saved edits could not be read when the photo was opened. Open the photo "
-"again."
-
-#: crates/revela/src/reason.rs
 msgid "Arquivo que não pôde ser gravado: {path}"
 msgstr "File that could not be written: {path}"
 
@@ -2053,12 +2137,12 @@ msgid "Este arquivo não é uma foto que o Revela saiba abrir."
 msgstr "This file is not a photo that Revela can open."
 
 #: crates/revela/src/reason.rs
-msgid "Este RAW não pode ser revelado."
-msgstr "This RAW cannot be developed."
-
-#: crates/revela/src/reason.rs
 msgid "O arquivo da foto pode estar danificado ou incompleto."
 msgstr "The photo file may be damaged or incomplete."
+
+#: crates/revela/src/reason.rs
+msgid "Não foi possível ler esta pasta."
+msgstr "This folder could not be read."
 
 #: crates/revela/src/scopes.rs
 msgid "Aviso dos pretos"

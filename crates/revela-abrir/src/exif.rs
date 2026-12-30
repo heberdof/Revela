@@ -18,12 +18,24 @@ const ASCII: u16 = 2;
 /// The IFD0 tags kept: description, make, model, resolution, date, artist, positioning and
 /// copyright (TIFF 6.0 and EXIF 2.32). The rest of IFD0 describes the file's own pixels
 /// (strips, tiles, compression, ICC, XMP, DNG raw tags) and would be wrong in the export.
-const KEPT_IFD0: &[u16] = &[0x010e, 0x010f, 0x0110, 0x011a, 0x011b, 0x0128, 0x0132, 0x013b, 0x0213, 0x8298];
+const KEPT_IFD0: &[u16] = &[
+    0x010e, 0x010f, 0x0110, 0x011a, 0x011b, 0x0128, 0x0132, 0x013b, 0x0213, 0x8298,
+];
 /// The EXIF IFD tags dropped: the MakerNote (opaque, often with offsets into the source file),
 /// the interoperability pointer, stray pointers, the size, which is set here, and what names the
 /// owner or the very camera and lens (CameraOwnerName, BodySerialNumber, LensSerialNumber, EXIF
 /// 2.32): a shared photo should not track its owner's gear.
-const DROPPED_EXIF: &[u16] = &[0x927c, 0xa005, 0xa430, 0xa431, 0xa435, EXIF_POINTER, GPS_POINTER, PIXEL_X, PIXEL_Y];
+const DROPPED_EXIF: &[u16] = &[
+    0x927c,
+    0xa005,
+    0xa430,
+    0xa431,
+    0xa435,
+    EXIF_POINTER,
+    GPS_POINTER,
+    PIXEL_X,
+    PIXEL_Y,
+];
 
 struct Entry {
     tag: u16,
@@ -41,11 +53,19 @@ struct Reader<'a> {
 impl Reader<'_> {
     fn u16(&self, o: usize) -> Option<u16> {
         let b: [u8; 2] = self.d.get(o..o.checked_add(2)?)?.try_into().ok()?;
-        Some(if self.be { u16::from_be_bytes(b) } else { u16::from_le_bytes(b) })
+        Some(if self.be {
+            u16::from_be_bytes(b)
+        } else {
+            u16::from_le_bytes(b)
+        })
     }
     fn u32(&self, o: usize) -> Option<u32> {
         let b: [u8; 4] = self.d.get(o..o.checked_add(4)?)?.try_into().ok()?;
-        Some(if self.be { u32::from_be_bytes(b) } else { u32::from_le_bytes(b) })
+        Some(if self.be {
+            u32::from_be_bytes(b)
+        } else {
+            u32::from_le_bytes(b)
+        })
     }
     /// The entries of the IFD at `off`; entries of an unknown type or pointing outside the block are skipped.
     fn ifd(&self, off: usize) -> Option<Vec<Entry>> {
@@ -63,23 +83,50 @@ impl Reader<'_> {
                 5 | 10 | 12 | 16..=18 => 8,
                 _ => continue,
             };
-            let Some(size) = (count as usize).checked_mul(unit) else { continue };
-            let start = if size <= 4 { Some(e + 8) } else { self.u32(e + 8).map(|o| o as usize) };
-            let Some(data) = start.and_then(|s| self.d.get(s..s.checked_add(size)?)) else { continue };
-            out.push(Entry { tag, typ, count, data: data.to_vec() });
+            let Some(size) = (count as usize).checked_mul(unit) else {
+                continue;
+            };
+            let start = if size <= 4 {
+                Some(e + 8)
+            } else {
+                self.u32(e + 8).map(|o| o as usize)
+            };
+            let Some(data) = start.and_then(|s| self.d.get(s..s.checked_add(size)?)) else {
+                continue;
+            };
+            out.push(Entry {
+                tag,
+                typ,
+                count,
+                data: data.to_vec(),
+            });
         }
         Some(out)
     }
     fn pointer(&self, ifd0: &[Entry], tag: u16) -> Option<usize> {
-        let e = ifd0.iter().find(|e| e.tag == tag && e.typ == LONG && e.count == 1)?;
+        let e = ifd0
+            .iter()
+            .find(|e| e.tag == tag && e.typ == LONG && e.count == 1)?;
         let b: [u8; 4] = e.data[..4].try_into().ok()?;
-        Some((if self.be { u32::from_be_bytes(b) } else { u32::from_le_bytes(b) }) as usize)
+        Some(
+            (if self.be {
+                u32::from_be_bytes(b)
+            } else {
+                u32::from_le_bytes(b)
+            }) as usize,
+        )
     }
 }
 
 /// The bytes of the IFD, then its out-of-line values; each value starts on an even offset.
 fn ifd_size(entries: &[Entry]) -> usize {
-    2 + entries.len() * 12 + 4 + entries.iter().filter(|e| e.data.len() > 4).map(|e| e.data.len() + (e.data.len() & 1)).sum::<usize>()
+    2 + entries.len() * 12
+        + 4
+        + entries
+            .iter()
+            .filter(|e| e.data.len() > 4)
+            .map(|e| e.data.len() + (e.data.len() & 1))
+            .sum::<usize>()
 }
 
 fn emit(out: &mut Vec<u8>, mut entries: Vec<Entry>, be: bool) {
@@ -122,22 +169,64 @@ pub fn rewrite(exif: &[u8], width: u32, height: u32, keep_gps: bool) -> Option<V
     // Only the three IFDs named by the header and the two pointers are read, each once, so a
     // pointer that loops back cannot make this run forever.
     let ifd0 = r.ifd(r.u32(4)? as usize)?;
-    let exif_ifd = r.pointer(&ifd0, EXIF_POINTER).and_then(|o| r.ifd(o)).unwrap_or_default();
-    let gps = if keep_gps { r.pointer(&ifd0, GPS_POINTER).and_then(|o| r.ifd(o)).filter(|g| !g.is_empty()) } else { None };
+    let exif_ifd = r
+        .pointer(&ifd0, EXIF_POINTER)
+        .and_then(|o| r.ifd(o))
+        .unwrap_or_default();
+    let gps = if keep_gps {
+        r.pointer(&ifd0, GPS_POINTER)
+            .and_then(|o| r.ifd(o))
+            .filter(|g| !g.is_empty())
+    } else {
+        None
+    };
 
     let enc16 = |v: u16| if be { v.to_be_bytes() } else { v.to_le_bytes() }.to_vec();
     let enc32 = |v: u32| if be { v.to_be_bytes() } else { v.to_le_bytes() }.to_vec();
     let mut main: Vec<Entry> = ifd0.into_iter().filter(|e| KEPT_IFD0.contains(&e.tag)).collect();
-    main.push(Entry { tag: ORIENTATION, typ: SHORT, count: 1, data: enc16(1) });
-    main.push(Entry { tag: SOFTWARE, typ: ASCII, count: 7, data: b"Revela\0".to_vec() });
-    let mut sub: Vec<Entry> = exif_ifd.into_iter().filter(|e| !DROPPED_EXIF.contains(&e.tag)).collect();
-    sub.push(Entry { tag: PIXEL_X, typ: LONG, count: 1, data: enc32(width) });
-    sub.push(Entry { tag: PIXEL_Y, typ: LONG, count: 1, data: enc32(height) });
+    main.push(Entry {
+        tag: ORIENTATION,
+        typ: SHORT,
+        count: 1,
+        data: enc16(1),
+    });
+    main.push(Entry {
+        tag: SOFTWARE,
+        typ: ASCII,
+        count: 7,
+        data: b"Revela\0".to_vec(),
+    });
+    let mut sub: Vec<Entry> = exif_ifd
+        .into_iter()
+        .filter(|e| !DROPPED_EXIF.contains(&e.tag))
+        .collect();
+    sub.push(Entry {
+        tag: PIXEL_X,
+        typ: LONG,
+        count: 1,
+        data: enc32(width),
+    });
+    sub.push(Entry {
+        tag: PIXEL_Y,
+        typ: LONG,
+        count: 1,
+        data: enc32(height),
+    });
 
     // The pointers are 4 bytes inline, so the layout is known before they are filled in.
-    main.push(Entry { tag: EXIF_POINTER, typ: LONG, count: 1, data: enc32(0) });
+    main.push(Entry {
+        tag: EXIF_POINTER,
+        typ: LONG,
+        count: 1,
+        data: enc32(0),
+    });
     if gps.is_some() {
-        main.push(Entry { tag: GPS_POINTER, typ: LONG, count: 1, data: enc32(0) });
+        main.push(Entry {
+            tag: GPS_POINTER,
+            typ: LONG,
+            count: 1,
+            data: enc32(0),
+        });
     }
     let exif_at = 8 + ifd_size(&main);
     let gps_at = exif_at + ifd_size(&sub);
@@ -164,7 +253,14 @@ pub fn rewrite(exif: &[u8], width: u32, height: u32, keep_gps: bool) -> Option<V
 /// time has no zone in this tag). Good for ordering photos, not for telling the time.
 pub fn capture_time(exif: &[u8]) -> Option<i64> {
     let d = exif.strip_prefix(b"Exif\0\0").unwrap_or(exif);
-    let r = Reader { d, be: match d.get(..2)? { b"II" => false, b"MM" => true, _ => return None } };
+    let r = Reader {
+        d,
+        be: match d.get(..2)? {
+            b"II" => false,
+            b"MM" => true,
+            _ => return None,
+        },
+    };
     if r.u16(2)? != 42 {
         return None;
     }
@@ -180,9 +276,18 @@ pub fn stamp_seconds(s: &str) -> Option<i64> {
     let b = s.as_bytes();
     let num = |from: usize, len: usize| -> Option<i64> {
         let part = b.get(from..from + len)?;
-        part.iter().all(u8::is_ascii_digit).then(|| part.iter().fold(0, |n, d| n * 10 + (d - b'0') as i64))
+        part.iter()
+            .all(u8::is_ascii_digit)
+            .then(|| part.iter().fold(0, |n, d| n * 10 + (d - b'0') as i64))
     };
-    let (y, m, d, h, mi, sec) = (num(0, 4)?, num(5, 2)?, num(8, 2)?, num(11, 2)?, num(14, 2)?, num(17, 2)?);
+    let (y, m, d, h, mi, sec) = (
+        num(0, 4)?,
+        num(5, 2)?,
+        num(8, 2)?,
+        num(11, 2)?,
+        num(14, 2)?,
+        num(17, 2)?,
+    );
     if !(1..=12).contains(&m) || !(1..=31).contains(&d) || h > 23 || mi > 59 || sec > 60 || y < 1 {
         return None;
     }
@@ -243,7 +348,12 @@ mod tests {
         b.extend(ent(0x0131, 2, 4, *b"Cam\0"));
         b.extend(ent(0x0111, 4, 1, w32(99999))); // StripOffsets: must not survive
         b.extend(ent(EXIF_POINTER, 4, 1, w32(exif_at as u32)));
-        b.extend(ent(GPS_POINTER, 4, 1, if gps { w32(gps_at as u32) } else { w32(0) }));
+        b.extend(ent(
+            GPS_POINTER,
+            4,
+            1,
+            if gps { w32(gps_at as u32) } else { w32(0) },
+        ));
         b.extend(ent(0x0110, 2, 3, *b"Ab\0\0"));
         b.extend(w32(ifd1_at as u32));
         b.extend(w16(3));
@@ -276,17 +386,31 @@ mod tests {
             let t: Vec<u16> = ifd0.iter().map(|e| e.tag).collect();
             assert_eq!(t, [0x010f, 0x0110, 0x0112, 0x0131, EXIF_POINTER], "{be}");
             let get = |tag| ifd0.iter().find(|e| e.tag == tag).unwrap();
-            assert_eq!(get(0x0112).data, if be { [0, 1] } else { [1, 0] }, "orientation 1 ({be})");
+            assert_eq!(
+                get(0x0112).data,
+                if be { [0, 1] } else { [1, 0] },
+                "orientation 1 ({be})"
+            );
             assert_eq!(get(0x010f).data, b"Maker\0");
             assert_eq!(get(0x0110).data, b"Ab\0");
             assert_eq!(get(SOFTWARE).data, b"Revela\0");
             let exif = r.ifd(r.pointer(&ifd0, EXIF_POINTER).unwrap()).unwrap();
-            assert_eq!(exif.iter().map(|e| e.tag).collect::<Vec<_>>(), [0x9003, PIXEL_X, PIXEL_Y]);
+            assert_eq!(
+                exif.iter().map(|e| e.tag).collect::<Vec<_>>(),
+                [0x9003, PIXEL_X, PIXEL_Y]
+            );
             assert_eq!(exif[0].data, b"Date 0\0");
-            assert_eq!(r.u32(r.pointer(&ifd0, EXIF_POINTER).unwrap() + 2 + 12 + 8).unwrap(), 300);
+            assert_eq!(
+                r.u32(r.pointer(&ifd0, EXIF_POINTER).unwrap() + 2 + 12 + 8)
+                    .unwrap(),
+                300
+            );
             assert!(r.pointer(&ifd0, GPS_POINTER).is_none(), "no GPS pointer ({be})");
             // No thumbnail IFD, no GPS bytes: the "N" reference and the thumbnail tag are gone.
-            assert_eq!(r.u32(r.u32(4).unwrap() as usize + 2 + ifd0.len() * 12).unwrap(), 0);
+            assert_eq!(
+                r.u32(r.u32(4).unwrap() as usize + 2 + ifd0.len() * 12).unwrap(),
+                0
+            );
         }
     }
 

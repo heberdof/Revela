@@ -11,10 +11,10 @@ use gtk::{gdk, glib, prelude::*};
 use gtk4 as gtk;
 use revela_ajustes::Flag;
 
-use crate::cull::{spawn_load, stars_text, texture, Made, MarksRow};
+use crate::cull::{Made, MarksRow, spawn_load, stars_text, texture};
 use crate::i18n::gettext;
 use crate::library::Item;
-use crate::library_view::Change;
+use crate::marking::{Unmarked, Wrote};
 use crate::sequence::Sequence;
 
 /// The aspect (width over height) assumed for a photo that has not arrived yet: 3:2, the usual camera frame (our own design).
@@ -59,8 +59,22 @@ pub fn move_focus(at: usize, n: usize, cols: usize, dir: Dir) -> usize {
     match dir {
         Dir::Left => at.saturating_sub(1),
         Dir::Right => (at + 1).min(n - 1),
-        Dir::Up => if at >= cols { at - cols } else { at },
-        Dir::Down => if at + cols < n { at + cols } else if at / cols < (n - 1) / cols { n - 1 } else { at },
+        Dir::Up => {
+            if at >= cols {
+                at - cols
+            } else {
+                at
+            }
+        }
+        Dir::Down => {
+            if at + cols < n {
+                at + cols
+            } else if at / cols < (n - 1) / cols {
+                n - 1
+            } else {
+                at
+            }
+        }
     }
 }
 
@@ -80,7 +94,6 @@ pub struct SurveyView {
     grid: gtk::Grid,
     bar: MarksRow,
     message: gtk::Label,
-    data: PathBuf,
     seq: RefCell<Option<Sequence>>,
     tiles: RefCell<Vec<Tile>>,
     /// The pictures, with the longer side they were made at.
@@ -95,11 +108,11 @@ pub struct SurveyView {
     grid_size: Cell<(usize, usize)>,
     done: async_channel::Sender<Made>,
     /// The marks could not be written: said until the next move.
-    error: RefCell<Option<String>>,
+    unmarked: RefCell<Unmarked>,
 }
 
 impl SurveyView {
-    pub fn new(data: PathBuf) -> Rc<SurveyView> {
+    pub fn new() -> Rc<SurveyView> {
         let grid = gtk::Grid::new();
         grid.set_row_homogeneous(true);
         grid.set_column_homogeneous(true);
@@ -134,7 +147,6 @@ impl SurveyView {
             grid,
             bar,
             message,
-            data,
             seq: RefCell::default(),
             tiles: RefCell::default(),
             pictures: RefCell::default(),
@@ -143,7 +155,7 @@ impl SurveyView {
             area: Cell::new((800.0, 600.0)), // our own design: only until `start` gives the real one
             grid_size: Cell::new((1, 1)),
             done,
-            error: RefCell::default(),
+            unmarked: RefCell::default(),
         });
         let weak = Rc::downgrade(&view);
         glib::MainContext::default().spawn_local(async move {
@@ -152,7 +164,9 @@ impl SurveyView {
                 let edge = view.loading.borrow_mut().remove(&path).unwrap_or(MIN_EDGE);
                 match made {
                     Some((w, h, rgba)) => {
-                        view.pictures.borrow_mut().insert(path, (edge, texture(w, h, rgba)));
+                        view.pictures
+                            .borrow_mut()
+                            .insert(path, (edge, texture(w, h, rgba)));
                     }
                     None => {
                         view.failed.borrow_mut().insert(path);
@@ -174,11 +188,13 @@ impl SurveyView {
         if items.len() < 2 {
             return false;
         }
-        let Some(first) = items.first().map(|i| i.path.clone()) else { return false };
+        let Some(first) = items.first().map(|i| i.path.clone()) else {
+            return false;
+        };
         *self.seq.borrow_mut() = Sequence::new(items, &first);
         self.area.set(area);
         self.failed.borrow_mut().clear();
-        *self.error.borrow_mut() = None;
+        self.unmarked.take();
         self.build();
         self.refresh();
         true
@@ -214,7 +230,11 @@ impl SurveyView {
 
     #[cfg(test)]
     pub fn pictures_ready(&self) -> bool {
-        self.seq.borrow().as_ref().is_some_and(|s| s.items().iter().all(|i| self.pictures.borrow().contains_key(&i.path)))
+        self.seq.borrow().as_ref().is_some_and(|s| {
+            s.items()
+                .iter()
+                .all(|i| self.pictures.borrow().contains_key(&i.path))
+        })
     }
 
     /// An arrow: the focus moves, marking nothing.
@@ -232,7 +252,6 @@ impl SurveyView {
             let delta = to as isize - s.at() as isize;
             s.go(delta);
         }
-        *self.error.borrow_mut() = None;
         self.refresh();
     }
 
@@ -242,14 +261,21 @@ impl SurveyView {
         self.message.text().into()
     }
 
-    /// A marking key: the photo with the focus is marked and written; the focus stays.
-    /// Gives where the mark went, when there is a change.
-    pub fn mark(&self, change: &Change) -> Option<crate::sequence::Marked> {
-        let result = self.seq.borrow_mut().as_mut()?.mark(&self.data, &**change);
-        let (marked, error) = result.map_or_else(|e| (None, Some(e)), |marked| (marked, None));
-        *self.error.borrow_mut() = error;
+    /// These photos have other marks: the tiles say so.
+    pub fn update_marks(&self, photos: &[(PathBuf, revela_ajustes::Marks)]) {
+        if let Some(s) = self.seq.borrow_mut().as_mut() {
+            photos
+                .iter()
+                .for_each(|(photo, marks)| s.set_marks(photo, *marks));
+        }
         self.refresh();
-        marked
+    }
+
+    /// How the writes of marks went; gives what is said of them.
+    pub fn marks_written(&self, went: &Wrote) -> Option<String> {
+        self.unmarked.borrow_mut().wrote(went);
+        self.refresh();
+        self.unmarked.borrow().said()
     }
 
     /// Delete or Backspace: the photo with the focus leaves the mosaic (the file is left alone) and the
@@ -271,11 +297,32 @@ impl SurveyView {
             (w, h) if w > 1 && h > 1 => (w as f32, h as f32),
             _ => self.area.get(),
         };
-        let aspects: Vec<f32> = seq.items().iter().filter_map(|i| self.pictures.borrow().get(&i.path).map(|(_, t)| t.width() as f32 / t.height() as f32)).collect();
-        let aspect = if aspects.is_empty() { ASSUMED_ASPECT } else { aspects.iter().sum::<f32>() / aspects.len() as f32 };
+        let aspects: Vec<f32> = seq
+            .items()
+            .iter()
+            .filter_map(|i| {
+                self.pictures
+                    .borrow()
+                    .get(&i.path)
+                    .map(|(_, t)| t.width() as f32 / t.height() as f32)
+            })
+            .collect();
+        let aspect = if aspects.is_empty() {
+            ASSUMED_ASPECT
+        } else {
+            aspects.iter().sum::<f32>() / aspects.len() as f32
+        };
         let (cols, rows) = layout(n, (w, h), aspect);
         let old = self.grid_size.replace((cols, rows));
-        if old == (cols, rows) && self.tiles.borrow().len() == n && self.tiles.borrow().iter().zip(seq.items()).all(|(t, i)| t.root.widget_name().as_str() == i.path.to_string_lossy()) {
+        if old == (cols, rows)
+            && self.tiles.borrow().len() == n
+            && self
+                .tiles
+                .borrow()
+                .iter()
+                .zip(seq.items())
+                .all(|(t, i)| t.root.widget_name().as_str() == i.path.to_string_lossy())
+        {
             return;
         }
         while let Some(child) = self.grid.first_child() {
@@ -311,8 +358,14 @@ impl SurveyView {
             frame.set_child(Some(&root));
             let (row, col) = (i / cols, i % cols);
             let shift = if row == rows - 1 { cols - short } else { 0 };
-            self.grid.attach(&frame, (2 * col + shift) as i32, row as i32, 2, 1);
-            tiles.push(Tile { frame, root, picture, marks });
+            self.grid
+                .attach(&frame, (2 * col + shift) as i32, row as i32, 2, 1);
+            tiles.push(Tile {
+                frame,
+                root,
+                picture,
+                marks,
+            });
         }
         *self.tiles.borrow_mut() = tiles;
         // the pictures for cells of this size
@@ -326,7 +379,10 @@ impl SurveyView {
     fn request(&self, path: PathBuf, edge: u32) {
         let have = self.pictures.borrow().get(&path).map(|(e, _)| *e);
         // a picture within 10% of the size wanted is kept: our own design, so a small change of the mosaic asks for nothing
-        if have.is_some_and(|e| e as f32 >= edge as f32 * 0.9) || self.failed.borrow().contains(&path) || self.loading.borrow().get(&path).is_some_and(|&e| e >= edge) {
+        if have.is_some_and(|e| e as f32 >= edge as f32 * 0.9)
+            || self.failed.borrow().contains(&path)
+            || self.loading.borrow().get(&path).is_some_and(|&e| e >= edge)
+        {
             return;
         }
         self.loading.borrow_mut().insert(path.clone(), edge);
@@ -344,13 +400,26 @@ impl SurveyView {
             }
             tile.picture.set_paintable(texture.as_ref());
             // a rejected photo stays in the mosaic, faded as in the grid
-            tile.picture.set_opacity(if item.marks.flag == Flag::Rejected { 0.5 } else { 1.0 });
+            tile.picture.set_opacity(if item.marks.flag == Flag::Rejected {
+                0.5
+            } else {
+                1.0
+            });
             let flag = match item.marks.flag {
                 Flag::Picked => "✓",
                 Flag::Rejected => "✕",
                 Flag::None => "",
             };
-            let text = format!("{} {flag}", if item.marks.stars > 0 { stars_text(item.marks.stars) } else { String::new() }).trim().to_string();
+            let text = format!(
+                "{} {flag}",
+                if item.marks.stars > 0 {
+                    stars_text(item.marks.stars)
+                } else {
+                    String::new()
+                }
+            )
+            .trim()
+            .to_string();
             tile.marks.set_text(&text);
             tile.marks.set_visible(!text.is_empty());
             if i == seq.at() {
@@ -360,10 +429,14 @@ impl SurveyView {
             }
         }
         self.bar.set(seq.current());
-        let text = if let Some(e) = self.error.borrow().as_ref() {
-            format!("{}\n{e}", gettext("Não foi possível gravar a marca."))
+        let text = if let Some(said) = self.unmarked.borrow().said() {
+            said
+        } else if self.failed.borrow().contains(&seq.current().path) {
+            gettext("Não foi possível ler esta foto.")
         } else {
-            gettext("← → ↑ ↓ andam o foco; clique numa foto também. 0 a 5, P, X, U e 6 a 9 marcam a foto com o foco. Delete ou Backspace tiram a foto do mosaico, sem apagar nada do disco. Esc ou N voltam.")
+            gettext(
+                "← → ↑ ↓ andam o foco; clique numa foto também. 0 a 5, P, X, U e 6 a 9 marcam a foto com o foco. Delete ou Backspace tiram a foto do mosaico, sem apagar nada do disco. Esc ou N voltam.",
+            )
         };
         self.message.set_text(&text);
     }
@@ -389,7 +462,10 @@ mod tests {
                 for c in 1..=n {
                     let r = n.div_ceil(c);
                     let w = (area.0 / c as f32).min(area.1 / r as f32 * 1.5);
-                    assert!(w <= best + 1e-3, "{n} photos: {c} x {r} gives {w}, the layout {best}");
+                    assert!(
+                        w <= best + 1e-3,
+                        "{n} photos: {c} x {r} gives {w}, the layout {best}"
+                    );
                 }
             }
         }
@@ -405,8 +481,16 @@ mod tests {
         // 7 photos in 3 columns: rows of 3, 3 and 1
         let go = |at, dir| move_focus(at, 7, 3, dir);
         assert_eq!((go(0, Dir::Left), go(0, Dir::Up)), (0, 0));
-        assert_eq!((go(2, Dir::Right), go(6, Dir::Right)), (3, 6), "right goes on to the next row, and stops at the end");
-        assert_eq!((go(4, Dir::Up), go(4, Dir::Down)), (1, 6), "down to the short last row lands on its photo");
+        assert_eq!(
+            (go(2, Dir::Right), go(6, Dir::Right)),
+            (3, 6),
+            "right goes on to the next row, and stops at the end"
+        );
+        assert_eq!(
+            (go(4, Dir::Up), go(4, Dir::Down)),
+            (1, 6),
+            "down to the short last row lands on its photo"
+        );
         assert_eq!((go(3, Dir::Down), go(6, Dir::Down), go(6, Dir::Up)), (6, 6, 3));
         assert_eq!(move_focus(0, 2, 2, Dir::Down), 0);
     }

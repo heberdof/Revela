@@ -79,15 +79,24 @@ pub fn detect_lines(grey: &[f32], w: usize, h: usize) -> Vec<Segment> {
     let mut strengths = Vec::with_capacity(w * h);
     for y in 1..h - 1 {
         for x in 1..w - 1 {
-            let gx = (at(x + 1, y - 1) + 2.0 * at(x + 1, y) + at(x + 1, y + 1) - at(x - 1, y - 1) - 2.0 * at(x - 1, y) - at(x - 1, y + 1)) / 8.0;
-            let gy = (at(x - 1, y + 1) + 2.0 * at(x, y + 1) + at(x + 1, y + 1) - at(x - 1, y - 1) - 2.0 * at(x, y - 1) - at(x + 1, y - 1)) / 8.0;
+            let gx = (at(x + 1, y - 1) + 2.0 * at(x + 1, y) + at(x + 1, y + 1)
+                - at(x - 1, y - 1)
+                - 2.0 * at(x - 1, y)
+                - at(x - 1, y + 1))
+                / 8.0;
+            let gy = (at(x - 1, y + 1) + 2.0 * at(x, y + 1) + at(x + 1, y + 1)
+                - at(x - 1, y - 1)
+                - 2.0 * at(x, y - 1)
+                - at(x + 1, y - 1))
+                / 8.0;
             let m = gx.hypot(gy);
             grad[y * w + x] = (gx, gy, m);
             strengths.push(m);
         }
     }
     strengths.sort_by(|a, b| a.total_cmp(b));
-    let cut = strengths[((strengths.len() as f32 * (1.0 - EDGE_SHARE)) as usize).min(strengths.len() - 1)].max(EDGE_FLOOR);
+    let cut = strengths[((strengths.len() as f32 * (1.0 - EDGE_SHARE)) as usize).min(strengths.len() - 1)]
+        .max(EDGE_FLOOR);
     let edges: Vec<(usize, usize, f32, f32)> = (1..h - 1)
         .flat_map(|y| (1..w - 1).map(move |x| (x, y)))
         .filter_map(|(x, y)| {
@@ -105,7 +114,10 @@ pub fn detect_lines(grey: &[f32], w: usize, h: usize) -> Vec<Segment> {
     let rho_len = (w + h) + 2;
     let mut acc = vec![0.0f32; bins * rho_len];
     let spread = (VOTE_SPREAD / ANGLE_STEP).round() as i32;
-    let cos_sin: Vec<(f32, f32)> = (0..bins).map(|i| (i as f32 * ANGLE_STEP).to_radians()).map(|a| (a.cos(), a.sin())).collect();
+    let cos_sin: Vec<(f32, f32)> = (0..bins)
+        .map(|i| (i as f32 * ANGLE_STEP).to_radians())
+        .map(|a| (a.cos(), a.sin()))
+        .collect();
     for &(x, y, m, g) in &edges {
         let centre = (g / ANGLE_STEP).round() as i32;
         for d in -spread..=spread {
@@ -122,7 +134,11 @@ pub fn detect_lines(grey: &[f32], w: usize, h: usize) -> Vec<Segment> {
     // a peak under this share of the strongest is texture, not a line (our own design)
     let floor = acc.iter().cloned().fold(0.0, f32::max) * 0.15;
     while found.len() < MAX_LINES {
-        let (best, &top) = acc.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).expect("not empty");
+        let (best, &top) = acc
+            .iter()
+            .enumerate()
+            .max_by(|a, b| a.1.total_cmp(b.1))
+            .expect("not empty");
         if top < floor || top <= 0.0 {
             break;
         }
@@ -167,8 +183,17 @@ pub fn detect_lines(grey: &[f32], w: usize, h: usize) -> Vec<Segment> {
                 break;
             }
             let n = inliers.len() as f32;
-            (mx, my) = (inliers.iter().map(|p| p.0).sum::<f32>() / n, inliers.iter().map(|p| p.1).sum::<f32>() / n);
-            let (sxx, syy, sxy) = inliers.iter().fold((0.0, 0.0, 0.0), |a, p| (a.0 + (p.0 - mx).powi(2), a.1 + (p.1 - my).powi(2), a.2 + (p.0 - mx) * (p.1 - my)));
+            (mx, my) = (
+                inliers.iter().map(|p| p.0).sum::<f32>() / n,
+                inliers.iter().map(|p| p.1).sum::<f32>() / n,
+            );
+            let (sxx, syy, sxy) = inliers.iter().fold((0.0, 0.0, 0.0), |a, p| {
+                (
+                    a.0 + (p.0 - mx).powi(2),
+                    a.1 + (p.1 - my).powi(2),
+                    a.2 + (p.0 - mx) * (p.1 - my),
+                )
+            });
             (ty, tx) = (0.5 * (2.0 * sxy).atan2(sxx - syy)).sin_cos();
             // the normal of the refined line, as an angle of 0 to 180 degrees
             psi = (tx.atan2(-ty).to_degrees()).rem_euclid(180.0);
@@ -179,10 +204,15 @@ pub fn detect_lines(grey: &[f32], w: usize, h: usize) -> Vec<Segment> {
             continue;
         }
         // Several peaks can settle on the same line: it counts once.
-        if kept.iter().any(|&(p, r): &(f32, f32)| ((p - psi + 90.0).rem_euclid(180.0) - 90.0).abs() < SAME_ANGLE && (r - rho).abs() < SAME_DISTANCE) {
+        if kept.iter().any(|&(p, r): &(f32, f32)| {
+            ((p - psi + 90.0).rem_euclid(180.0) - 90.0).abs() < SAME_ANGLE && (r - rho).abs() < SAME_DISTANCE
+        }) {
             continue;
         }
-        let mut along: Vec<f32> = inliers.iter().map(|p| (p.0 - mx) * tx + (p.1 - my) * ty).collect();
+        let mut along: Vec<f32> = inliers
+            .iter()
+            .map(|p| (p.0 - mx) * tx + (p.1 - my) * ty)
+            .collect();
         along.sort_by(|a, b| a.total_cmp(b));
         let (mut best, mut start) = ((0.0f32, 0.0f32), along[0]);
         for pair in along.windows(2) {
@@ -202,7 +232,12 @@ pub fn detect_lines(grey: &[f32], w: usize, h: usize) -> Vec<Segment> {
         }
         let point = |s: f32| [(mx + s * tx + 0.5) / w as f32, (my + s * ty + 0.5) / h as f32];
         kept.push((psi, rho));
-        out.push(Segment { a: point(best.0), b: point(best.1), weight: (best.1 - best.0) / diag, axis: None });
+        out.push(Segment {
+            a: point(best.0),
+            b: point(best.1),
+            weight: (best.1 - best.0) / diag,
+            axis: None,
+        });
     }
     out.sort_by(|a, b| b.weight.total_cmp(&a.weight));
     out
@@ -233,14 +268,36 @@ fn longest_run(mut points: Vec<(f32, f32)>, t: (f32, f32), gap: f32) -> Vec<(f32
 /// vertical and the more level ones horizontal, judged on the photo as it is before any
 /// straightening or perspective, so the answer does not change as the bars move.
 pub fn guide_segments(crop: &Crop, distortion: f32, w: u32, h: u32) -> Vec<Segment> {
-    let base = Geometry::new(&Crop { angle: 0.0, vertical: 0.0, horizontal: 0.0, scale: 1.0, aspect: 0.0, rect: [0.0, 0.0, 1.0, 1.0], ..*crop }, distortion, w, h);
+    let base = Geometry::new(
+        &Crop {
+            angle: 0.0,
+            vertical: 0.0,
+            horizontal: 0.0,
+            scale: 1.0,
+            aspect: 0.0,
+            rect: [0.0, 0.0, 1.0, 1.0],
+            ..*crop
+        },
+        distortion,
+        w,
+        h,
+    );
     crop.guides[..(crop.guide_count as usize).min(crate::GUIDES)]
         .iter()
         .map(|g| {
             let (a, b) = ([g[0], g[1]], [g[2], g[3]]);
             let (oa, ob) = (base.to_output(a), base.to_output(b));
             let (dx, dy) = ((ob[0] - oa[0]) * base.canvas.0, (ob[1] - oa[1]) * base.canvas.1);
-            Segment { a, b, weight: 1.0, axis: Some(if dy.abs() >= dx.abs() { Axis::Vertical } else { Axis::Horizontal }) }
+            Segment {
+                a,
+                b,
+                weight: 1.0,
+                axis: Some(if dy.abs() >= dx.abs() {
+                    Axis::Vertical
+                } else {
+                    Axis::Horizontal
+                }),
+            }
         })
         .collect()
 }
@@ -253,7 +310,10 @@ fn deviation(g: &Geometry, s: &Segment) -> Option<f32> {
     if !(dx.is_finite() && dy.is_finite()) || dx.abs() + dy.abs() > 1e6 {
         return None;
     }
-    let (from_vertical, from_horizontal) = (dx.abs().atan2(dy.abs()).to_degrees(), dy.abs().atan2(dx.abs()).to_degrees());
+    let (from_vertical, from_horizontal) = (
+        dx.abs().atan2(dy.abs()).to_degrees(),
+        dy.abs().atan2(dx.abs()).to_degrees(),
+    );
     Some(match s.axis {
         Some(Axis::Vertical) => from_vertical,
         Some(Axis::Horizontal) => from_horizontal,
@@ -270,19 +330,55 @@ const CAP: f32 = 10.0;
 const BAR_COST: f32 = 4.0;
 
 fn cost(crop: &Crop, distortion: f32, w: u32, h: u32, lines: &[Segment]) -> f32 {
-    let g = Geometry::new(&Crop { rect: [0.0, 0.0, 1.0, 1.0], ..*crop }, distortion, w, h);
+    let g = Geometry::new(
+        &Crop {
+            rect: [0.0, 0.0, 1.0, 1.0],
+            ..*crop
+        },
+        distortion,
+        w,
+        h,
+    );
     let total: f32 = lines.iter().map(|l| l.weight).sum();
-    let sum: f32 = lines.iter().map(|l| l.weight * deviation(&g, l).map_or(CAP, |d| if l.axis.is_some() { d } else { d.min(CAP) }).powi(2)).sum();
+    let sum: f32 = lines
+        .iter()
+        .map(|l| {
+            l.weight
+                * deviation(&g, l)
+                    .map_or(CAP, |d| if l.axis.is_some() { d } else { d.min(CAP) })
+                    .powi(2)
+        })
+        .sum();
     sum + total * BAR_COST * (crop.vertical.powi(2) + crop.horizontal.powi(2))
 }
 
 /// The angle and perspective of `crop` that put `lines` on the axes, as far as `mode` allows
 /// (the rest of the crop is kept). `None` without lines.
-pub fn fit_lines(crop: &Crop, distortion: f32, w: u32, h: u32, lines: &[Segment], mode: Perspective) -> Option<Crop> {
+pub fn fit_lines(
+    crop: &Crop,
+    distortion: f32,
+    w: u32,
+    h: u32,
+    lines: &[Segment],
+    mode: Perspective,
+) -> Option<Crop> {
     if lines.is_empty() {
         return None;
     }
-    let start = Crop { angle: 0.0, vertical: if mode == Perspective::Level { crop.vertical } else { 0.0 }, horizontal: if mode == Perspective::Full { 0.0 } else { crop.horizontal }, ..*crop };
+    let start = Crop {
+        angle: 0.0,
+        vertical: if mode == Perspective::Level {
+            crop.vertical
+        } else {
+            0.0
+        },
+        horizontal: if mode == Perspective::Full {
+            0.0
+        } else {
+            crop.horizontal
+        },
+        ..*crop
+    };
     let eval = |c: &Crop| cost(c, distortion, w, h, lines);
     // The angle first, over the whole range a hand could be off by. The capped cost has flat
     // stretches, so the search runs from the best angle of the grid and from none at all, and
@@ -295,11 +391,17 @@ pub fn fit_lines(crop: &Crop, distortion: f32, w: u32, h: u32, lines: &[Segment]
             (grid_cost, grid_angle) = (c, a);
         }
     }
-    [Crop { angle: grid_angle, ..start }, start]
-        .into_iter()
-        .map(|from| descend(from, mode, &eval))
-        .min_by(|a, b| a.1.total_cmp(&b.1))
-        .map(|(c, _)| c)
+    [
+        Crop {
+            angle: grid_angle,
+            ..start
+        },
+        start,
+    ]
+    .into_iter()
+    .map(|from| descend(from, mode, &eval))
+    .min_by(|a, b| a.1.total_cmp(&b.1))
+    .map(|(c, _)| c)
 }
 
 /// Pattern search from `best`: every number the mode owns, in turn, one step each way, with a
@@ -338,7 +440,14 @@ fn descend(mut best: Crop, mode: Perspective, eval: &impl Fn(&Crop) -> f32) -> (
 
 /// [`fit_lines`] on the guide lines drawn on the crop, taking all three.
 pub fn fit_guides(crop: &Crop, distortion: f32, w: u32, h: u32) -> Option<Crop> {
-    fit_lines(crop, distortion, w, h, &guide_segments(crop, distortion, w, h), Perspective::Full)
+    fit_lines(
+        crop,
+        distortion,
+        w,
+        h,
+        &guide_segments(crop, distortion, w, h),
+        Perspective::Full,
+    )
 }
 
 #[cfg(test)]
@@ -392,7 +501,15 @@ mod tests {
         for deg in [4.0f32, -6.5, 0.0] {
             let found = detect_lines(&building(W, H, deg), W, H);
             assert!(found.len() >= 6, "{deg}: only {} lines", found.len());
-            let fit = fit_lines(&Crop::default(), 0.0, W as u32, H as u32, &found, Perspective::Level).unwrap();
+            let fit = fit_lines(
+                &Crop::default(),
+                0.0,
+                W as u32,
+                H as u32,
+                &found,
+                Perspective::Level,
+            )
+            .unwrap();
             // the picture was turned `deg` clockwise: straightening it takes `-deg`
             assert!((fit.angle + deg).abs() < 0.5, "{deg}: got {}", fit.angle);
             let g = Geometry::new(&fit, 0.0, W as u32, H as u32);
@@ -408,7 +525,10 @@ mod tests {
         (0..5)
             .map(|i| {
                 let xb = 70.0 + i as f32 * 65.0;
-                ([xb, h as f32 - 20.0], [w as f32 / 2.0 + (xb - w as f32 / 2.0) * 0.75, 20.0])
+                (
+                    [xb, h as f32 - 20.0],
+                    [w as f32 / 2.0 + (xb - w as f32 / 2.0) * 0.75, 20.0],
+                )
             })
             .collect()
     }
@@ -417,16 +537,39 @@ mod tests {
     fn the_auto_vertical_straightens_leaning_uprights_and_the_bars_say_so() {
         let found = detect_lines(&drawn(W, H, &converging(W, H)), W, H);
         assert!(found.len() >= 4, "{}", found.len());
-        let level = fit_lines(&Crop::default(), 0.0, W as u32, H as u32, &found, Perspective::Level).unwrap();
-        let fit = fit_lines(&Crop::default(), 0.0, W as u32, H as u32, &found, Perspective::Vertical).unwrap();
+        let level = fit_lines(
+            &Crop::default(),
+            0.0,
+            W as u32,
+            H as u32,
+            &found,
+            Perspective::Level,
+        )
+        .unwrap();
+        let fit = fit_lines(
+            &Crop::default(),
+            0.0,
+            W as u32,
+            H as u32,
+            &found,
+            Perspective::Vertical,
+        )
+        .unwrap();
         assert!(fit.vertical.abs() > 0.1, "{}", fit.vertical);
         assert_eq!(fit.horizontal, 0.0);
         let worst = |c: &Crop| {
             let g = Geometry::new(c, 0.0, W as u32, H as u32);
-            found.iter().map(|l| deviation(&g, l).unwrap()).fold(0.0, f32::max)
+            found
+                .iter()
+                .map(|l| deviation(&g, l).unwrap())
+                .fold(0.0, f32::max)
         };
         assert!(worst(&fit) < 1.5, "{}", worst(&fit));
-        assert!(worst(&level) > 3.0, "the turn alone cannot stand them up: {}", worst(&level));
+        assert!(
+            worst(&level) > 3.0,
+            "the turn alone cannot stand them up: {}",
+            worst(&level)
+        );
     }
 
     #[test]
@@ -438,7 +581,12 @@ mod tests {
                 let p = |q: [f32; 2]| [q[0] / W as f32, q[1] / H as f32];
                 let mut g = [[0.0; 4]; crate::GUIDES];
                 for (k, i) in [0usize, 4].into_iter().enumerate() {
-                    g[k] = [p(lines[i].0)[0], p(lines[i].0)[1], p(lines[i].1)[0], p(lines[i].1)[1]];
+                    g[k] = [
+                        p(lines[i].0)[0],
+                        p(lines[i].0)[1],
+                        p(lines[i].1)[0],
+                        p(lines[i].1)[1],
+                    ];
                 }
                 g
             },
@@ -465,12 +613,18 @@ mod tests {
         let mut lines = vec![];
         for i in 0..6 {
             let xb = 150.0 + i as f32 * 120.0;
-            lines.push((turn([xb, 560.0]), turn([w as f32 / 2.0 + (xb - w as f32 / 2.0) * 0.75, 40.0])));
+            lines.push((
+                turn([xb, 560.0]),
+                turn([w as f32 / 2.0 + (xb - w as f32 / 2.0) * 0.75, 40.0]),
+            ));
         }
         for j in 0..4 {
             let y = 150.0 + j as f32 * 110.0;
             let k = 1.0 - 0.25 * (560.0 - y) / 520.0;
-            lines.push((turn([w as f32 / 2.0 - 375.0 * k, y]), turn([w as f32 / 2.0 + 375.0 * k, y])));
+            lines.push((
+                turn([w as f32 / 2.0 - 375.0 * k, y]),
+                turn([w as f32 / 2.0 + 375.0 * k, y]),
+            ));
         }
         drawn(w, h, &lines)
     }
@@ -483,8 +637,14 @@ mod tests {
         let found = detect_lines(&grey, w, h);
         let fit = fit_lines(&Crop::default(), 0.0, 900, 600, &found, Perspective::Vertical).unwrap();
         let g = Geometry::new(&fit, 0.0, 900, 600);
-        let worst = found.iter().map(|l| deviation(&g, l).unwrap()).fold(0.0, f32::max);
-        assert!(fit.angle.abs() > 1.0 && fit.vertical.abs() > 0.05 && fit.horizontal == 0.0, "{fit:?}");
+        let worst = found
+            .iter()
+            .map(|l| deviation(&g, l).unwrap())
+            .fold(0.0, f32::max);
+        assert!(
+            fit.angle.abs() > 1.0 && fit.vertical.abs() > 0.05 && fit.horizontal == 0.0,
+            "{fit:?}"
+        );
         assert!(worst < 1.5, "every line found stands: {worst}");
     }
 

@@ -55,7 +55,12 @@ impl Geometry {
             angle: crop.angle.to_radians(),
             turns: crop.turns % 4,
             mirror: crop.mirror,
-            persp: [1.0 / (stretch * scale), stretch / scale, crop.horizontal * PERSPECTIVE_K, crop.vertical * PERSPECTIVE_K],
+            persp: [
+                1.0 / (stretch * scale),
+                stretch / scale,
+                crop.horizontal * PERSPECTIVE_K,
+                crop.vertical * PERSPECTIVE_K,
+            ],
             k1: distortion * DISTORTION_K,
         }
     }
@@ -86,7 +91,11 @@ impl Geometry {
         // Divided by 1 + k when k > 0, so the corner of the photo stays the corner: no empty corners to crop away.
         let f = (1.0 + self.k1 * r2) / (1.0 + self.k1.max(0.0));
         let (u, v) = (u * f, v * f);
-        unturn([(u * r + cw / 2.0) / cw, (v * r + ch / 2.0) / ch], self.turns, self.mirror)
+        unturn(
+            [(u * r + cw / 2.0) / cw, (v * r + ch / 2.0) / ch],
+            self.turns,
+            self.mirror,
+        )
     }
 
     /// Where the point `p` of the upright photo shows in the output: the inverse of
@@ -107,7 +116,11 @@ impl Geometry {
             a -= g / if d.abs() < 1e-3 { 1e-3f32.copysign(d) } else { d };
         }
         // the point moves from radius `rd / (1 + k)` (when k > 0) to radius `a`
-        let k = if rd > 1e-9 { a * (1.0 + self.k1.max(0.0)) / rd } else { 1.0 };
+        let k = if rd > 1e-9 {
+            a * (1.0 + self.k1.max(0.0)) / rd
+        } else {
+            1.0
+        };
         let (u, v) = (u * k, v * k);
         let (s, c) = self.angle.sin_cos();
         let (u, v) = (u * c - v * s, u * s + v * c);
@@ -115,7 +128,10 @@ impl Geometry {
         let (u2, v2) = (u / ax, v / ay);
         let w = 1.0 / (1.0 - kh * u2 - kv * v2);
         let (u, v) = (u2 * w, v2 * w);
-        [((u * r + cw / 2.0) / cw - self.rect[0]) / self.rect[2], ((v * r + ch / 2.0) / ch - self.rect[1]) / self.rect[3]]
+        [
+            ((u * r + cw / 2.0) / cw - self.rect[0]) / self.rect[2],
+            ((v * r + ch / 2.0) / ch - self.rect[1]) / self.rect[3],
+        ]
     }
 
     /// True when `p` of the source is inside the photo.
@@ -157,7 +173,17 @@ mod tests {
     use super::*;
 
     fn bent() -> Geometry {
-        let crop = Crop { rect: [0.1, 0.05, 0.8, 0.9], angle: 4.0, turns: 1, mirror: true, vertical: 0.3, horizontal: -0.2, scale: 1.2, aspect: 0.25, ..Default::default() };
+        let crop = Crop {
+            rect: [0.1, 0.05, 0.8, 0.9],
+            angle: 4.0,
+            turns: 1,
+            mirror: true,
+            vertical: 0.3,
+            horizontal: -0.2,
+            scale: 1.2,
+            aspect: 0.25,
+            ..Default::default()
+        };
         Geometry::new(&crop, -0.4, 600, 400)
     }
 
@@ -166,17 +192,36 @@ mod tests {
         let g = Geometry::new(&Crop::default(), 0.0, 600, 400);
         for p in [[0.0, 0.0], [0.3, 0.8], [1.0, 1.0]] {
             let q = g.to_source(p);
-            assert!((q[0] - p[0]).abs() < 1e-6 && (q[1] - p[1]).abs() < 1e-6, "{p:?} {q:?}");
+            assert!(
+                (q[0] - p[0]).abs() < 1e-6 && (q[1] - p[1]).abs() < 1e-6,
+                "{p:?} {q:?}"
+            );
         }
     }
 
     #[test]
     fn the_turns_and_the_mirror_put_the_corners_where_the_shader_did() {
-        let g = Geometry::new(&Crop { turns: 1, ..Default::default() }, 0.0, 600, 400);
+        let g = Geometry::new(
+            &Crop {
+                turns: 1,
+                ..Default::default()
+            },
+            0.0,
+            600,
+            400,
+        );
         // one quarter turn clockwise: the photo's top left corner is now at the top right
         let q = g.to_source([1.0, 0.0]);
         assert!(q[0].abs() < 1e-6 && q[1].abs() < 1e-6, "{q:?}");
-        let g = Geometry::new(&Crop { mirror: true, ..Default::default() }, 0.0, 600, 400);
+        let g = Geometry::new(
+            &Crop {
+                mirror: true,
+                ..Default::default()
+            },
+            0.0,
+            600,
+            400,
+        );
         assert!((g.to_source([0.0, 0.5])[0] - 1.0).abs() < 1e-6);
     }
 
@@ -187,7 +232,10 @@ mod tests {
             for j in 0..=10 {
                 let p = [i as f32 / 10.0, j as f32 / 10.0];
                 let back = g.to_output(g.to_source(p));
-                assert!((back[0] - p[0]).abs() < 2e-4 && (back[1] - p[1]).abs() < 2e-4, "{p:?} {back:?}");
+                assert!(
+                    (back[0] - p[0]).abs() < 2e-4 && (back[1] - p[1]).abs() < 2e-4,
+                    "{p:?} {back:?}"
+                );
             }
         }
     }
@@ -196,14 +244,27 @@ mod tests {
     fn there_and_back_holds_for_both_signs_of_the_distortion() {
         for distortion in [-1.0, -0.4, 0.2, 1.0] {
             for turns in 0..4 {
-                let g = Geometry::new(&Crop { turns, mirror: turns % 2 == 1, angle: 4.0, ..Default::default() }, distortion, 3000, 2000);
+                let g = Geometry::new(
+                    &Crop {
+                        turns,
+                        mirror: turns % 2 == 1,
+                        angle: 4.0,
+                        ..Default::default()
+                    },
+                    distortion,
+                    3000,
+                    2000,
+                );
                 for p in [[0.3, 0.4], [0.5, 0.5], [0.8, 0.7], [0.05, 0.9]] {
                     let at = g.to_source(p);
                     if !Geometry::inside_photo(at, 0.0) {
                         continue;
                     }
                     let back = g.to_output(at);
-                    assert!((back[0] - p[0]).abs() < 2e-4 && (back[1] - p[1]).abs() < 2e-4, "distortion {distortion}, turns {turns}: {p:?} {back:?}");
+                    assert!(
+                        (back[0] - p[0]).abs() < 2e-4 && (back[1] - p[1]).abs() < 2e-4,
+                        "distortion {distortion}, turns {turns}: {p:?} {back:?}"
+                    );
                 }
             }
         }
@@ -213,7 +274,16 @@ mod tests {
     fn a_bar_at_its_end_keeps_the_picture_in_one_piece() {
         // the homography's denominator never reaches zero, whatever the bars ask for
         for (v, h) in [(1.0, 1.0), (-1.0, 1.0), (1.0, -1.0), (-1.0, -1.0)] {
-            let g = Geometry::new(&Crop { vertical: v, horizontal: h, ..Default::default() }, 0.0, 500, 500);
+            let g = Geometry::new(
+                &Crop {
+                    vertical: v,
+                    horizontal: h,
+                    ..Default::default()
+                },
+                0.0,
+                500,
+                500,
+            );
             let [_, _, kh, kv] = g.persp;
             let worst = 1.0 - (kh.abs() + kv.abs()) * 0.5f32.sqrt();
             assert!(worst > 0.25, "{worst}");
@@ -230,13 +300,24 @@ mod tests {
         let p = g.to_source([1.0, 1.0]);
         assert!((p[0] - 1.0).abs() < 1e-5 && (p[1] - 1.0).abs() < 1e-5, "{p:?}");
         let m = g.to_source([0.5, 0.0]);
-        assert!(m[1] > 0.0 && m[1] < 0.2, "the middle of an edge is drawn in: {m:?}");
+        assert!(
+            m[1] > 0.0 && m[1] < 0.2,
+            "the middle of an edge is drawn in: {m:?}"
+        );
     }
 
     #[test]
     fn a_strong_barrel_correction_does_not_fold_the_picture_over_itself() {
         // zoomed out far enough, the bend turns back: those pixels are outside, not a mirrored photo
-        let g = Geometry::new(&Crop { scale: 0.6, ..Default::default() }, -0.5, 600, 400);
+        let g = Geometry::new(
+            &Crop {
+                scale: 0.6,
+                ..Default::default()
+            },
+            -0.5,
+            600,
+            400,
+        );
         let q = g.to_source([1.0, 1.0]);
         assert!(!Geometry::inside_photo(q, 0.0), "{q:?}");
         let near = g.to_source([0.5, 0.5]);

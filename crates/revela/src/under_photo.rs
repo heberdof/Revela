@@ -51,7 +51,9 @@ impl LayoutManagerImpl for TipAndPhotoOf {
 
     fn allocate(&self, line: &gtk::Widget, width: i32, height: i32, _baseline: i32) {
         let (tip, photo) = parts(line);
-        let put = |w: &gtk::Widget, x: i32, y: i32, wide: i32, tall: i32| w.size_allocate(&gtk::Allocation::new(x, y, wide, tall), -1);
+        let put = |w: &gtk::Widget, x: i32, y: i32, wide: i32, tall: i32| {
+            w.size_allocate(&gtk::Allocation::new(x, y, wide, tall), -1)
+        };
         match beside(&tip, &photo, width) {
             Some(left) => {
                 put(&tip, 0, 0, left, height);

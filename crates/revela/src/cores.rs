@@ -22,8 +22,14 @@ fn rgb(l: f32, c: f32, h: f32) -> (u8, u8, u8) {
 }
 
 fn track(class: &str, stops: &[(u8, u8, u8)]) -> String {
-    let stops: Vec<String> = stops.iter().map(|(r, g, b)| format!("rgb({r}, {g}, {b})")).collect();
-    format!(".revela scale.{class} trough {{ background-image: linear-gradient(to right, {}); }}\n", stops.join(", "))
+    let stops: Vec<String> = stops
+        .iter()
+        .map(|(r, g, b)| format!("rgb({r}, {g}, {b})"))
+        .collect();
+    format!(
+        ".revela scale.{class} trough {{ background-image: linear-gradient(to right, {}); }}\n",
+        stops.join(", ")
+    )
 }
 
 /// The class a slider of one HSL band carries, for the property shown (0 hue, 1 saturation,
@@ -40,10 +46,23 @@ pub fn css() -> String {
     // green and magenta: the OKLab hues of the two ends of the tint axis
     out += &track("cor-matiz", &[rgb(L, C, 145.0), grey, rgb(L, C, 330.0)]);
     for (band, centre) in revela_render::band_centres().into_iter().enumerate() {
-        let hues: Vec<_> = [-1.0, -0.5, 0.0, 0.5, 1.0].iter().map(|t| rgb(L, C, centre + t * HSL_TURN)).collect();
+        let hues: Vec<_> = [-1.0, -0.5, 0.0, 0.5, 1.0]
+            .iter()
+            .map(|t| rgb(L, C, centre + t * HSL_TURN))
+            .collect();
         out += &track(&hsl_class(0, band), &hues);
-        out += &track(&hsl_class(1, band), &[grey, rgb(L, C, centre), rgb(L, C * 1.6, centre)]);
-        out += &track(&hsl_class(2, band), &[rgb(0.40, C, centre), rgb(L, C, centre), rgb(0.90, C * 0.6, centre)]);
+        out += &track(
+            &hsl_class(1, band),
+            &[grey, rgb(L, C, centre), rgb(L, C * 1.6, centre)],
+        );
+        out += &track(
+            &hsl_class(2, band),
+            &[
+                rgb(0.40, C, centre),
+                rgb(L, C, centre),
+                rgb(0.90, C * 0.6, centre),
+            ],
+        );
     }
     let wheel: Vec<_> = (0..=12).map(|i| rgb(L, C, i as f32 * 30.0)).collect();
     out += &track("cor-roda", &wheel);

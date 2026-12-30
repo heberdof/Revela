@@ -9,8 +9,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use gtk4 as gtk;
 use gtk::{gdk, glib, prelude::*};
+use gtk4 as gtk;
 use revela_ajustes::{ColourRange, Crop, Edits, Found, Geometry, LumRange, MAX_MASKS, Mask, Shape, Stroke};
 
 use crate::i18n::{gettext, pgettext};
@@ -43,14 +43,27 @@ pub enum Kind {
 }
 
 /// Every kind, in the order of the buttons: those placed by hand, then those the program finds.
-const KINDS: [Kind; 6] = [Kind::Linear, Kind::Radial, Kind::Brush, Kind::Found(Found::Sky), Kind::Found(Found::Person), Kind::Found(Found::Subject)];
+const KINDS: [Kind; 6] = [
+    Kind::Linear,
+    Kind::Radial,
+    Kind::Brush,
+    Kind::Found(Found::Sky),
+    Kind::Found(Found::Person),
+    Kind::Found(Found::Subject),
+];
 
 impl Kind {
     /// What the button says, which begins the name of its masks, and what it says of itself.
     fn words(self) -> (String, String) {
         match self {
-            Kind::Linear => (gettext("Gradiente"), gettext("Gradiente linear: cheio no começo, nada no fim")),
-            Kind::Radial => (gettext("Radial"), gettext("Radial: uma elipse, com o centro e dois raios")),
+            Kind::Linear => (
+                gettext("Gradiente"),
+                gettext("Gradiente linear: cheio no começo, nada no fim"),
+            ),
+            Kind::Radial => (
+                gettext("Radial"),
+                gettext("Radial: uma elipse, com o centro e dois raios"),
+            ),
             Kind::Brush => (gettext("Pincel"), gettext("Pincel: pinta a máscara na foto")),
             Kind::Found(of) => {
                 let of = found::about(of);
@@ -81,7 +94,12 @@ pub struct Brush {
 impl Default for Brush {
     fn default() -> Self {
         // the same first brush as `Stroke::default` (our own design)
-        Brush { size: 0.05, softness: 0.5, flow: 1.0, erase: false }
+        Brush {
+            size: 0.05,
+            softness: 0.5,
+            flow: 1.0,
+            erase: false,
+        }
     }
 }
 
@@ -172,7 +190,10 @@ impl PhotoView {
     /// the photo (past its edge, or where the lens bend has nothing to show).
     pub fn to_photo(&self, x: f64, y: f64) -> Option<[f32; 2]> {
         let (px, py, pw, ph) = self.place;
-        let framed = [self.rect[0] + ((x - px) / pw) as f32 * self.rect[2], self.rect[1] + ((y - py) / ph) as f32 * self.rect[3]];
+        let framed = [
+            self.rect[0] + ((x - px) / pw) as f32 * self.rect[2],
+            self.rect[1] + ((y - py) / ph) as f32 * self.rect[3],
+        ];
         let p = self.geometry.to_source(framed);
         Geometry::inside_photo(p, 0.0).then_some(p)
     }
@@ -181,7 +202,10 @@ impl PhotoView {
     pub fn to_area(&self, p: [f32; 2]) -> Option<(f64, f64)> {
         let (px, py, pw, ph) = self.place;
         let o = self.geometry.to_output(p);
-        let (u, v) = ((o[0] - self.rect[0]) / self.rect[2], (o[1] - self.rect[1]) / self.rect[3]);
+        let (u, v) = (
+            (o[0] - self.rect[0]) / self.rect[2],
+            (o[1] - self.rect[1]) / self.rect[3],
+        );
         (u.is_finite() && v.is_finite()).then_some((px + u as f64 * pw, py + v as f64 * ph))
     }
 
@@ -207,7 +231,12 @@ fn parts(q: [f32; 2], photo: (u32, u32)) -> [f32; 2] {
 pub fn handles(shape: &Shape, photo: (u32, u32)) -> Vec<(Handle, [f32; 2])> {
     match *shape {
         Shape::Linear { start, end, .. } => vec![(Handle::Start, start), (Handle::End, end)],
-        Shape::Radial { centre, radius, angle, .. } => {
+        Shape::Radial {
+            centre,
+            radius,
+            angle,
+            ..
+        } => {
             let (s, c) = angle.to_radians().sin_cos();
             let o = iso(centre, photo);
             let x = parts([o[0] + radius[0] * c, o[1] + radius[0] * s], photo);
@@ -225,16 +254,34 @@ pub fn dragged(shape: &Shape, handle: Handle, to: [f32; 2], photo: (u32, u32)) -
         (Shape::Linear { start, .. }, Handle::Start) => *start = to,
         (Shape::Linear { end, .. }, Handle::End) => *end = to,
         (Shape::Radial { centre, .. }, Handle::Centre) => *centre = to,
-        (Shape::Radial { centre, radius, angle, .. }, Handle::AxisX) => {
+        (
+            Shape::Radial {
+                centre,
+                radius,
+                angle,
+                ..
+            },
+            Handle::AxisX,
+        ) => {
             let (o, t) = (iso(*centre, photo), iso(to, photo));
             let v = [t[0] - o[0], t[1] - o[1]];
             radius[0] = v[0].hypot(v[1]).max(SMALLEST_RADIUS);
             *angle = v[1].atan2(v[0]).to_degrees();
         }
-        (Shape::Radial { centre, radius, angle, .. }, Handle::AxisY) => {
+        (
+            Shape::Radial {
+                centre,
+                radius,
+                angle,
+                ..
+            },
+            Handle::AxisY,
+        ) => {
             let (o, t) = (iso(*centre, photo), iso(to, photo));
             let (s, c) = angle.to_radians().sin_cos();
-            radius[1] = ((t[0] - o[0]) * -s + (t[1] - o[1]) * c).abs().max(SMALLEST_RADIUS);
+            radius[1] = ((t[0] - o[0]) * -s + (t[1] - o[1]) * c)
+                .abs()
+                .max(SMALLEST_RADIUS);
         }
         _ => {}
     }
@@ -243,7 +290,15 @@ pub fn dragged(shape: &Shape, handle: Handle, to: [f32; 2], photo: (u32, u32)) -
 
 /// True when `p` is inside the ellipse of a radial shape (its edge, not its feather).
 fn inside_ellipse(shape: &Shape, p: [f32; 2], photo: (u32, u32)) -> bool {
-    let Shape::Radial { centre, radius, angle, .. } = *shape else { return false };
+    let Shape::Radial {
+        centre,
+        radius,
+        angle,
+        ..
+    } = *shape
+    else {
+        return false;
+    };
     let (o, q) = (iso(centre, photo), iso(p, photo));
     let (s, c) = angle.to_radians().sin_cos();
     let (x, y) = (q[0] - o[0], q[1] - o[1]);
@@ -256,15 +311,29 @@ pub fn new_shape(kind: Kind, crop: &Crop, distortion: f32, photo: (u32, u32)) ->
     let g = Geometry::new(crop, distortion, photo.0, photo.1);
     let at = |x: f32, y: f32| {
         let p = g.to_source([x, y]);
-        if Geometry::inside_photo(p, 0.0) { p } else { [0.5, 0.5] }
+        if Geometry::inside_photo(p, 0.0) {
+            p
+        } else {
+            [0.5, 0.5]
+        }
     };
     match kind {
-        Kind::Linear => Shape::Linear { start: at(0.5, 0.3), end: at(0.5, 0.6), invert: false },
+        Kind::Linear => Shape::Linear {
+            start: at(0.5, 0.3),
+            end: at(0.5, 0.6),
+            invert: false,
+        },
         Kind::Radial => {
             // a quarter of the cropped picture's long side, in parts of the photo's
             let (cw, ch) = crop.size(photo.0, photo.1);
             let r = 0.25 * cw.max(ch) / photo.0.max(photo.1) as f32;
-            Shape::Radial { centre: at(0.5, 0.5), radius: [r, r * 0.7], angle: 0.0, feather: 0.5, invert: false }
+            Shape::Radial {
+                centre: at(0.5, 0.5),
+                radius: [r, r * 0.7],
+                angle: 0.0,
+                feather: 0.5,
+                invert: false,
+            }
         }
         Kind::Brush => Shape::Brush { strokes: vec![] },
         Kind::Found(_) => unreachable!("found, not placed"),
@@ -275,12 +344,26 @@ pub fn new_shape(kind: Kind, crop: &Crop, distortion: f32, photo: (u32, u32)) ->
 /// first people "Pessoa": a photo seldom has two.
 pub fn default_name(kind: Kind, masks: &[Mask]) -> String {
     let (base, _) = kind.words();
-    (1..).map(|n| if matches!(kind, Kind::Found(_)) && n == 1 { base.clone() } else { format!("{base} {n}") }).find(|name| masks.iter().all(|m| &m.name != name)).expect("numbers do not run out")
+    (1..)
+        .map(|n| {
+            if matches!(kind, Kind::Found(_)) && n == 1 {
+                base.clone()
+            } else {
+                format!("{base} {n}")
+            }
+        })
+        .find(|name| masks.iter().all(|m| &m.name != name))
+        .expect("numbers do not run out")
 }
 
 /// The brush's size after `[` (smaller) or `]` (larger).
 pub fn stepped(size: f32, larger: bool) -> f32 {
-    (if larger { size * SIZE_STEP } else { size / SIZE_STEP }).clamp(SIZE_LEAST, SIZE_MOST)
+    (if larger {
+        size * SIZE_STEP
+    } else {
+        size / SIZE_STEP
+    })
+    .clamp(SIZE_LEAST, SIZE_MOST)
 }
 
 /// What a key does to the brush's size, read by its meaning (the keyval), not by the place of the key: `[` and `,` make it smaller, `]` and `.`
@@ -295,9 +378,19 @@ pub fn size_key(key: gdk::Key) -> Option<bool> {
 
 /// Linear light of Rec. 2020 as sRGB for a swatch (the matrix of ITU-R BT.2087, then the sRGB curve).
 fn swatch_colour(c: [f32; 3]) -> [f64; 3] {
-    let m = [[1.6605, -0.5876, -0.0728], [-0.1246, 1.1329, -0.0083], [-0.0182, -0.1006, 1.1187]];
+    let m = [
+        [1.6605, -0.5876, -0.0728],
+        [-0.1246, 1.1329, -0.0083],
+        [-0.0182, -0.1006, 1.1187],
+    ];
     let lin = |i: usize| (m[i][0] * c[0] + m[i][1] * c[1] + m[i][2] * c[2]).clamp(0.0, 1.0);
-    let enc = |v: f32| if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+    let enc = |v: f32| {
+        if v <= 0.0031308 {
+            v * 12.92
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        }
+    };
     [enc(lin(0)) as f64, enc(lin(1)) as f64, enc(lin(2)) as f64]
 }
 
@@ -367,7 +460,9 @@ pub fn build(
         rows[usize::from(matches!(kind, Kind::Found(_)))].append(&b);
         b
     });
-    let subject_off = crate::hint(&gettext("Assunto vem desligado, porque usa muita memória da placa de vídeo. Para ligar, marque Máscara Assunto no menu da janela."));
+    let subject_off = crate::hint(&gettext(
+        "Assunto vem desligado, porque usa muita memória da placa de vídeo. Para ligar, marque Máscara Assunto no menu da janela.",
+    ));
     body.append(&subject_off);
 
     let status = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -385,7 +480,9 @@ pub fn build(
     list.set_margin_top(6);
     list.update_property(&[gtk::accessible::Property::Label(&gettext("Máscaras da foto"))]);
     body.append(&list);
-    let tip = crate::hint(&gettext("Duplo clique no nome troca o nome; Delete apaga a máscara escolhida. Até 16 máscaras por foto."));
+    let tip = crate::hint(&gettext(
+        "Duplo clique no nome troca o nome; Delete apaga a máscara escolhida. Até 16 máscaras por foto.",
+    ));
     body.append(&tip);
 
     let broken = crate::hint("");
@@ -404,21 +501,33 @@ pub fn build(
     invert.add_css_class("controle");
     detail.append(&invert);
     let radial = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    let feather = mask_bar(&radial, sliders, &chosen, &gettext("Suavidade"), (0.0, 1.0), |m| match m.shape {
-        Shape::Radial { feather, .. } => feather,
-        _ => 0.5,
-    }, |m, v| {
-        if let Shape::Radial { feather, .. } = &mut m.shape {
-            *feather = v;
-        }
-    }, 0.5, crate::amount);
+    let feather = mask_bar(
+        &radial,
+        sliders,
+        &chosen,
+        &gettext("Suavidade"),
+        (0.0, 1.0),
+        |m| match m.shape {
+            Shape::Radial { feather, .. } => feather,
+            _ => 0.5,
+        },
+        |m, v| {
+            if let Shape::Radial { feather, .. } = &mut m.shape {
+                *feather = v;
+            }
+        },
+        0.5,
+        crate::amount,
+    );
     feather.set_tooltip_text(Some(&gettext("Quanto da borda cai aos poucos")));
     detail.append(&radial);
 
     // the brush: its settings for the next stroke, and the eraser
     let brushing = gtk::Box::new(gtk::Orientation::Vertical, 2);
     let eraser = gtk::ToggleButton::with_label(&gettext("Borracha"));
-    eraser.set_tooltip_text(Some(&gettext("Apaga o que o pincel pintou (ou segure Alt ao pintar)")));
+    eraser.set_tooltip_text(Some(&gettext(
+        "Apaga o que o pincel pintou (ou segure Alt ao pintar)",
+    )));
     eraser.set_valign(gtk::Align::End);
     // the eraser sits on the brush's own heading line, so it does not read as a heading itself
     let head = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -444,12 +553,22 @@ pub fn build(
         });
         scale
     };
-    let size = bar(gettext("Tamanho"), SIZE_LEAST as f64, SIZE_MOST as f64, defaults.size, crate::percent);
-    size.set_tooltip_text(Some(&gettext("O diâmetro do pincel, em parte do lado maior da foto ([ e ] mudam)")));
+    let size = bar(
+        gettext("Tamanho"),
+        SIZE_LEAST as f64,
+        SIZE_MOST as f64,
+        defaults.size,
+        crate::percent,
+    );
+    size.set_tooltip_text(Some(&gettext(
+        "O diâmetro do pincel, em parte do lado maior da foto ([ e ] mudam)",
+    )));
     let softness = bar(gettext("Suavidade"), 0.0, 1.0, defaults.softness, crate::amount);
     let flow = bar(gettext("Fluxo"), 0.0, 1.0, defaults.flow, crate::amount);
     flow.set_tooltip_text(Some(&gettext("Quanto cada toque do pincel acrescenta")));
-    brushing.append(&crate::hint(&gettext("[ e ] diminuem e aumentam o tamanho; , e . também.")));
+    brushing.append(&crate::hint(&gettext(
+        "[ e ] diminuem e aumentam o tamanho; , e . também.",
+    )));
     detail.append(&brushing);
 
     // the range of light
@@ -461,21 +580,52 @@ pub fn build(
     let d = LumRange::default();
     type RangeBar = (&'static str, fn(&Mask) -> f32, fn(&mut Mask, f32), f32);
     let range_bars: [RangeBar; 3] = [
-        ("De", |m| m.luminance.map_or(0.0, |l| l.from), |m, v| m.luminance.get_or_insert_with(Default::default).from = v, d.from),
-        ("Até", |m| m.luminance.map_or(1.0, |l| l.to), |m, v| m.luminance.get_or_insert_with(Default::default).to = v, d.to),
-        ("Suavidade", |m| m.luminance.map_or(0.3, |l| l.smooth), |m, v| m.luminance.get_or_insert_with(Default::default).smooth = v, d.smooth),
+        (
+            "De",
+            |m| m.luminance.map_or(0.0, |l| l.from),
+            |m, v| m.luminance.get_or_insert_with(Default::default).from = v,
+            d.from,
+        ),
+        (
+            "Até",
+            |m| m.luminance.map_or(1.0, |l| l.to),
+            |m, v| m.luminance.get_or_insert_with(Default::default).to = v,
+            d.to,
+        ),
+        (
+            "Suavidade",
+            |m| m.luminance.map_or(0.3, |l| l.smooth),
+            |m, v| m.luminance.get_or_insert_with(Default::default).smooth = v,
+            d.smooth,
+        ),
     ];
     for (name, get, set, default) in range_bars {
         let name = gettext(name);
-        mask_bar(&light_box, sliders, &chosen, &name, (0.0, 1.0), get, set, default, crate::hundred_up);
+        mask_bar(
+            &light_box,
+            sliders,
+            &chosen,
+            &name,
+            (0.0, 1.0),
+            get,
+            set,
+            default,
+            crate::hundred_up,
+        );
     }
     detail.append(&light_box);
 
     // the range of colour
     detail.append(&crate::caption(&gettext("Faixa de cor")));
     let pick = gtk::ToggleButton::with_label(&gettext("Conta-gotas"));
-    pick.set_tooltip_text(Some(&gettext("Clique numa cor da foto: a máscara fica só nela e no que se parece com ela")));
-    let swatch = gtk::DrawingArea::builder().content_width(22).content_height(16).valign(gtk::Align::Center).build();
+    pick.set_tooltip_text(Some(&gettext(
+        "Clique numa cor da foto: a máscara fica só nela e no que se parece com ela",
+    )));
+    let swatch = gtk::DrawingArea::builder()
+        .content_width(22)
+        .content_height(16)
+        .valign(gtk::Align::Center)
+        .build();
     let clear = gtk::Button::with_label(&gettext("Tirar"));
     clear.set_tooltip_text(Some(&gettext("Tira a faixa de cor")));
     let picker = gtk::Box::new(gtk::Orientation::Horizontal, 6);
@@ -484,43 +634,148 @@ pub fn build(
     picker.append(&clear);
     detail.append(&picker);
     let colour_box = gtk::Box::new(gtk::Orientation::Vertical, 2);
-    mask_bar(&colour_box, sliders, &chosen, &gettext("Tolerância"), (0.0, 1.0), |m| m.colour.map_or(0.4, |c| c.tolerance), |m, v| {
-        if let Some(c) = m.colour.as_mut() {
-            c.tolerance = v;
-        }
-    }, ColourRange::default().tolerance, crate::hundred_up);
+    mask_bar(
+        &colour_box,
+        sliders,
+        &chosen,
+        &gettext("Tolerância"),
+        (0.0, 1.0),
+        |m| m.colour.map_or(0.4, |c| c.tolerance),
+        |m, v| {
+            if let Some(c) = m.colour.as_mut() {
+                c.tolerance = v;
+            }
+        },
+        ColourRange::default().tolerance,
+        crate::hundred_up,
+    );
     detail.append(&colour_box);
 
     // the adjustments
-    type Bar = (&'static str, (f64, f64), fn(&Mask) -> f32, fn(&mut Mask, f32), fn(f32) -> String);
+    type Bar = (
+        &'static str,
+        (f64, f64),
+        fn(&Mask) -> f32,
+        fn(&mut Mask, f32),
+        fn(f32) -> String,
+    );
     let groups: [(String, Vec<Bar>); 3] = [
-        (gettext("Luz"), vec![
-            ("Exposição", (-5.0, 5.0), |m| m.adjust.exposure, |m, v| m.adjust.exposure = v, crate::signed),
-            ("Contraste", (-1.0, 1.0), |m| m.adjust.contrast, |m, v| m.adjust.contrast = v, crate::signed),
-            ("Altas luzes", (-1.0, 1.0), |m| m.adjust.highlights, |m, v| m.adjust.highlights = v, crate::signed),
-            ("Sombras", (-1.0, 1.0), |m| m.adjust.shadows, |m, v| m.adjust.shadows = v, crate::signed),
-        ]),
-        (gettext("Cor"), vec![
-            ("Temperatura", (-1.0, 1.0), |m| m.adjust.temperature, |m, v| m.adjust.temperature = v, crate::signed),
-            ("Matiz", (-1.0, 1.0), |m| m.adjust.tint, |m, v| m.adjust.tint = v, crate::signed),
-            ("Saturação", (-1.0, 1.0), |m| m.adjust.saturation, |m, v| m.adjust.saturation = v, crate::signed),
-        ]),
-        (gettext("Detalhe"), vec![
-            ("Claridade", (-1.0, 1.0), |m| m.adjust.clarity, |m, v| m.adjust.clarity = v, crate::signed),
-            ("Textura", (-1.0, 1.0), |m| m.adjust.texture, |m, v| m.adjust.texture = v, crate::signed),
-            ("Neblina", (-1.0, 1.0), |m| m.adjust.dehaze, |m, v| m.adjust.dehaze = v, crate::signed),
-            ("Nitidez", (0.0, 1.0), |m| m.adjust.sharpening, |m, v| m.adjust.sharpening = v, crate::amount),
-            ("Ruído", (0.0, 1.0), |m| m.adjust.noise, |m, v| m.adjust.noise = v, crate::amount),
-        ]),
+        (
+            gettext("Luz"),
+            vec![
+                (
+                    "Exposição",
+                    (-5.0, 5.0),
+                    |m| m.adjust.exposure,
+                    |m, v| m.adjust.exposure = v,
+                    crate::signed,
+                ),
+                (
+                    "Contraste",
+                    (-1.0, 1.0),
+                    |m| m.adjust.contrast,
+                    |m, v| m.adjust.contrast = v,
+                    crate::signed,
+                ),
+                (
+                    "Altas luzes",
+                    (-1.0, 1.0),
+                    |m| m.adjust.highlights,
+                    |m, v| m.adjust.highlights = v,
+                    crate::signed,
+                ),
+                (
+                    "Sombras",
+                    (-1.0, 1.0),
+                    |m| m.adjust.shadows,
+                    |m, v| m.adjust.shadows = v,
+                    crate::signed,
+                ),
+            ],
+        ),
+        (
+            gettext("Cor"),
+            vec![
+                (
+                    "Temperatura",
+                    (-1.0, 1.0),
+                    |m| m.adjust.temperature,
+                    |m, v| m.adjust.temperature = v,
+                    crate::signed,
+                ),
+                (
+                    "Matiz",
+                    (-1.0, 1.0),
+                    |m| m.adjust.tint,
+                    |m, v| m.adjust.tint = v,
+                    crate::signed,
+                ),
+                (
+                    "Saturação",
+                    (-1.0, 1.0),
+                    |m| m.adjust.saturation,
+                    |m, v| m.adjust.saturation = v,
+                    crate::signed,
+                ),
+            ],
+        ),
+        (
+            gettext("Detalhe"),
+            vec![
+                (
+                    "Claridade",
+                    (-1.0, 1.0),
+                    |m| m.adjust.clarity,
+                    |m, v| m.adjust.clarity = v,
+                    crate::signed,
+                ),
+                (
+                    "Textura",
+                    (-1.0, 1.0),
+                    |m| m.adjust.texture,
+                    |m, v| m.adjust.texture = v,
+                    crate::signed,
+                ),
+                (
+                    "Neblina",
+                    (-1.0, 1.0),
+                    |m| m.adjust.dehaze,
+                    |m, v| m.adjust.dehaze = v,
+                    crate::signed,
+                ),
+                (
+                    "Nitidez",
+                    (0.0, 1.0),
+                    |m| m.adjust.sharpening,
+                    |m, v| m.adjust.sharpening = v,
+                    crate::amount,
+                ),
+                (
+                    "Ruído",
+                    (0.0, 1.0),
+                    |m| m.adjust.noise,
+                    |m, v| m.adjust.noise = v,
+                    crate::amount,
+                ),
+            ],
+        ),
     ];
     for (group, bars) in groups {
         detail.append(&crate::caption(&group));
         for (name, range, get, set, shown) in bars {
             // Matiz here is the white balance's, not the HSL's
-            let name = if name == "Matiz" { pgettext("white balance", "Matiz") } else { gettext(name) };
+            let name = if name == "Matiz" {
+                pgettext("white balance", "Matiz")
+            } else {
+                gettext(name)
+            };
             let scale = mask_bar(&detail, sliders, &chosen, &name, range, get, set, 0.0, shown);
             if group == gettext("Cor") && name != gettext("Saturação") {
-                scale.add_css_class(if name == gettext("Temperatura") { "cor-temperatura" } else { "cor-matiz" });
+                scale.add_css_class(if name == gettext("Temperatura") {
+                    "cor-temperatura"
+                } else {
+                    "cor-matiz"
+                });
             }
             words.push(name);
         }
@@ -528,8 +783,22 @@ pub fn build(
     detail.set_visible(false);
     body.append(&detail);
 
-    words.extend([gettext("Faixa de luminância"), gettext("Faixa de cor"), gettext("Conta-gotas"), gettext("Borracha"), gettext("Tamanho"), gettext("Fluxo")]);
-    crate::add_target(targets, &section, &gettext("Máscaras"), None, section.upcast_ref(), &words.join(" "));
+    words.extend([
+        gettext("Faixa de luminância"),
+        gettext("Faixa de cor"),
+        gettext("Conta-gotas"),
+        gettext("Borracha"),
+        gettext("Tamanho"),
+        gettext("Fluxo"),
+    ]);
+    crate::add_target(
+        targets,
+        &section,
+        &gettext("Máscaras"),
+        None,
+        section.upcast_ref(),
+        &words.join(" "),
+    );
 
     MaskTools {
         section,
@@ -576,7 +845,9 @@ impl MaskTools {
 
     /// The mask shown in red over the picture, if one is.
     pub fn overlay(&self, pro: bool) -> Option<usize> {
-        self.selected.get().filter(|_| self.is_open(pro) && self.red.is_active())
+        self.selected
+            .get()
+            .filter(|_| self.is_open(pro) && self.red.is_active())
     }
 
     /// The buttons that make a mask of each kind (the proofs read them).
@@ -621,6 +892,7 @@ pub fn sync(ui: &Rc<Ui>) {
     }
     let full = e.masks.len() >= MAX_MASKS;
     let hint = gettext("Já são 16 máscaras: apague uma para fazer outra");
+    let no_card = crate::drawn_by_processor(&ui.state.borrow().worker);
     for (b, kind) in t.add.iter().zip(KINDS) {
         // one search at a time
         let free = match kind {
@@ -628,7 +900,16 @@ pub fn sync(ui: &Rc<Ui>) {
             _ => true,
         };
         b.set_sensitive(has_photo && !full && free);
-        b.set_tooltip_text(Some(&if full { hint.clone() } else { kind.words().1 }));
+        let tip = match kind {
+            Kind::Found(Found::Subject) if no_card => found::needs_a_card(),
+            _ if full => hint.clone(),
+            _ => kind.words().1,
+        };
+        b.set_tooltip_text(Some(&tip));
+        if no_card && kind == Kind::Found(Found::Subject) {
+            // GTK does not tell the tooltip to who hears the screen
+            b.update_property(&[gtk::accessible::Property::Description(&tip)]);
+        }
     }
     t.subject_off.set_visible(!t.subject.get());
     let mask = t.selected.get().and_then(|i| e.masks.get(i));
@@ -661,7 +942,10 @@ pub fn offered(t: &MaskTools, of: Found) -> bool {
 
 /// What the list of masks is to show.
 fn rows(ui: &Rc<Ui>, e: &Edits) -> Vec<Row> {
-    e.masks.iter().map(|m| (m.name.clone(), m.visible, found::broken(ui, m))).collect()
+    e.masks
+        .iter()
+        .map(|m| (m.name.clone(), m.visible, found::broken(ui, m)))
+        .collect()
 }
 
 /// The list of masks made again from the edits.
@@ -673,10 +957,16 @@ fn rebuild(ui: &Rc<Ui>, e: &Edits) {
     for (i, m) in e.masks.iter().enumerate() {
         let eye = gtk::ToggleButton::new();
         eye.add_css_class("flat");
-        eye.set_icon_name(if m.visible { "view-reveal-symbolic" } else { "view-conceal-symbolic" });
+        eye.set_icon_name(if m.visible {
+            "view-reveal-symbolic"
+        } else {
+            "view-conceal-symbolic"
+        });
         eye.set_active(m.visible);
         eye.set_tooltip_text(Some(&gettext("Mostrar ou esconder esta máscara")));
-        eye.update_property(&[gtk::accessible::Property::Label(&gettext("Mostrar ou esconder esta máscara"))]);
+        eye.update_property(&[gtk::accessible::Property::Label(&gettext(
+            "Mostrar ou esconder esta máscara",
+        ))]);
         let name = gtk::EditableLabel::new(&m.name);
         name.set_hexpand(true);
         name.set_tooltip_text(Some(&gettext("Duplo clique para trocar o nome")));
@@ -691,7 +981,9 @@ fn rebuild(ui: &Rc<Ui>, e: &Edits) {
             name.add_css_class("sem-mapa");
             let sign = gtk::Image::from_icon_name("dialog-warning-symbolic");
             sign.set_tooltip_text(Some(&gettext("Esta máscara não pode ser mostrada")));
-            sign.update_property(&[gtk::accessible::Property::Label(&gettext("Esta máscara não pode ser mostrada"))]);
+            sign.update_property(&[gtk::accessible::Property::Label(&gettext(
+                "Esta máscara não pode ser mostrada",
+            ))]);
             row.append(&sign);
         }
         row.append(&trash);
@@ -702,7 +994,11 @@ fn rebuild(ui: &Rc<Ui>, e: &Edits) {
             if ui.state.borrow().quiet {
                 return;
             }
-            b.set_icon_name(if b.is_active() { "view-reveal-symbolic" } else { "view-conceal-symbolic" });
+            b.set_icon_name(if b.is_active() {
+                "view-reveal-symbolic"
+            } else {
+                "view-conceal-symbolic"
+            });
             set_visible(&ui, i, b.is_active());
         });
         let weak = Rc::downgrade(ui);
@@ -777,7 +1073,11 @@ pub fn add(ui: &Rc<Ui>, kind: Kind) {
     let mut at = None;
     commit(ui, |e| {
         let name = default_name(kind, &e.masks);
-        e.masks.push(Mask { name, shape: new_shape(kind, &crop, distortion, size), ..Default::default() });
+        e.masks.push(Mask {
+            name,
+            shape: new_shape(kind, &crop, distortion, size),
+            ..Default::default()
+        });
         at = Some(e.masks.len() - 1);
     });
     ui.masks.selected.set(at);
@@ -795,11 +1095,14 @@ pub fn remove(ui: &Rc<Ui>, i: usize) {
         e.masks.remove(i);
     });
     let left = now(ui).masks.len();
-    ui.masks.selected.set(match ui.masks.selected.get() {
-        Some(s) if s == i => None,
-        Some(s) if s > i => Some(s - 1),
-        other => other,
-    }.filter(|&s| s < left));
+    ui.masks.selected.set(
+        match ui.masks.selected.get() {
+            Some(s) if s == i => None,
+            Some(s) if s > i => Some(s - 1),
+            other => other,
+        }
+        .filter(|&s| s < left),
+    );
     crate::set_sliders(ui);
     crate::request(ui);
 }
@@ -836,7 +1139,8 @@ pub fn resize_brush(ui: &Rc<Ui>, larger: bool) {
 
 /// True when the focus is in the list of masks (where Delete takes a mask away).
 pub fn list_has_focus(ui: &Rc<Ui>) -> bool {
-    gtk::prelude::GtkWindowExt::focus(&ui.window).is_some_and(|w| w.is_ancestor(&ui.masks.list) || w == *ui.masks.list.upcast_ref::<gtk::Widget>())
+    gtk::prelude::GtkWindowExt::focus(&ui.window)
+        .is_some_and(|w| w.is_ancestor(&ui.masks.list) || w == *ui.masks.list.upcast_ref::<gtk::Widget>())
 }
 
 /// True when a text is being typed (the name of a mask): the window's keys are not for it.
@@ -901,7 +1205,10 @@ pub fn connect(ui: &Rc<Ui>) {
         let on = b.is_active();
         let at = ui.masks.selected.get();
         commit(&ui, |e| {
-            if let Some(Shape::Linear { invert, .. } | Shape::Radial { invert, .. } | Shape::Map { invert, .. }) = at.and_then(|i| e.masks.get_mut(i)).map(|m| &mut m.shape) {
+            if let Some(
+                Shape::Linear { invert, .. } | Shape::Radial { invert, .. } | Shape::Map { invert, .. },
+            ) = at.and_then(|i| e.masks.get_mut(i)).map(|m| &mut m.shape)
+            {
                 *invert = on;
             }
         });
@@ -924,7 +1231,8 @@ pub fn connect(ui: &Rc<Ui>) {
     let weak = Rc::downgrade(ui);
     t.pick.connect_toggled(move |b| {
         if let Some(ui) = weak.upgrade() {
-            ui.picture.set_cursor_from_name(if b.is_active() { Some("crosshair") } else { None });
+            ui.picture
+                .set_cursor_from_name(if b.is_active() { Some("crosshair") } else { None });
         }
     });
     let weak = Rc::downgrade(ui);
@@ -955,7 +1263,15 @@ pub fn connect(ui: &Rc<Ui>) {
     t.swatch.set_draw_func(move |_, cr, w, h| {
         let Some(ui) = weak.upgrade() else { return };
         let e = now(&ui);
-        let Some(c) = ui.masks.selected.get().and_then(|i| e.masks.get(i)).and_then(|m| m.colour) else { return };
+        let Some(c) = ui
+            .masks
+            .selected
+            .get()
+            .and_then(|i| e.masks.get(i))
+            .and_then(|m| m.colour)
+        else {
+            return;
+        };
         let [r, g, b] = swatch_colour(c.colour);
         cr.rectangle(0.0, 0.0, w as f64, h as f64);
         cr.set_source_rgb(r, g, b);
@@ -963,7 +1279,12 @@ pub fn connect(ui: &Rc<Ui>) {
     });
     let weak = Rc::downgrade(ui);
     // the clear button is the picker row's last child
-    if let Some(clear) = t.pick.parent().and_then(|p| p.last_child()).and_downcast::<gtk::Button>() {
+    if let Some(clear) = t
+        .pick
+        .parent()
+        .and_then(|p| p.last_child())
+        .and_downcast::<gtk::Button>()
+    {
         clear.connect_clicked(move |_| {
             let Some(ui) = weak.upgrade() else { return };
             let at = ui.masks.selected.get();
@@ -1043,8 +1364,18 @@ pub(crate) fn photo_view(ui: &Rc<Ui>) -> Option<PhotoView> {
     let st = ui.state.borrow();
     let e = st.history.current();
     let v = view::visible(st.zoom, photo, area);
-    let place = crop_tool::placed(ui.picture.width() as f64, ui.picture.height() as f64, v.size.0 as f32, v.size.1 as f32);
-    Some(PhotoView { geometry: Geometry::new(&e.crop, e.lens.distortion, st.size.0, st.size.1), photo: st.size, place, rect: v.rect })
+    let place = crop_tool::placed(
+        ui.picture.width() as f64,
+        ui.picture.height() as f64,
+        v.size.0 as f32,
+        v.size.1 as f32,
+    );
+    Some(PhotoView {
+        geometry: Geometry::new(&e.crop, e.lens.distortion, st.size.0, st.size.1),
+        photo: st.size,
+        place,
+        rect: v.rect,
+    })
 }
 
 /// A stroke or a handle drag is one step whatever the pauses in it: the timer `changed` starts is taken
@@ -1067,11 +1398,19 @@ fn chosen_shape(ui: &Rc<Ui>) -> Option<(usize, Shape)> {
 pub(crate) fn start_stroke(ui: &Rc<Ui>, i: usize, p: [f32; 2], alt: bool) {
     let b = ui.masks.brush.get();
     let mut e = now(ui);
-    let Some(shape) = e.masks.get_mut(i).map(|m| &mut m.shape) else { return };
+    let Some(shape) = e.masks.get_mut(i).map(|m| &mut m.shape) else {
+        return;
+    };
     // the brush adds to the mask as it is seen: to one turned over it adds by taking from the map under it
     let erase = (b.erase || alt) != shape.inverted();
     if let Some(strokes) = shape.strokes_mut() {
-        strokes.push(Stroke { erase, size: b.size, softness: b.softness, flow: b.flow, points: vec![p] });
+        strokes.push(Stroke {
+            erase,
+            size: b.size,
+            softness: b.softness,
+            flow: b.flow,
+            points: vec![p],
+        });
     }
     crate::changed(ui, e);
 }
@@ -1087,13 +1426,20 @@ fn begin(ui: &Rc<Ui>, g: &gtk::GestureDrag, x: f64, y: f64) {
         pick_colour(ui, &view, x, y);
         return;
     }
-    let Some((i, shape)) = chosen_shape(ui) else { return };
+    let Some((i, shape)) = chosen_shape(ui) else {
+        return;
+    };
     let here = view.to_photo(x, y);
     crate::settle(ui);
     let drag = match &shape {
         Shape::Brush { .. } | Shape::Map { .. } => {
             let Some(p) = here else { return };
-            start_stroke(ui, i, p, g.current_event_state().contains(gdk::ModifierType::ALT_MASK));
+            start_stroke(
+                ui,
+                i,
+                p,
+                g.current_event_state().contains(gdk::ModifierType::ALT_MASK),
+            );
             hold(ui);
             Drag::Stroke
         }
@@ -1104,7 +1450,9 @@ fn begin(ui: &Rc<Ui>, g: &gtk::GestureDrag, x: f64, y: f64) {
             });
             match (near, here, &shape) {
                 (Some((h, p)), Some(at), _) => Drag::Handle(h, [p[0] - at[0], p[1] - at[1]]),
-                (None, Some(at), Shape::Radial { centre, .. }) if inside_ellipse(&shape, at, view.photo) => Drag::Move([centre[0] - at[0], centre[1] - at[1]]),
+                (None, Some(at), Shape::Radial { centre, .. }) if inside_ellipse(&shape, at, view.photo) => {
+                    Drag::Move([centre[0] - at[0], centre[1] - at[1]])
+                }
                 (None, Some(_), Shape::Linear { .. }) => Drag::Line,
                 _ => return,
             }
@@ -1115,16 +1463,27 @@ fn begin(ui: &Rc<Ui>, g: &gtk::GestureDrag, x: f64, y: f64) {
 }
 
 fn update(ui: &Rc<Ui>, _g: &gtk::GestureDrag, dx: f64, dy: f64) {
-    let Some((drag, (x0, y0))) = *ui.masks.drag.borrow() else { return };
+    let Some((drag, (x0, y0))) = *ui.masks.drag.borrow() else {
+        return;
+    };
     let Some(view) = view_of(ui) else { return };
     let (x, y) = (x0 + dx, y0 + dy);
     let Some(at) = view.to_photo(x, y) else { return };
-    let Some((i, shape)) = chosen_shape(ui) else { return };
+    let Some((i, shape)) = chosen_shape(ui) else {
+        return;
+    };
     let mut e = now(ui);
     let Some(mask) = e.masks.get_mut(i) else { return };
     match drag {
         Drag::Handle(h, off) => mask.shape = dragged(&shape, h, [at[0] + off[0], at[1] + off[1]], view.photo),
-        Drag::Move(off) => mask.shape = dragged(&shape, Handle::Centre, [at[0] + off[0], at[1] + off[1]], view.photo),
+        Drag::Move(off) => {
+            mask.shape = dragged(
+                &shape,
+                Handle::Centre,
+                [at[0] + off[0], at[1] + off[1]],
+                view.photo,
+            )
+        }
         Drag::Line => {
             if dx.hypot(dy) < SHORTEST_LINE {
                 return;
@@ -1135,10 +1494,14 @@ fn update(ui: &Rc<Ui>, _g: &gtk::GestureDrag, dx: f64, dy: f64) {
             }
         }
         Drag::Stroke => {
-            let Some(strokes) = mask.shape.strokes_mut() else { return };
+            let Some(strokes) = mask.shape.strokes_mut() else {
+                return;
+            };
             let Some(stroke) = strokes.last_mut() else { return };
             // a point only when the pointer has gone a little way: a stroke of every twitch is a long file
-            let Some((lx, ly)) = stroke.points.last().and_then(|&p| view.to_area(p)) else { return };
+            let Some((lx, ly)) = stroke.points.last().and_then(|&p| view.to_area(p)) else {
+                return;
+            };
             if (lx - x).hypot(ly - y) < POINT_EVERY {
                 return;
             }
@@ -1169,7 +1532,9 @@ fn pick_colour(ui: &Rc<Ui>, view: &PhotoView, x: f64, y: f64) {
 pub(crate) fn pick_at(ui: &Rc<Ui>, at: [f32; 2]) {
     let Some(i) = ui.masks.selected.get() else { return };
     // shortcut: waits on the render thread (a develop at most), as Auto does.
-    let Ok(Some(colour)) = ui.state.borrow().worker.pick(at).recv() else { return };
+    let Ok(Some(colour)) = ui.state.borrow().worker.pick(at).recv() else {
+        return;
+    };
     commit(ui, |e| {
         if let Some(m) = e.masks.get_mut(i) {
             let tolerance = m.colour.map_or(ColourRange::default().tolerance, |c| c.tolerance);
@@ -1186,7 +1551,9 @@ const GUIDE: (f64, f64, f64) = (1.0, 0.85, 0.2);
 
 fn draw(ui: &Rc<Ui>, cr: &gtk::cairo::Context) {
     let Some(view) = view_of(ui) else { return };
-    let Some((_, shape)) = chosen_shape(ui) else { return };
+    let Some((_, shape)) = chosen_shape(ui) else {
+        return;
+    };
     cr.set_source_rgb(GUIDE.0, GUIDE.1, GUIDE.2);
     cr.set_line_width(1.0);
     let line = |cr: &gtk::cairo::Context, a: [f32; 2], b: [f32; 2]| {
@@ -1204,13 +1571,22 @@ fn draw(ui: &Rc<Ui>, cr: &gtk::cairo::Context) {
             let len = d[0].hypot(d[1]).max(1e-6);
             let n = [-d[1] / len, d[0] / len];
             for o in [a, b] {
-                line(cr, parts([o[0] - n[0], o[1] - n[1]], view.photo), parts([o[0] + n[0], o[1] + n[1]], view.photo));
+                line(
+                    cr,
+                    parts([o[0] - n[0], o[1] - n[1]], view.photo),
+                    parts([o[0] + n[0], o[1] + n[1]], view.photo),
+                );
             }
             cr.set_dash(&[4.0, 4.0], 0.0);
             line(cr, start, end);
             cr.set_dash(&[], 0.0);
         }
-        Shape::Radial { centre, radius, angle, .. } => {
+        Shape::Radial {
+            centre,
+            radius,
+            angle,
+            ..
+        } => {
             let o = iso(centre, view.photo);
             let (s, c) = angle.to_radians().sin_cos();
             let ring: Vec<_> = (0..=64)
@@ -1234,7 +1610,9 @@ fn draw(ui: &Rc<Ui>, cr: &gtk::cairo::Context) {
             let pointer = ui.state.borrow().pointer;
             let crop = now(ui).crop;
             if let Some((x, y)) = pointer {
-                let r = ui.masks.brush.get().size as f64 * view.photo.0.max(view.photo.1) as f64 / 2.0 / view.photo_pixels_per_pixel(&crop);
+                let r = ui.masks.brush.get().size as f64 * view.photo.0.max(view.photo.1) as f64
+                    / 2.0
+                    / view.photo_pixels_per_pixel(&crop);
                 cr.arc(x, y, r.max(1.0), 0.0, std::f64::consts::TAU);
                 let _ = cr.stroke();
             }
@@ -1255,7 +1633,12 @@ mod tests {
     const PHOTO: (u32, u32) = (3000, 2000);
 
     fn view() -> PhotoView {
-        PhotoView { geometry: Geometry::new(&Crop::default(), 0.0, PHOTO.0, PHOTO.1), photo: PHOTO, place: (10.0, 20.0, 600.0, 400.0), rect: [0.0, 0.0, 1.0, 1.0] }
+        PhotoView {
+            geometry: Geometry::new(&Crop::default(), 0.0, PHOTO.0, PHOTO.1),
+            photo: PHOTO,
+            place: (10.0, 20.0, 600.0, 400.0),
+            rect: [0.0, 0.0, 1.0, 1.0],
+        }
     }
 
     #[test]
@@ -1264,34 +1647,83 @@ mod tests {
         let p = v.to_photo(310.0, 220.0).unwrap();
         assert!((p[0] - 0.5).abs() < 1e-5 && (p[1] - 0.5).abs() < 1e-5, "{p:?}");
         assert!(v.to_photo(5.0, 100.0).is_none(), "left of the picture");
-        for crop in [Crop { turns: 1, mirror: true, ..Default::default() }, Crop { angle: 7.0, rect: [0.1, 0.2, 0.6, 0.6], ..Default::default() }, Crop { vertical: 0.3, turns: 3, ..Default::default() }] {
+        for crop in [
+            Crop {
+                turns: 1,
+                mirror: true,
+                ..Default::default()
+            },
+            Crop {
+                angle: 7.0,
+                rect: [0.1, 0.2, 0.6, 0.6],
+                ..Default::default()
+            },
+            Crop {
+                vertical: 0.3,
+                turns: 3,
+                ..Default::default()
+            },
+        ] {
             let (cw, ch) = crop.size(PHOTO.0, PHOTO.1);
-            let v = PhotoView { geometry: Geometry::new(&crop, 0.2, PHOTO.0, PHOTO.1), photo: PHOTO, place: (0.0, 0.0, cw as f64 / 10.0, ch as f64 / 10.0), rect: [0.0, 0.0, 1.0, 1.0] };
+            let v = PhotoView {
+                geometry: Geometry::new(&crop, 0.2, PHOTO.0, PHOTO.1),
+                photo: PHOTO,
+                place: (0.0, 0.0, cw as f64 / 10.0, ch as f64 / 10.0),
+                rect: [0.0, 0.0, 1.0, 1.0],
+            };
             for (x, y) in [(0.3, 0.4), (0.6, 0.7), (0.5, 0.5)] {
                 let (ax, ay) = (x * v.place.2, y * v.place.3);
                 let Some(p) = v.to_photo(ax, ay) else { continue };
                 let back = v.to_area(p).unwrap();
-                assert!((back.0 - ax).abs() < 0.05 && (back.1 - ay).abs() < 0.05, "{crop:?}: {back:?} for {ax},{ay}");
+                assert!(
+                    (back.0 - ax).abs() < 0.05 && (back.1 - ay).abs() < 0.05,
+                    "{crop:?}: {back:?} for {ax},{ay}"
+                );
             }
         }
         // zoomed in: the area's middle is the middle of the part shown
-        let zoomed = PhotoView { rect: [0.5, 0.5, 0.25, 0.25], ..view() };
+        let zoomed = PhotoView {
+            rect: [0.5, 0.5, 0.25, 0.25],
+            ..view()
+        };
         let p = zoomed.to_photo(310.0, 220.0).unwrap();
-        assert!((p[0] - 0.625).abs() < 1e-5 && (p[1] - 0.625).abs() < 1e-5, "{p:?}");
+        assert!(
+            (p[0] - 0.625).abs() < 1e-5 && (p[1] - 0.625).abs() < 1e-5,
+            "{p:?}"
+        );
     }
 
     #[test]
     fn the_ellipse_handles_are_on_its_axes_and_dragging_them_resizes_and_turns_it() {
-        let shape = Shape::Radial { centre: [0.5, 0.5], radius: [0.2, 0.1], angle: 0.0, feather: 0.5, invert: false };
+        let shape = Shape::Radial {
+            centre: [0.5, 0.5],
+            radius: [0.2, 0.1],
+            angle: 0.0,
+            feather: 0.5,
+            invert: false,
+        };
         let h = handles(&shape, PHOTO);
         // 0.2 of the long side is 600 pixels: 0.2 of the width
         assert_eq!(h[0], (Handle::Centre, [0.5, 0.5]));
-        assert!((h[1].1[0] - 0.7).abs() < 1e-6 && (h[1].1[1] - 0.5).abs() < 1e-6, "{h:?}");
+        assert!(
+            (h[1].1[0] - 0.7).abs() < 1e-6 && (h[1].1[1] - 0.5).abs() < 1e-6,
+            "{h:?}"
+        );
         // 0.1 of the long side down is 300 pixels: 0.15 of the height
-        assert!((h[2].1[0] - 0.5).abs() < 1e-6 && (h[2].1[1] - 0.65).abs() < 1e-6, "{h:?}");
+        assert!(
+            (h[2].1[0] - 0.5).abs() < 1e-6 && (h[2].1[1] - 0.65).abs() < 1e-6,
+            "{h:?}"
+        );
         // dragging the first axis down and to the right turns it and sets its length
-        let turned = dragged(&shape, Handle::AxisX, [0.5 + 0.1, 0.5 + 0.1 * 3000.0 / 2000.0], PHOTO);
-        let Shape::Radial { radius, angle, .. } = turned else { unreachable!() };
+        let turned = dragged(
+            &shape,
+            Handle::AxisX,
+            [0.5 + 0.1, 0.5 + 0.1 * 3000.0 / 2000.0],
+            PHOTO,
+        );
+        let Shape::Radial { radius, angle, .. } = turned else {
+            unreachable!()
+        };
         assert!((angle - 45.0).abs() < 1e-3, "{angle}");
         assert!((radius[0] - 0.1 * 2.0f32.sqrt()).abs() < 1e-4, "{radius:?}");
         // the second axis's length follows how far the point is across the ellipse
@@ -1304,14 +1736,26 @@ mod tests {
         let (bx, by) = (h[2].1[0] * 3000.0 - cx, h[2].1[1] * 2000.0 - cy);
         assert!((ax * bx + ay * by).abs() < 1.0, "the axes are at right angles");
         // a gradient's ends are its handles
-        let line = Shape::Linear { start: [0.1, 0.2], end: [0.3, 0.4], invert: false };
+        let line = Shape::Linear {
+            start: [0.1, 0.2],
+            end: [0.3, 0.4],
+            invert: false,
+        };
         assert_eq!(handles(&line, PHOTO).len(), 2);
-        assert!(matches!(dragged(&line, Handle::End, [0.9, 0.9], PHOTO), Shape::Linear { end, start, .. } if end == [0.9, 0.9] && start == [0.1, 0.2]));
+        assert!(
+            matches!(dragged(&line, Handle::End, [0.9, 0.9], PHOTO), Shape::Linear { end, start, .. } if end == [0.9, 0.9] && start == [0.1, 0.2])
+        );
         assert!(handles(&Shape::Brush { strokes: vec![] }, PHOTO).is_empty());
     }
 
     fn turned_shape() -> Shape {
-        Shape::Radial { centre: [0.4, 0.5], radius: [0.2, 0.1], angle: 33.0, feather: 0.5, invert: false }
+        Shape::Radial {
+            centre: [0.4, 0.5],
+            radius: [0.2, 0.1],
+            angle: 33.0,
+            feather: 0.5,
+            invert: false,
+        }
     }
 
     #[test]
@@ -1319,35 +1763,74 @@ mod tests {
         let s = turned_shape();
         assert!(inside_ellipse(&s, [0.4, 0.5], PHOTO));
         assert!(!inside_ellipse(&s, [0.95, 0.9], PHOTO));
-        assert!(!inside_ellipse(&Shape::Brush { strokes: vec![] }, [0.4, 0.5], PHOTO));
+        assert!(!inside_ellipse(
+            &Shape::Brush { strokes: vec![] },
+            [0.4, 0.5],
+            PHOTO
+        ));
     }
 
     #[test]
     fn a_new_mask_lands_in_view_and_takes_the_next_free_name() {
-        let crop = Crop { rect: [0.5, 0.5, 0.4, 0.4], turns: 1, ..Default::default() };
+        let crop = Crop {
+            rect: [0.5, 0.5, 0.4, 0.4],
+            turns: 1,
+            ..Default::default()
+        };
         let g = Geometry::new(&crop, 0.0, PHOTO.0, PHOTO.1);
-        let Shape::Radial { centre, .. } = new_shape(Kind::Radial, &crop, 0.0, PHOTO) else { unreachable!() };
+        let Shape::Radial { centre, .. } = new_shape(Kind::Radial, &crop, 0.0, PHOTO) else {
+            unreachable!()
+        };
         assert_eq!(centre, g.to_source([0.5, 0.5]));
-        let Shape::Linear { start, end, .. } = new_shape(Kind::Linear, &crop, 0.0, PHOTO) else { unreachable!() };
+        let Shape::Linear { start, end, .. } = new_shape(Kind::Linear, &crop, 0.0, PHOTO) else {
+            unreachable!()
+        };
         assert!(Geometry::inside_photo(start, 0.0) && Geometry::inside_photo(end, 0.0));
-        assert!(matches!(new_shape(Kind::Brush, &crop, 0.0, PHOTO), Shape::Brush { strokes } if strokes.is_empty()));
-        let named = |n: &str| Mask { name: n.into(), ..Default::default() };
+        assert!(
+            matches!(new_shape(Kind::Brush, &crop, 0.0, PHOTO), Shape::Brush { strokes } if strokes.is_empty())
+        );
+        let named = |n: &str| Mask {
+            name: n.into(),
+            ..Default::default()
+        };
         assert_eq!(default_name(Kind::Radial, &[]), "Radial 1");
-        assert_eq!(default_name(Kind::Radial, &[named("Radial 1"), named("Pincel 1")]), "Radial 2");
+        assert_eq!(
+            default_name(Kind::Radial, &[named("Radial 1"), named("Pincel 1")]),
+            "Radial 2"
+        );
         assert_eq!(default_name(Kind::Found(Found::Sky), &[named("Radial 1")]), "Céu");
         assert_eq!(default_name(Kind::Found(Found::Sky), &[named("Céu")]), "Céu 2");
-        assert_eq!(default_name(Kind::Found(Found::Person), &[named("Céu")]), "Pessoa");
-        assert_eq!(default_name(Kind::Brush, &[named("Pincel 2")]), "Pincel 1", "a name freed is used again");
+        assert_eq!(
+            default_name(Kind::Found(Found::Person), &[named("Céu")]),
+            "Pessoa"
+        );
+        assert_eq!(
+            default_name(Kind::Brush, &[named("Pincel 2")]),
+            "Pincel 1",
+            "a name freed is used again"
+        );
     }
 
     #[test]
     fn the_brush_keys_are_read_by_their_meaning_and_the_size_stays_in_its_range() {
-        assert_eq!((size_key(gdk::Key::bracketleft), size_key(gdk::Key::bracketright)), (Some(false), Some(true)));
-        assert_eq!((size_key(gdk::Key::comma), size_key(gdk::Key::period)), (Some(false), Some(true)));
+        assert_eq!(
+            (size_key(gdk::Key::bracketleft), size_key(gdk::Key::bracketright)),
+            (Some(false), Some(true))
+        );
+        assert_eq!(
+            (size_key(gdk::Key::comma), size_key(gdk::Key::period)),
+            (Some(false), Some(true))
+        );
         // the keyvals an ABNT2 keyboard sends for them are the same ones (the place of the key does not matter)
         let named = |n: &str| gdk::Key::from_name(n).expect("a key of that name");
-        assert_eq!((size_key(named("bracketleft")), size_key(named("bracketright"))), (Some(false), Some(true)));
-        assert_eq!((size_key(named("comma")), size_key(named("period"))), (Some(false), Some(true)));
+        assert_eq!(
+            (size_key(named("bracketleft")), size_key(named("bracketright"))),
+            (Some(false), Some(true))
+        );
+        assert_eq!(
+            (size_key(named("comma")), size_key(named("period"))),
+            (Some(false), Some(true))
+        );
         assert_eq!(size_key(gdk::Key::a), None);
         assert_eq!(size_key(gdk::Key::braceleft), None, "Shift makes another key");
         assert!(stepped(0.05, true) > 0.05 && stepped(0.05, false) < 0.05);
@@ -1363,7 +1846,10 @@ mod tests {
     #[test]
     fn the_swatch_shows_the_colour_picked() {
         let [r, g, b] = swatch_colour([0.18, 0.18, 0.18]);
-        assert!((r - g).abs() < 0.01 && (g - b).abs() < 0.01 && r > 0.4 && r < 0.55, "{r}");
+        assert!(
+            (r - g).abs() < 0.01 && (g - b).abs() < 0.01 && r > 0.4 && r < 0.55,
+            "{r}"
+        );
         let [r, _, b] = swatch_colour([0.5, 0.02, 0.02]);
         assert!(r > b + 0.3);
     }

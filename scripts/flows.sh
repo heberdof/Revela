@@ -66,7 +66,7 @@ run() {
     # :5 is any free number of ours, the folder being new; GTK names its socket number + 1. The 10 s for it
     # to appear, the 600 s a flow may take and the 10 s before it is killed are our own design.
     rm -f "$sockets"/*
-    XDG_RUNTIME_DIR=$sockets gtk4-broadwayd --unixsocket="$sockets/http" :5 >"$work/$name-$kind.server.log" 2>&1 &
+    env -i PATH="$PATH" XDG_RUNTIME_DIR="$sockets" gtk4-broadwayd --unixsocket="$sockets/http" :5 >"$work/$name-$kind.server.log" 2>&1 &
     server=$!
     for _ in 1 2 3 4 5 6 7 8 9 10; do
         [ -S "$sockets/broadway6.socket" ] && break
@@ -95,6 +95,10 @@ run() {
         why="a thread panicked"
     elif ! grep -q '^running 1 test' "$log"; then
         why="did not run"
+    # what cannot be done with the driver in use, which only the flow itself knows
+    elif grep -q 'SKIPPED: ' "$log"; then
+        skip "$label" "a graphics card"
+        return
     # the closing flow ends the process itself, before the test harness can say its result
     elif [ "$name" != the_window_closed_in_a_search_flow ] && ! grep -q 'test result: ok. 1 passed' "$log"; then
         why="no result"

@@ -5,8 +5,8 @@ Reads, as a screen reader does, the items of Revela's two menus (the window's, a
 in the three languages, and ends with 1 when one has no name or another name than the catalogues of this tree give it. For
 each AppImage, before it is published: it brings a GTK of its own, and that of 0.5.0 (4.22) told no name at all.
 A program outside a package needs REVELA_LOCALEDIR, the folder of its catalogues. It ends with 2, and
-another sentence, when the names could not be read at all. --needs says what is missing for that, and --check tries the judge
-on a tree made up here, as every run does first.
+another sentence, when the names could not be read and none was found wrong before that. --needs says what is missing for
+the reading, and --check tries the judge on a tree made up here, as every run does first.
 
 Everything is private and in memory: the home folder, the buses, and the display (kwin_wayland --virtual), whose pointer is
 moved through libei. Needs: kwin_wayland, dbus-daemon, at-spi2-core and its typelib, python-gobject,
@@ -20,6 +20,7 @@ STARS = ["Sem estrelas", "★", "★★", "★★★", "★★★★", "★★�
 COLOURS = ["Vermelho", "Amarelo", "Verde", "Azul", "Roxo", "Sem etiqueta"]
 PHOTO = ["Abrir em Revelar", "Estrelas", "Escolher", "Rejeitar", "Tirar a marca", "Etiqueta de cor"]
 LANGUAGES = {"pt": "pt_BR.UTF-8", "en": "en_US.UTF-8", "es": "en_US.UTF-8"}
+NOTHING, NAMELESS = "no item was found", "an item with no name"
 WRONG = 10  # how the inner process ends when a name is wrong, which no crash does
 WIDE, TALL = 1400, 900  # the size Revela opens with: its window takes the whole display
 
@@ -39,8 +40,8 @@ def items(root):
 
 def faults(told, wanted):
     if not told:
-        return ["no item was found"]
-    wrong = [f"an item with no name, in the place of {w!r}" if not t else f"{t!r} and not {w!r}" for t, w in zip(told, wanted) if t != w]
+        return [NOTHING]
+    wrong = [f"{NAMELESS}, in the place of {w!r}" if not t else f"{t!r} and not {w!r}" for t, w in zip(told, wanted) if t != w]
     if len(told) != len(wanted):
         wrong.append(f"{len(told)} items and not {len(wanted)}")
     return wrong
@@ -135,7 +136,7 @@ class Pointer:
 
 def read(program, language):
     """The faults found in `language`; in the process that has the private world around it."""
-    top, run, mine = os.environ["REVELA_NAMES_TOP"], os.environ["XDG_RUNTIME_DIR"], []
+    top, run, mine, wrong = os.environ["REVELA_NAMES_TOP"], os.environ["XDG_RUNTIME_DIR"], [], []
 
     def start(*command, **more):
         mine.append(subprocess.Popen(command, stdout=open(f"{top}/{len(mine)}.log", "wb"), stderr=subprocess.STDOUT, env={**os.environ, **more}))
@@ -147,6 +148,15 @@ def read(program, language):
         start("dbus-daemon", f"--config-file={top}/{name}.conf", "--nofork")
         assert wait(10, lambda: os.path.exists(f"{run}/{name}")), "no bus"
         return f"unix:path={run}/{name}"
+
+    def ended():
+        """The first of this world that ended, if one did: each needs the ones before it."""
+        for i, p in enumerate(mine):
+            if p.poll() is not None:
+                return f"{os.path.basename(p.args[0])} ended ({p.returncode}): " + open(f"{top}/{i}.log", errors="replace").read()[-600:]
+
+    def not_names(what):
+        raise RuntimeError(what)
 
     try:
         os.environ["DBUS_SESSION_BUS_ADDRESS"] = bus("bus", "session")
@@ -171,6 +181,33 @@ def read(program, language):
         def told():
             return [name for _, role, name in everything() if "menu item" in role]
 
+        def menu():
+            """Whether one is open, whatever is told of its items."""
+            return any("menu" == role for _, role, _ in everything())
+
+        def judge(where, wanted, first=None):
+            """Reads the open list again until it is right. A list half made, or lost for a moment, is not judged: the last
+            one told twice in a row is."""
+            heard, began = [first] * bool(first), time.monotonic()
+
+            def right():
+                heard.append(told())
+                return heard[-1] == wanted
+            if not wait(3, right):
+                full = [h for h in heard if h][::-1]
+                heard.append(next((a for a, b in zip(full, full[1:]) if a == b), []))
+            elif heard[0] != wanted:
+                # who opens it and goes on at once hears the first one
+                print(f"{language}, {where}: right only {time.monotonic() - began:.1f} s after it opened; first it was {heard[0]}")
+            found, stopped = faults(heard[-1], wanted), ended()
+            if stopped:
+                # half a list may be the end itself; an item that came with no name is not
+                found = [w for w in found if w.startswith(NAMELESS)]
+            print(f"{language}, {where}: {heard[-1]}")
+            wrong.extend(f"{language}, {where}: {w}" for w in found)
+            if stopped:
+                not_names(stopped)
+
         def press(node):
             for n in walk(node):
                 action = n.get_action_iface()
@@ -179,39 +216,51 @@ def read(program, language):
 
         said = catalogue(language)
         button = wait(60, lambda: next((n for n, _, name in everything() if name == said("Menu")), None))
-        assert button, "no window, or no menu button: " + open(f"{top}/{len(mine) - 1}.log", errors="replace").read()[-600:]
-        wrong = []
+        if not button:
+            not_names("no window, or no menu button: " + open(f"{top}/{len(mine) - 1}.log", errors="replace").read()[-600:])
         press(button)
-        found = wait(8, told) or []
-        print(f"{language}, the window: {found}")
-        wrong += [f"{language}, the window: {w}" for w in faults(found, [said(t) for t in WINDOW])]
+        first = wait(8, told)
+        if not (first or menu()):
+            not_names(f"{language}, the menu of the window did not open, or nothing of it is told")
+        judge("the window", [said(t) for t in WINDOW], first)
         press(button)
-        wait(5, lambda: not told())
+        if not wait(5, lambda: not (told() or menu())):
+            not_names(f"{language}, the menu of the window did not close")
 
         # the photo is above where its name is read
         photo = wait(40, lambda: next((n for n, role, name in everything() if role == "label" and name == "photo.png"), None))
-        assert photo, "no photo in the Library"
+        if not photo:
+            not_names("no photo in the Library")
         place = photo.get_component_iface().get_extents(Atspi.CoordType.WINDOW)
         pointer = Pointer(Gio.bus_get_sync(Gio.BusType.SESSION))
         pointer.right_click(place.x + place.width / 2, place.y - 20)
-        found = wait(8, told) or []
-        time.sleep(0.5)
-        found = told() or found
-        print(f"{language}, a photo: {found}")
-        wrong += [f"{language}, a photo: {w}" for w in faults(found, [said(t) for t in PHOTO])]
+        first = wait(8, told)
+        if not (first or menu()):
+            not_names(f"{language}, the menu of a photo did not open, or nothing of it is told")
+        judge("a photo", [said(t) for t in PHOTO], first)
         for name, under in [("Estrelas", STARS), ("Etiqueta de cor", COLOURS)]:
             # its page begins with an item of its name, which goes back
             for wanted in ([name, *under], PHOTO):
                 before, item = told(), next((n for n, role, text in everything() if "menu item" in role and text == said(name)), None)
                 if item:
+                    time.sleep(0.5)  # the page before it is still coming in
                     press(item)
-                    wait(5, lambda: told() != before)
-                    time.sleep(0.5)
-                found = told()
-                if wanted != PHOTO:
-                    print(f"{language}, {said(name)}: {found}")
-                wrong += [f"{language}, {said(name)}: {w}" for w in faults(found, [said(t) for t in wanted])]
+                    # a page of which nothing is told, in a menu that is there, is judged
+                    if not wait(5, lambda: told() not in ([], before)) and (told() or not menu()):
+                        not_names(f"{language}, {said(name)}: its page did not open, or did not go back")
+                judge(said(name) if wanted != PHOTO else f"{said(name)}, and back", [said(t) for t in wanted])
+        if ended():
+            not_names("")
         return wrong
+    except Exception as e:
+        # what ended may take a moment to be seen as such
+        why = wait(2, ended) or str(e) or repr(e)
+        # no item at all may be the same failure; a name that was read is not
+        heard = [w for w in wrong if not w.endswith(NOTHING)]
+        if not heard:
+            raise RuntimeError(why)
+        print(f"{language}: the rest could not be read: {why}", file=sys.stderr)
+        return heard
     finally:
         for p in reversed(mine):
             p.terminate()
@@ -252,8 +301,8 @@ def missing():
     return lacks
 
 
-def not_read(why):
-    print(f"the names could not be read, and nothing is known of them: {why}", file=sys.stderr)
+def not_read(why, language=""):
+    print(f"the names{language and " in " + language} could not be read, and nothing is known of them: {why}", file=sys.stderr)
     sys.exit(2)
 
 
@@ -263,21 +312,28 @@ def with_me():
     ctypes.CDLL(None).prctl(1, signal.SIGTERM)
 
 
+def told_to_end(*_):
+    raise TimeoutError("it was told to end")
+
+
 def main():
     # as any other end, through what cleans up
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(2))
     if "REVELA_NAMES_TOP" in os.environ:
+        # as any other failure of the reading, for what it found wrong to be told
+        signal.signal(signal.SIGTERM, told_to_end)
         try:
             wrong = read(sys.argv[1], os.environ["NAMES_LANGUAGE"])
         except Exception as e:
-            not_read(e or repr(e))
+            not_read(e or repr(e), os.environ["NAMES_LANGUAGE"])
         print("\n".join(wrong), end="\n" * bool(wrong), file=sys.stderr)
         sys.exit(WRONG if wrong else 0)
     check()
     if sys.argv[1:] == ["--check"]:
         return print("ok")
     if len(sys.argv) != 2:
-        sys.exit(__doc__)
+        print(__doc__, file=sys.stderr)
+        sys.exit(2)
     if lacks := missing():
         not_read("missing: " + ", ".join(lacks))
     if sys.argv[1] == "--needs":
@@ -288,9 +344,9 @@ def main():
     ended = []
     for language, spoken in LANGUAGES.items():
         # short: the path of a socket has 108 characters at most
-        top = tempfile.mkdtemp(prefix="names.", dir="/tmp")
-        inner = None
+        top = inner = None
         try:
+            top = tempfile.mkdtemp(prefix="names.", dir="/tmp")
             home = {f"XDG_{d.upper()}_HOME": f"{top}/{d}" for d in ["config", "data", "cache", "state"]}
             for d in [*home.values(), f"{top}/photos", f"{top}/tmp"]:
                 os.makedirs(d)
@@ -306,7 +362,8 @@ def main():
             # five minutes: a language takes a quarter of one
             inner = subprocess.Popen([sys.executable, "-I", os.path.abspath(__file__), program], env=env, preexec_fn=with_me)
             ended.append(inner.wait(300))
-        except subprocess.TimeoutExpired:
+        except (subprocess.TimeoutExpired, OSError) as e:
+            print(e, file=sys.stderr)
             ended.append(None)
         finally:
             if inner:
@@ -322,7 +379,10 @@ def main():
                     except ProcessLookupError:
                         return True
                 wait(10, gone)  # at once after a good end
-            shutil.rmtree(top, ignore_errors=True)
+                if ended and inner.returncode == WRONG:
+                    ended[-1] = WRONG  # past its time, with something found before
+            if top:
+                shutil.rmtree(top, ignore_errors=True)
         if ended[-1] not in (0, WRONG):
             break
     if WRONG in ended:
@@ -333,4 +393,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:
+        # Python's own end is 1, which here says that a name is wrong
+        not_read(repr(e))

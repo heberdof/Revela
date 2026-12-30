@@ -14,18 +14,34 @@ fn main() {
     src.scene = photo.kind == revela_abrir::Kind::Raw && a.get(4).map(String::as_str) != Some("plano");
     src.base_exposure = if src.scene { photo.base_exposure } else { 0.0 };
     let up = t.elapsed();
-    let mut edits = revela_ajustes::Edits { exposure, ..Default::default() };
+    let mut edits = revela_ajustes::Edits {
+        exposure,
+        ..Default::default()
+    };
     let mut drawn: Vec<revela_ajustes::Look> = Vec::new();
     // More edits as name=value in REVELA_EDITS, e.g. "shadows=0.5 temperature=-0.2", and the
     // crop as "crop=x,y,w,h angle=3 turns=1 mirror=1".
-    for kv in std::env::var("REVELA_EDITS").unwrap_or_default().split_whitespace() {
+    for kv in std::env::var("REVELA_EDITS")
+        .unwrap_or_default()
+        .split_whitespace()
+    {
         let (k, v) = kv.split_once('=').expect("name=value");
         // auto=1 sets Light and Colour from the photo (before the other names, which follow it).
         if k == "auto" {
             if v != "0" {
                 edits = revela_render::auto(&src.stats, src.base_exposure, src.scene, &edits);
-                println!("auto: exposure {:+.2} contrast {:+.2} highlights {:+.2} shadows {:+.2} whites {:+.2} blacks {:+.2} temperature {:+.2} tint {:+.2} vibrance {:+.2}",
-                    edits.exposure, edits.contrast, edits.highlights, edits.shadows, edits.whites, edits.blacks, edits.temperature, edits.tint, edits.vibrance);
+                println!(
+                    "auto: exposure {:+.2} contrast {:+.2} highlights {:+.2} shadows {:+.2} whites {:+.2} blacks {:+.2} temperature {:+.2} tint {:+.2} vibrance {:+.2}",
+                    edits.exposure,
+                    edits.contrast,
+                    edits.highlights,
+                    edits.shadows,
+                    edits.whites,
+                    edits.blacks,
+                    edits.temperature,
+                    edits.tint,
+                    edits.vibrance
+                );
             }
             continue;
         }
@@ -38,7 +54,10 @@ fn main() {
         }
         // look=<id> chooses one of the looks Revela brings; intensity=0.5 sets how much.
         if k == "look" {
-            assert!(drawn.iter().any(|l| l.id == v) || revela_ajustes::find_look(v).is_some(), "no look {v}");
+            assert!(
+                drawn.iter().any(|l| l.id == v) || revela_ajustes::find_look(v).is_some(),
+                "no look {v}"
+            );
             edits.look = Some(revela_ajustes::LookChoice::new(v));
             continue;
         }
@@ -102,9 +121,17 @@ fn main() {
     let (uw, uh) = src.upright();
     edits.crop.fit_inside(uw, uh, edits.lens.distortion);
     // REVELA_TAMANHO=<px> fits the picture in a smaller square, for quick measuring.
-    let most = std::env::var("REVELA_TAMANHO").map_or((2560, 1440), |v| { let n = v.parse().unwrap(); (n, n) });
+    let most = std::env::var("REVELA_TAMANHO").map_or((2560, 1440), |v| {
+        let n = v.parse().unwrap();
+        (n, n)
+    });
     let (w, h) = src.fit_crop(&edits.crop, most.0, most.1);
-    let chosen = edits.look.as_ref().and_then(|c| drawn.iter().find(|l| l.id == c.id).map(|l| (&l.edits, c.intensity)));
+    let chosen = edits.look.as_ref().and_then(|c| {
+        drawn
+            .iter()
+            .find(|l| l.id == c.id)
+            .map(|l| (&l.edits, c.intensity))
+    });
     let develop = |e: &revela_ajustes::Edits| match chosen {
         Some((look, intensity)) => r.develop_with_look(&src, e, look, intensity, w, h).unwrap(),
         None => r.develop(&src, e, w, h).unwrap(),
@@ -118,7 +145,10 @@ fn main() {
         image::RgbaImage::from_raw(w, h, px).unwrap().save(&a[2]).unwrap();
         return;
     }
-    assert!(chosen.is_none(), "a look from lookfile= develops at 8 bits only: set REVELA_SEM_16");
+    assert!(
+        chosen.is_none(),
+        "a look from lookfile= develops at 8 bits only: set REVELA_SEM_16"
+    );
     // The export path: full size, 16 bits.
     let t16 = std::time::Instant::now();
     let (fw, fh) = src.fit_crop(&edits.crop, u32::MAX, u32::MAX);
@@ -126,10 +156,19 @@ fn main() {
     println!("full size {fw}x{fh} at 16 bits in {:?}", t16.elapsed());
     let mut big = a[2].clone();
     big.insert_str(big.len() - 4, "-16");
-    image::ImageBuffer::<image::Rgba<u16>, _>::from_raw(fw, fh, full).unwrap().save(&big).unwrap();
+    image::ImageBuffer::<image::Rgba<u16>, _>::from_raw(fw, fh, full)
+        .unwrap()
+        .save(&big)
+        .unwrap();
     image::RgbaImage::from_raw(w, h, px).unwrap().save(&a[2]).unwrap();
     println!(
         "base exposure {:+.2}, {}x{}: open {:?}, GPU ready {:?}, upload {:?}, first develop {:?}, develop again {again:?} at {w}x{h}",
-        src.base_exposure, photo.width, photo.height, opened, gpu - opened, up - gpu, first - up
+        src.base_exposure,
+        photo.width,
+        photo.height,
+        opened,
+        gpu - opened,
+        up - gpu,
+        first - up
     );
 }

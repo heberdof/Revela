@@ -11,7 +11,11 @@ pub struct History {
 
 impl History {
     pub fn new(current: Edits) -> Self {
-        History { current, past: vec![], future: vec![] }
+        History {
+            current,
+            past: vec![],
+            future: vec![],
+        }
     }
 
     pub fn current(&self) -> &Edits {
@@ -57,7 +61,10 @@ mod tests {
     use super::*;
 
     fn ev(v: f32) -> Edits {
-        Edits { exposure: v, ..Default::default() }
+        Edits {
+            exposure: v,
+            ..Default::default()
+        }
     }
 
     #[test]

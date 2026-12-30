@@ -372,13 +372,22 @@ mod tests {
         assert!(read(koema_dir(&[("shell.toml", "")]).path(), false).dark);
         let own = koema_dir(&[
             ("shell.toml", "theme = \"mine.css\"\n"),
-            ("themes/mine.css", "/* -koema-color-scheme: dark; */ bar { -koema-color-scheme: light; }"),
+            (
+                "themes/mine.css",
+                "/* -koema-color-scheme: dark; */ bar { -koema-color-scheme: light; }",
+            ),
         ]);
         assert!(!read(own.path(), true).dark);
         // values the panel does not offer are the defaults
-        let odd = koema_dir(&[("appearance.toml", "[accessibility]\ntext_scale = 7.0\n[motion]\nspeed = 99.0\n")]);
+        let odd = koema_dir(&[(
+            "appearance.toml",
+            "[accessibility]\ntext_scale = 7.0\n[motion]\nspeed = 99.0\n",
+        )]);
         let look = read(odd.path(), true);
-        assert_eq!((look.text_scale, look.text_of_desktop, look.motion_speed), (1.0, true, 1.0));
+        assert_eq!(
+            (look.text_scale, look.text_of_desktop, look.motion_speed),
+            (1.0, true, 1.0)
+        );
     }
 
     #[test]
@@ -410,7 +419,10 @@ mod tests {
         assert!(first.contains("background: #3a3a3a;"));
         for dark in [true, false] {
             for high_contrast in [false, true] {
-                let look = Look { high_contrast, ..Look::new(dark) };
+                let look = Look {
+                    high_contrast,
+                    ..Look::new(dark)
+                };
                 let rule = surround(&css(&look));
                 assert_eq!(rule, first);
                 assert!(!rule.contains("koema_") && !rule.contains("alpha(") && !rule.contains("gradient"));

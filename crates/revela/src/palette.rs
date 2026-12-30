@@ -56,7 +56,10 @@ pub fn fold(text: &str) -> String {
 fn fit(word: &str, name: &str, keywords: &str) -> Option<u8> {
     if name.starts_with(word) {
         Some(0)
-    } else if name.split(|c: char| !c.is_alphanumeric()).any(|w| w.starts_with(word)) {
+    } else if name
+        .split(|c: char| !c.is_alphanumeric())
+        .any(|w| w.starts_with(word))
+    {
         Some(1)
     } else if name.contains(word) {
         Some(2)
@@ -79,7 +82,13 @@ pub fn search(entries: &[Entry], query: &str, recents: &[String]) -> Vec<usize> 
         .enumerate()
         .filter_map(|(at, e)| {
             let (name, keywords) = (fold(&e.name), fold(&e.keywords));
-            let worst = words.iter().map(|w| fit(w, &name, &keywords)).collect::<Option<Vec<_>>>()?.into_iter().max().unwrap_or(0);
+            let worst = words
+                .iter()
+                .map(|w| fit(w, &name, &keywords))
+                .collect::<Option<Vec<_>>>()?
+                .into_iter()
+                .max()
+                .unwrap_or(0);
             Some((worst, recent(e), at))
         })
         .collect();
@@ -89,7 +98,10 @@ pub fn search(entries: &[Entry], query: &str, recents: &[String]) -> Vec<usize> 
 
 /// `recents` with `id` put first, the others after it in order, no more than [`RECENTS`].
 pub fn pushed(recents: &[String], id: &str) -> Vec<String> {
-    std::iter::once(id.to_owned()).chain(recents.iter().filter(|r| *r != id).cloned()).take(RECENTS).collect()
+    std::iter::once(id.to_owned())
+        .chain(recents.iter().filter(|r| *r != id).cloned())
+        .take(RECENTS)
+        .collect()
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -100,11 +112,22 @@ struct Config {
 
 /// What was used last, newest first; nothing when there is no file or it is broken.
 pub fn load_recents(file: &Path) -> Vec<String> {
-    std::fs::read_to_string(file).ok().and_then(|t| toml::from_str::<Config>(&t).ok()).unwrap_or_default().recent
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| toml::from_str::<Config>(&t).ok())
+        .unwrap_or_default()
+        .recent
 }
 
 fn save_recents(file: &Path, recent: &[String]) -> std::io::Result<()> {
-    library::write_whole(file, toml::to_string(&Config { recent: recent.to_vec() }).expect("a list of words serialises").as_bytes())
+    library::write_whole(
+        file,
+        toml::to_string(&Config {
+            recent: recent.to_vec(),
+        })
+        .expect("a list of words serialises")
+        .as_bytes(),
+    )
 }
 
 type Lister = Box<dyn Fn() -> Vec<Entry>>;
@@ -129,14 +152,24 @@ impl Palette {
     /// `file` is where the last uses are kept.
     pub fn new(file: PathBuf) -> Rc<Palette> {
         let entry = gtk::SearchEntry::new();
-        entry.set_placeholder_text(Some(&gettext("Buscar um comando, look, predefinição ou controle…")));
+        entry.set_placeholder_text(Some(&gettext(
+            "Buscar um comando, look, predefinição ou controle…",
+        )));
+        // with large letters the box asks for the room that its hint takes; with the usual ones that is less than it has
+        // (our own design)
+        entry.set_max_width_chars(46);
         entry.update_property(&[gtk::accessible::Property::Label(&gettext("Paleta de comandos"))]);
         let list = gtk::ListBox::new();
         list.set_selection_mode(gtk::SelectionMode::Single);
         list.set_activate_on_single_click(true);
         // the focus stays in the box: the keys that walk the list are the box's own
         list.set_focusable(false);
-        let scroll = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).propagate_natural_height(true).max_content_height(360).child(&list).build();
+        let scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_height(true)
+            .max_content_height(360)
+            .child(&list)
+            .build();
         let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
         root.add_css_class("paleta");
         root.set_halign(gtk::Align::Center);
@@ -145,7 +178,18 @@ impl Palette {
         root.append(&entry);
         root.append(&scroll);
         root.set_visible(false);
-        let p = Rc::new(Palette { root, entry, list, scroll, entries: RefCell::new(vec![]), shown: RefCell::new(vec![]), recents: RefCell::new(load_recents(&file)), file, list_now: RefCell::new(None), run: RefCell::new(None) });
+        let p = Rc::new(Palette {
+            root,
+            entry,
+            list,
+            scroll,
+            entries: RefCell::new(vec![]),
+            shown: RefCell::new(vec![]),
+            recents: RefCell::new(load_recents(&file)),
+            file,
+            list_now: RefCell::new(None),
+            run: RefCell::new(None),
+        });
 
         let weak = Rc::downgrade(&p);
         p.entry.connect_search_changed(move |_| {
@@ -169,7 +213,9 @@ impl Palette {
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(&p);
         keys.connect_key_pressed(move |_, key, _, _| {
-            let Some(p) = weak.upgrade() else { return glib::Propagation::Proceed };
+            let Some(p) = weak.upgrade() else {
+                return glib::Propagation::Proceed;
+            };
             match key {
                 gtk::gdk::Key::Escape => p.close(),
                 gtk::gdk::Key::Down => p.go(1),
@@ -238,14 +284,22 @@ impl Palette {
     #[cfg(test)]
     pub fn names(&self) -> Vec<String> {
         let entries = self.entries.borrow();
-        self.shown.borrow().iter().map(|&at| entries[at].name.clone()).collect()
+        self.shown
+            .borrow()
+            .iter()
+            .map(|&at| entries[at].name.clone())
+            .collect()
     }
 
     /// The ids the list shows, in its order.
     #[cfg(test)]
     pub fn ids(&self) -> Vec<String> {
         let entries = self.entries.borrow();
-        self.shown.borrow().iter().map(|&at| entries[at].id.clone()).collect()
+        self.shown
+            .borrow()
+            .iter()
+            .map(|&at| entries[at].id.clone())
+            .collect()
     }
 
     fn refill(&self) {
@@ -287,7 +341,9 @@ impl Palette {
     fn go(&self, by: i32) {
         let now = self.list.selected_row().map_or(-1, |r| r.index());
         let to = (now + by).clamp(0, (self.shown.borrow().len() as i32 - 1).max(0));
-        let Some(row) = self.list.row_at_index(to) else { return };
+        let Some(row) = self.list.row_at_index(to) else {
+            return;
+        };
         self.list.select_row(Some(&row));
         if let Some(b) = row.compute_bounds(&self.list) {
             let adj = self.scroll.vadjustment();
@@ -308,7 +364,14 @@ impl Palette {
     }
 
     fn run_at(&self, at: usize) {
-        let Some(id) = self.shown.borrow().get(at).map(|&e| self.entries.borrow()[e].id.clone()) else { return };
+        let Some(id) = self
+            .shown
+            .borrow()
+            .get(at)
+            .map(|&e| self.entries.borrow()[e].id.clone())
+        else {
+            return;
+        };
         let recent = pushed(&self.recents.borrow(), &id);
         // shortcut: a failed write only loses the memory of what was used, so it is not told.
         let _ = save_recents(&self.file, &recent);
@@ -344,15 +407,31 @@ fn action_words() -> Vec<(&'static str, String, String)> {
         ("waveform", gettext("Forma de onda"), "W".into()),
         ("masks", gettext("Máscaras"), "M".into()),
         ("healing", gettext("Corretivo"), "Q".into()),
-        ("mask-linear", gettext("Nova máscara: Gradiente linear"), "".into()),
+        (
+            "mask-linear",
+            gettext("Nova máscara: Gradiente linear"),
+            "".into(),
+        ),
         ("mask-radial", gettext("Nova máscara: Radial"), "".into()),
         ("mask-brush", gettext("Nova máscara: Pincel"), "".into()),
         ("mask-sky", gettext("Nova máscara: Céu"), "".into()),
         ("mask-person", gettext("Nova máscara: Pessoa"), "".into()),
         ("mask-subject", gettext("Nova máscara: Assunto"), "".into()),
-        ("upright-level", gettext("Perspectiva automática: Nível"), "".into()),
-        ("upright-vertical", gettext("Perspectiva automática: Vertical"), "".into()),
-        ("upright-full", gettext("Perspectiva automática: Completa"), "".into()),
+        (
+            "upright-level",
+            gettext("Perspectiva automática: Nível"),
+            "".into(),
+        ),
+        (
+            "upright-vertical",
+            gettext("Perspectiva automática: Vertical"),
+            "".into(),
+        ),
+        (
+            "upright-full",
+            gettext("Perspectiva automática: Completa"),
+            "".into(),
+        ),
         ("view-library", gettext("Biblioteca"), "G".into()),
         ("view-develop", gettext("Revelar"), "".into()),
         ("mode-simple", gettext("Simples"), "".into()),
@@ -378,8 +457,13 @@ fn fits_now(ui: &Rc<Ui>, name: &str) -> bool {
         "mode-pro" => !in_library && ui.mode.get() == simple::Mode::Simple,
         "survey" => in_library,
         "mask-subject" => photo && !in_library && ui.masks.subject.get(),
-        "export" | "copy-edits" | "paste-edits" | "save-preset" | "cull" | "compare-many" => in_library || photo,
-        "undo" | "redo" | "zoom-in" | "zoom-out" | "zoom-fit" | "zoom-100" | "zoom-toggle" | "crop" | "split" | "compare" | "clipping" | "waveform" | "proof" | "masks" | "healing" | "mask-linear" | "mask-radial" | "mask-brush" | "mask-sky" | "mask-person" | "upright-level" | "upright-vertical" | "upright-full" => photo && !in_library,
+        "export" | "copy-edits" | "paste-edits" | "save-preset" | "cull" | "compare-many" => {
+            in_library || photo
+        }
+        "undo" | "redo" | "zoom-in" | "zoom-out" | "zoom-fit" | "zoom-100" | "zoom-toggle" | "crop"
+        | "split" | "compare" | "clipping" | "waveform" | "proof" | "masks" | "healing" | "mask-linear"
+        | "mask-radial" | "mask-brush" | "mask-sky" | "mask-person" | "upright-level"
+        | "upright-vertical" | "upright-full" => photo && !in_library,
         _ => true,
     }
 }
@@ -387,7 +471,10 @@ fn fits_now(ui: &Rc<Ui>, name: &str) -> bool {
 /// The key of an action as it reads on a button: its accelerator when it has one, else the key the window
 /// reads by itself.
 fn shortcut_of(ui: &Rc<Ui>, name: &str, own: &str) -> String {
-    let accel = ui.window.application().and_then(|a| a.accels_for_action(&format!("win.{name}")).first().cloned());
+    let accel = ui
+        .window
+        .application()
+        .and_then(|a| a.accels_for_action(&format!("win.{name}")).first().cloned());
     match accel.and_then(|a| gtk::accelerator_parse(&a)) {
         Some((key, mods)) => gtk::accelerator_get_label(key, mods).to_string(),
         None => own.to_owned(),
@@ -404,36 +491,77 @@ pub fn entries(ui: &Rc<Ui>) -> Vec<Entry> {
         if !ui.window.is_action_enabled(&name) || !fits_now(ui, &name) {
             continue;
         }
-        let (text, own) = words.iter().find(|(w, _, _)| *w == name).map_or((name.clone(), String::new()), |(_, t, k)| (t.clone(), k.clone()));
-        out.push(Entry { id: format!("action:{name}"), name: text, keywords: String::new(), group: String::new(), shortcut: shortcut_of(ui, &name, &own) });
+        let (text, own) = words
+            .iter()
+            .find(|(w, _, _)| *w == name)
+            .map_or((name.clone(), String::new()), |(_, t, k)| (t.clone(), k.clone()));
+        out.push(Entry {
+            id: format!("action:{name}"),
+            name: text,
+            keywords: String::new(),
+            group: String::new(),
+            shortcut: shortcut_of(ui, &name, &own),
+        });
     }
     let on_photo = !crate::in_library(ui) && ui.state.borrow().photo.is_some();
     if !on_photo {
         return out;
     }
     for l in revela_ajustes::looks() {
-        let family = revela_ajustes::FAMILIES.iter().find(|(id, _)| *id == l.family).map(|(_, n)| gettext(*n)).unwrap_or_default();
-        out.push(Entry { id: format!("look:{}", l.id), name: gettext(&l.name), keywords: family, group: gettext("Look"), shortcut: String::new() });
+        let family = revela_ajustes::FAMILIES
+            .iter()
+            .find(|(id, _)| *id == l.family)
+            .map(|(_, n)| gettext(*n))
+            .unwrap_or_default();
+        out.push(Entry {
+            id: format!("look:{}", l.id),
+            name: gettext(&l.name),
+            keywords: family,
+            group: gettext("Look"),
+            shortcut: String::new(),
+        });
     }
     for (path, p) in ui.presets.borrow().iter() {
         if let Some(file) = path.file_name() {
-            out.push(Entry { id: format!("preset:{}", file.to_string_lossy()), name: p.name.clone(), keywords: String::new(), group: gettext("Predefinição"), shortcut: String::new() });
+            out.push(Entry {
+                id: format!("preset:{}", file.to_string_lossy()),
+                name: p.name.clone(),
+                keywords: String::new(),
+                group: gettext("Predefinição"),
+                shortcut: String::new(),
+            });
         }
     }
     for t in &ui.targets {
-        out.push(Entry { id: format!("panel:{}", t.id), name: t.name.clone(), keywords: t.keywords.clone(), group: if t.name == t.section { gettext("Seção") } else { t.section.clone() }, shortcut: String::new() });
+        out.push(Entry {
+            id: format!("panel:{}", t.id),
+            name: t.name.clone(),
+            keywords: t.keywords.clone(),
+            group: if t.name == t.section {
+                gettext("Seção")
+            } else {
+                t.section.clone()
+            },
+            shortcut: String::new(),
+        });
     }
     out
 }
 
 /// Does what a line of the palette says.
 pub fn run(ui: &Rc<Ui>, id: &str) {
-    let Some((kind, rest)) = id.split_once(':') else { return };
+    let Some((kind, rest)) = id.split_once(':') else {
+        return;
+    };
     match kind {
         "action" => gio::prelude::ActionGroupExt::activate_action(&ui.window, rest, None),
         "look" => crate::pick_look(ui, Some(rest.to_owned()), false),
         "preset" => {
-            let at = ui.presets.borrow().iter().position(|(p, _)| p.file_name().is_some_and(|n| n.to_string_lossy() == rest));
+            let at = ui
+                .presets
+                .borrow()
+                .iter()
+                .position(|(p, _)| p.file_name().is_some_and(|n| n.to_string_lossy() == rest));
             if let Some(at) = at {
                 crate::copy::apply_preset(ui, at);
             }
@@ -446,7 +574,9 @@ pub fn run(ui: &Rc<Ui>, id: &str) {
 /// Opens the panel's section `id` names (and the control, when it names one), brings it into view, and
 /// leaves the focus on the control. The Simple mode has no panel: it goes to the Pro first.
 fn reveal(ui: &Rc<Ui>, id: &str) {
-    let Some(t) = ui.targets.iter().find(|t| t.id == id) else { return };
+    let Some(t) = ui.targets.iter().find(|t| t.id == id) else {
+        return;
+    };
     if ui.state.borrow().cropping.is_some() {
         crate::end_crop(ui, true);
     }
@@ -467,9 +597,22 @@ fn reveal(ui: &Rc<Ui>, id: &str) {
 
 /// Scrolls the panel so `widget` is near its top.
 pub fn scroll_to(widget: &gtk::Widget) {
-    let Some(sw) = widget.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>() else { return };
-    let Some(inner) = sw.child().and_then(|c| c.downcast::<gtk::Viewport>().ok()).and_then(|v| v.child()) else { return };
-    let Some(at) = widget.compute_point(&inner, &gtk::graphene::Point::zero()) else { return };
+    let Some(sw) = widget
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .and_downcast::<gtk::ScrolledWindow>()
+    else {
+        return;
+    };
+    let Some(inner) = sw
+        .child()
+        .and_then(|c| c.downcast::<gtk::Viewport>().ok())
+        .and_then(|v| v.child())
+    else {
+        return;
+    };
+    let Some(at) = widget.compute_point(&inner, &gtk::graphene::Point::zero()) else {
+        return;
+    };
     let adj = sw.vadjustment();
     adj.set_value((f64::from(at.y()) - 12.0).clamp(0.0, (adj.upper() - adj.page_size()).max(0.0)));
 }
@@ -511,11 +654,24 @@ mod tests {
     use super::*;
 
     fn e(id: &str, name: &str, keywords: &str) -> Entry {
-        Entry { id: id.into(), name: name.into(), keywords: keywords.into(), group: String::new(), shortcut: String::new() }
+        Entry {
+            id: id.into(),
+            name: name.into(),
+            keywords: keywords.into(),
+            group: String::new(),
+            shortcut: String::new(),
+        }
     }
 
     fn list() -> Vec<Entry> {
-        vec![e("a", "Exportar", ""), e("b", "Exposição", ""), e("c", "Cor", "Temperatura Matiz Saturação"), e("d", "HSL", "Saturação por cor"), e("e", "Saturação", ""), e("f", "Aviso de clipping", "")]
+        vec![
+            e("a", "Exportar", ""),
+            e("b", "Exposição", ""),
+            e("c", "Cor", "Temperatura Matiz Saturação"),
+            e("d", "HSL", "Saturação por cor"),
+            e("e", "Saturação", ""),
+            e("f", "Aviso de clipping", ""),
+        ]
     }
 
     fn names(entries: &[Entry], found: Vec<usize>) -> Vec<&str> {
@@ -526,11 +682,23 @@ mod tests {
     fn the_search_ignores_accents_and_finds_a_piece_of_a_word() {
         let l = list();
         assert_eq!(fold("Saturação · AÇÃO ñ"), "saturacao · acao n");
-        assert_eq!(names(&l, search(&l, "saturacao", &[])), ["Saturação", "Cor", "HSL"], "the name first, then what only the words hold");
+        assert_eq!(
+            names(&l, search(&l, "saturacao", &[])),
+            ["Saturação", "Cor", "HSL"],
+            "the name first, then what only the words hold"
+        );
         assert_eq!(names(&l, search(&l, "exp", &[])), ["Exportar", "Exposição"]);
         assert_eq!(names(&l, search(&l, "SATUR", &[]))[0], "Saturação");
-        assert_eq!(names(&l, search(&l, "clip", &[])), ["Aviso de clipping"], "a word inside the name");
-        assert_eq!(names(&l, search(&l, "de clip", &[])), ["Aviso de clipping"], "every word must be found");
+        assert_eq!(
+            names(&l, search(&l, "clip", &[])),
+            ["Aviso de clipping"],
+            "a word inside the name"
+        );
+        assert_eq!(
+            names(&l, search(&l, "de clip", &[])),
+            ["Aviso de clipping"],
+            "every word must be found"
+        );
         assert!(search(&l, "xyz", &[]).is_empty());
     }
 
@@ -539,7 +707,17 @@ mod tests {
         let l = list();
         let recents = vec!["b".to_owned(), "a".to_owned()];
         assert_eq!(names(&l, search(&l, "exp", &recents)), ["Exposição", "Exportar"]);
-        assert_eq!(names(&l, search(&l, "", &recents)), ["Exposição", "Exportar", "Cor", "HSL", "Saturação", "Aviso de clipping"]);
+        assert_eq!(
+            names(&l, search(&l, "", &recents)),
+            [
+                "Exposição",
+                "Exportar",
+                "Cor",
+                "HSL",
+                "Saturação",
+                "Aviso de clipping"
+            ]
+        );
         // a recent line that fits worse does not climb over a better fit
         assert_eq!(names(&l, search(&l, "satur", &["c".to_owned()]))[0], "Saturação");
     }

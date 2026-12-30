@@ -23,9 +23,21 @@ fn inverse(m: &M3) -> M3 {
     let [[a, b, c], [d, e, f], [g, h, i]] = *m;
     let det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
     [
-        [(e * i - f * h) / det, (c * h - b * i) / det, (b * f - c * e) / det],
-        [(f * g - d * i) / det, (a * i - c * g) / det, (c * d - a * f) / det],
-        [(d * h - e * g) / det, (b * g - a * h) / det, (a * e - b * d) / det],
+        [
+            (e * i - f * h) / det,
+            (c * h - b * i) / det,
+            (b * f - c * e) / det,
+        ],
+        [
+            (f * g - d * i) / det,
+            (a * i - c * g) / det,
+            (c * d - a * f) / det,
+        ],
+        [
+            (d * h - e * g) / det,
+            (b * g - a * h) / det,
+            (a * e - b * d) / det,
+        ],
     ]
 }
 
@@ -72,7 +84,12 @@ fn rec2020_to_lms() -> M3 {
 
 pub fn matrices() -> Matrices {
     let to = rec2020_to_lms();
-    Matrices { to_lms: columns(&to), from_lms: columns(&inverse(&to)), to_lab: columns(&OK_M2), from_lab: columns(&inverse(&OK_M2)) }
+    Matrices {
+        to_lms: columns(&to),
+        from_lms: columns(&inverse(&to)),
+        to_lab: columns(&OK_M2),
+        from_lab: columns(&inverse(&OK_M2)),
+    }
 }
 
 /// OKLab of a linear sRGB colour.
@@ -85,7 +102,16 @@ fn srgb_to_oklab(rgb: [f64; 3]) -> [f64; 3] {
 /// each centred on the OKLab hue (degrees) of that colour built from the sRGB primaries
 /// (orange and purple halfway, in light, between their neighbours).
 pub fn band_centres() -> [f32; 8] {
-    let colours = [[1.0, 0.0, 0.0], [1.0, 0.5, 0.0], [1.0, 1.0, 0.0], [0.0, 1.0, 0.0], [0.0, 1.0, 1.0], [0.0, 0.0, 1.0], [0.5, 0.0, 1.0], [1.0, 0.0, 1.0]];
+    let colours = [
+        [1.0, 0.0, 0.0],
+        [1.0, 0.5, 0.0],
+        [1.0, 1.0, 0.0],
+        [0.0, 1.0, 0.0],
+        [0.0, 1.0, 1.0],
+        [0.0, 0.0, 1.0],
+        [0.5, 0.0, 1.0],
+        [1.0, 0.0, 1.0],
+    ];
     colours.map(|c| {
         let [_, a, b] = srgb_to_oklab(c);
         (b.atan2(a).to_degrees().rem_euclid(360.0)) as f32
@@ -95,12 +121,19 @@ pub fn band_centres() -> [f32; 8] {
 /// The sRGB colour (encoded, 0 to 1) of an OKLab lightness, chroma and hue in degrees, with
 /// what falls outside sRGB cut: for swatches in the window.
 pub fn oklch_to_srgb(l: f32, c: f32, h: f32) -> [f32; 3] {
-    let (a, b) = ((h as f64).to_radians().cos() * c as f64, (h as f64).to_radians().sin() * c as f64);
+    let (a, b) = (
+        (h as f64).to_radians().cos() * c as f64,
+        (h as f64).to_radians().sin() * c as f64,
+    );
     let lms = apply(&inverse(&OK_M2), [l as f64, a, b]).map(|v| v * v * v);
     let rgb = apply(&inverse(&mul(&OK_M1, &rgb_to_xyz(BT709, D65))), lms);
     rgb.map(|v| {
         let v = v.clamp(0.0, 1.0);
-        (if v <= 0.0031308 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 }) as f32
+        (if v <= 0.0031308 {
+            v * 12.92
+        } else {
+            1.055 * v.powf(1.0 / 2.4) - 0.055
+        }) as f32
     })
 }
 
@@ -111,16 +144,26 @@ mod tests {
     #[test]
     fn white_is_l_one_without_colour_in_both_spaces() {
         let [l, a, b] = srgb_to_oklab([1.0, 1.0, 1.0]);
-        assert!((l - 1.0).abs() < 1e-3 && a.abs() < 1e-3 && b.abs() < 1e-3, "{l} {a} {b}");
+        assert!(
+            (l - 1.0).abs() < 1e-3 && a.abs() < 1e-3 && b.abs() < 1e-3,
+            "{l} {a} {b}"
+        );
         let lms = apply(&rec2020_to_lms(), [1.0, 1.0, 1.0]);
         let [l, a, b] = apply(&OK_M2, lms.map(f64::cbrt));
-        assert!((l - 1.0).abs() < 1e-3 && a.abs() < 1e-3 && b.abs() < 1e-3, "{l} {a} {b}");
+        assert!(
+            (l - 1.0).abs() < 1e-3 && a.abs() < 1e-3 && b.abs() < 1e-3,
+            "{l} {a} {b}"
+        );
     }
 
     #[test]
     fn the_derived_rec2020_matrix_agrees_with_bt2087() {
         // A Rec. 2020 colour and the same colour in sRGB primaries (BT.2087) give one OKLab.
-        let to709: M3 = [[1.6605, -0.5876, -0.0728], [-0.1246, 1.1329, -0.0083], [-0.0182, -0.1006, 1.1187]];
+        let to709: M3 = [
+            [1.6605, -0.5876, -0.0728],
+            [-0.1246, 1.1329, -0.0083],
+            [-0.0182, -0.1006, 1.1187],
+        ];
         let c = [0.3, 0.5, 0.2];
         let a = apply(&OK_M2, apply(&rec2020_to_lms(), c).map(f64::cbrt));
         let b = srgb_to_oklab(apply(&to709, c));

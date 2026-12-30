@@ -63,7 +63,17 @@ impl Stats {
     pub fn measure(width: u32, height: u32, rgb: &[f32]) -> Stats {
         let (w, h) = (width as usize, height as usize);
         let k = ((w as f64 * h as f64 / SAMPLES).sqrt().ceil() as usize).max(1);
-        let mut s = Stats { hist: [0; BINS], samples: 0, neutral: [0.0; 3], neutral_n: 0, chroma: 0.0, chroma_n: 0, edge_n: 0, purple_n: 0, green_n: 0 };
+        let mut s = Stats {
+            hist: [0; BINS],
+            samples: 0,
+            neutral: [0.0; 3],
+            neutral_n: 0,
+            chroma: 0.0,
+            chroma_n: 0,
+            edge_n: 0,
+            purple_n: 0,
+            green_n: 0,
+        };
         for y in (0..h).step_by(k) {
             for x in (0..w).step_by(k) {
                 let c = &rgb[(y * w + x) * 3..][..3];
@@ -99,8 +109,20 @@ impl Stats {
             c[0] * LUMA[0] + c[1] * LUMA[1] + c[2] * LUMA[2]
         };
         let (mut lo, mut hi) = (luma, luma);
-        for (dx, dy) in [(-1i32, -1i32), (0, -1), (1, -1), (-1, 0), (1, 0), (-1, 1), (0, 1), (1, 1)] {
-            let v = lum((x as i32 + dx * r as i32) as usize, (y as i32 + dy * r as i32) as usize);
+        for (dx, dy) in [
+            (-1i32, -1i32),
+            (0, -1),
+            (1, -1),
+            (-1, 0),
+            (1, 0),
+            (-1, 1),
+            (0, 1),
+            (1, 1),
+        ] {
+            let v = lum(
+                (x as i32 + dx * r as i32) as usize,
+                (y as i32 + dy * r as i32) as usize,
+            );
             (lo, hi) = (lo.min(v), hi.max(v));
         }
         if (hi - lo) / hi <= FRINGE_EDGE {
@@ -118,7 +140,13 @@ impl Stats {
         if self.edge_n < FRINGE_MIN_EDGES {
             return (0.0, 0.0);
         }
-        let amount = |n: u32| (((n as f32 / self.edge_n as f32 - FRINGE_CHANCE) / (FRINGE_FULL - FRINGE_CHANCE)).clamp(0.0, 1.0) * 100.0).round() / 100.0;
+        let amount = |n: u32| {
+            (((n as f32 / self.edge_n as f32 - FRINGE_CHANCE) / (FRINGE_FULL - FRINGE_CHANCE))
+                .clamp(0.0, 1.0)
+                * 100.0)
+                .round()
+                / 100.0
+        };
         (amount(self.purple_n), amount(self.green_n))
     }
 
@@ -142,7 +170,11 @@ fn base_curve(v: f32) -> f32 {
     const CONTRAST: f32 = 0.15;
     const KNEE: f32 = 0.6;
     let x = MIDDLE_GREY * (v.max(0.0) / MIDDLE_GREY).powf(1.0 + CONTRAST);
-    if x > KNEE { KNEE + (1.0 - KNEE) * (1.0 - (-(x - KNEE) / (1.0 - KNEE)).exp()) } else { x }
+    if x > KNEE {
+        KNEE + (1.0 - KNEE) * (1.0 - (-(x - KNEE) / (1.0 - KNEE)).exp())
+    } else {
+        x
+    }
 }
 
 /// The light a luminance shows with, before the person's tone controls, at `stops` of exposure.
@@ -156,7 +188,11 @@ fn exposure_for(v: f32, target: f32, base: f32, scene: bool) -> f32 {
     let (mut lo, mut hi) = (-4.0f32, 4.0f32);
     for _ in 0..24 {
         let mid = (lo + hi) / 2.0;
-        if shown(v, mid, base, scene) < target { lo = mid } else { hi = mid }
+        if shown(v, mid, base, scene) < target {
+            lo = mid
+        } else {
+            hi = mid
+        }
     }
     (lo + hi) / 2.0
 }
@@ -192,7 +228,11 @@ pub fn auto(stats: &Stats, base_exposure: f32, scene: bool, edits: &Edits) -> Ed
     let median = stats.percentile(0.5);
     let wanted = 0.7 * exposure_for(median, KEY, base_exposure, scene);
     let room = exposure_for(stats.percentile(0.99), 1.0, base_exposure, scene);
-    let exposure = if wanted > 0.0 { wanted.min(room.max(0.0)) } else { wanted };
+    let exposure = if wanted > 0.0 {
+        wanted.min(room.max(0.0))
+    } else {
+        wanted
+    };
     e.exposure = hundredths(exposure, -3.0, 3.0);
     let at = |q: f32| shown(stats.percentile(q), e.exposure, base_exposure, scene).max(1e-5);
     // Contrast: 0.12 for every stop the middle of the tones (5th to 95th percentile) falls short
@@ -224,7 +264,15 @@ pub fn auto(stats: &Stats, base_exposure: f32, scene: bool, edits: &Edits) -> Ed
     // A black and white photo (mean chroma under 0.05) stays as it is.
     if stats.chroma_n > 0 && stats.chroma / stats.chroma_n as f64 > 0.05 {
         let c = (stats.chroma / stats.chroma_n as f64) as f32;
-        e.vibrance = hundredths(if c < 0.3 { (0.3 - c) * 1.2 } else { -(c - 0.55).max(0.0) * 0.8 }, -0.25, 0.35);
+        e.vibrance = hundredths(
+            if c < 0.3 {
+                (0.3 - c) * 1.2
+            } else {
+                -(c - 0.55).max(0.0) * 0.8
+            },
+            -0.25,
+            0.35,
+        );
     }
     e
 }
@@ -299,7 +347,15 @@ mod tests {
     fn a_photo_that_is_already_good_hardly_changes() {
         let e = run(&photo(0.004, 1.0, GREY), false);
         assert!(e.exposure.abs() <= 0.3, "{}", e.exposure);
-        for v in [e.contrast, e.highlights, e.shadows, e.whites, e.blacks, e.temperature, e.tint] {
+        for v in [
+            e.contrast,
+            e.highlights,
+            e.shadows,
+            e.whites,
+            e.blacks,
+            e.temperature,
+            e.tint,
+        ] {
             assert!(v.abs() <= 0.4, "{e:?}");
         }
         assert_eq!((e.temperature, e.tint), (0.0, 0.0), "no cast, no balance");
@@ -317,7 +373,16 @@ mod tests {
         ] {
             let e = auto(&s, 1.0, scene, &keep);
             assert!((-5.0..=5.0).contains(&e.exposure) && (-1.0..=1.0).contains(&e.contrast));
-            for v in [e.highlights, e.shadows, e.whites, e.blacks, e.temperature, e.tint, e.vibrance, e.saturation] {
+            for v in [
+                e.highlights,
+                e.shadows,
+                e.whites,
+                e.blacks,
+                e.temperature,
+                e.tint,
+                e.vibrance,
+                e.saturation,
+            ] {
                 assert!((-1.0..=1.0).contains(&v), "{e:?}");
             }
             assert_eq!((e.detail, e.vignette), (keep.detail, keep.vignette));

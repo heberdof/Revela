@@ -20,7 +20,11 @@ pub(crate) fn blank(device: &wgpu::Device) -> wgpu::TextureView {
     device
         .create_texture(&wgpu::TextureDescriptor {
             label: Some("no proof"),
-            size: wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 },
+            size: wgpu::Extent3d {
+                width: 1,
+                height: 1,
+                depth_or_array_layers: 1,
+            },
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D3,
@@ -33,8 +37,16 @@ pub(crate) fn blank(device: &wgpu::Device) -> wgpu::TextureView {
 
 pub(crate) fn upload(device: &wgpu::Device, queue: &wgpu::Queue, lut: &ProofLut) -> ProofGpu {
     let n = lut.size;
-    assert_eq!(lut.texels.len(), (n * n * n) as usize, "a table of size^3 colours");
-    let size = wgpu::Extent3d { width: n, height: n, depth_or_array_layers: n };
+    assert_eq!(
+        lut.texels.len(),
+        (n * n * n) as usize,
+        "a table of size^3 colours"
+    );
+    let size = wgpu::Extent3d {
+        width: n,
+        height: n,
+        depth_or_array_layers: n,
+    };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("proof"),
         size,
@@ -45,12 +57,24 @@ pub(crate) fn upload(device: &wgpu::Device, queue: &wgpu::Queue, lut: &ProofLut)
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
-    let halves: Vec<half::f16> = lut.texels.iter().flatten().map(|&v| half::f16::from_f32(v)).collect();
+    let halves: Vec<half::f16> = lut
+        .texels
+        .iter()
+        .flatten()
+        .map(|&v| half::f16::from_f32(v))
+        .collect();
     queue.write_texture(
         texture.as_image_copy(),
         bytemuck::cast_slice(&halves),
-        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(n * 8), rows_per_image: Some(n) },
+        wgpu::TexelCopyBufferLayout {
+            offset: 0,
+            bytes_per_row: Some(n * 8),
+            rows_per_image: Some(n),
+        },
         size,
     );
-    ProofGpu { view: texture.create_view(&Default::default()), size: n }
+    ProofGpu {
+        view: texture.create_view(&Default::default()),
+        size: n,
+    }
 }

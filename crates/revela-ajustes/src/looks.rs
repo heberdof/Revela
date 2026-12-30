@@ -42,7 +42,10 @@ fn full() -> f32 {
 impl LookChoice {
     /// A look as it is chosen: at full intensity, which is how it was approved.
     pub fn new(id: &str) -> Self {
-        LookChoice { id: id.to_owned(), intensity: full() }
+        LookChoice {
+            id: id.to_owned(),
+            intensity: full(),
+        }
     }
 }
 

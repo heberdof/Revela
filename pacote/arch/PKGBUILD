@@ -2,7 +2,7 @@
 # Builds Revela, the photo editor, from one of its releases, for Arch Linux and the distributions based
 # on it: run `makepkg -si` in this folder. KoemaOS builds its own package from the same recipe.
 pkgname=koema-revela
-pkgver=0.6.0
+pkgver=0.7.0
 pkgrel=1
 pkgdesc='Revela, the photo editor of KoemaOS, with RAW development'
 arch=(x86_64)
@@ -24,6 +24,18 @@ depends=(
   libheif
   pango
   vulkan-icd-loader
+  # makepkg turns each of these into the soname the programs link (libX.so=N-64): pacman then keeps a library
+  # with another soname from replacing it under them. Not held, as its package declares no soname: glibc
+  libcairo.so
+  libgcc_s.so
+  libgio-2.0.so
+  libglib-2.0.so
+  libgobject-2.0.so
+  libgraphene-1.0.so
+  libgtk-4.so
+  libheif.so
+  liblcms2.so
+  libpango-1.0.so
 )
 makedepends=(cargo gettext)
 optdepends=(
@@ -36,7 +48,7 @@ options=(!debug !lto)
 # subject.bin, the network of the Subject mask, is too large for the source: it is attached to each release after 0.5.0
 source=("Revela-$pkgver.tar.gz::https://github.com/heberdof/Revela/archive/refs/tags/v$pkgver.tar.gz"
         "Revela-$pkgver-subject.bin::https://github.com/heberdof/Revela/releases/download/v$pkgver/subject.bin")
-sha256sums=('f9da19e1548d72b8091e23746a821e3e0fdaf62e41c1beaf56086d8b26e648a0'
+sha256sums=('SUM-OF-THE-SOURCE-OF-v0.7.0-GOES-HERE-ONCE-ITS-TAG-IS-PUBLIC'
             'b9dca8bf46b46fe756f7d7e001ca2af348ef1ecced034ab0b411e3046d070a83')
 
 prepare() {
@@ -80,6 +92,8 @@ check() {
   local built
   built=$(sha256sum target/release/revela)
   REVELA_TESTS_WITHOUT_CARD=1 cargo test --release --locked --frozen --workspace
+  # the tests may build the program again with their features: build() is asked for its own again, and it must come out the same
+  cargo build --release --locked --frozen -p revela
   sha256sum --check --quiet <<< "$built"
 }
 

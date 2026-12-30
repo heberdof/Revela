@@ -92,7 +92,7 @@ modules:
           - flatpak/.flatpak-builder
       # the network of the Subject mask, too large for the source: attached to the release of this version
       - type: file
-        url: https://github.com/heberdof/Revela/releases/download/v0.6.0/subject.bin
+        url: https://github.com/heberdof/Revela/releases/download/v0.7.0/subject.bin
         sha256: b9dca8bf46b46fe756f7d7e001ca2af348ef1ecced034ab0b411e3046d070a83
         dest: data/masks/subject
       - cargo-sources.json

@@ -5,7 +5,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: revela\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-25 08:29-0300\n"
+"POT-Creation-Date: 2026-12-29 01:57-0300\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: Revela\n"
 "Language-Team: Revela\n"
@@ -125,6 +125,7 @@ msgid "Não foi possível gravar a marca."
 msgstr ""
 
 #: crates/revela/src/compare.rs crates/revela/src/cull.rs
+#: crates/revela/src/survey.rs
 msgid "Não foi possível ler esta foto."
 msgstr ""
 
@@ -613,6 +614,24 @@ msgid "Escolha a máscara na lista para ver por quê."
 msgstr ""
 
 #: crates/revela/src/found.rs
+msgid ""
+"Esta máscara não pode ser mostrada: a correção da lente da câmera mudou "
+"depois que o assunto foi encontrado, e as bordas não estão mais no mesmo "
+"lugar. Para ver a máscara de novo, deixe a correção como estava."
+msgstr ""
+
+#: crates/revela/src/found.rs
+msgid ""
+"Esta máscara não pode ser mostrada: o arquivo com o desenho dela não está "
+"mais junto da foto ou foi alterado. O resto da edição continua valendo. Para "
+"refazer a máscara, abra a foto num computador com placa de vídeo com Vulkan."
+msgstr ""
+
+#: crates/revela/src/found.rs
+msgid "A máscara Assunto precisa de uma placa de vídeo com Vulkan."
+msgstr ""
+
+#: crates/revela/src/found.rs
 msgid "A escolha da máscara Assunto não pôde ser guardada."
 msgstr ""
 
@@ -846,12 +865,26 @@ msgid "Estrelas"
 msgstr ""
 
 #: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid ""
+"A foto {foto} está demorando a abrir. O disco ou o cartão de memória onde "
+"ela está pode não estar respondendo."
+msgstr ""
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid "Não foi possível abrir a foto."
+msgstr ""
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
 msgid "Os ajustes não puderam ser guardados. Uma cópia deles ficou em {path}."
 msgstr ""
 
 #: crates/revela/src/library_view.rs crates/revela/src/main.rs
 #: crates/revela/src/palette.rs
 msgid "Desfazer"
+msgstr ""
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid "Os ajustes não puderam ser guardados."
 msgstr ""
 
 #: crates/revela/src/library_view.rs crates/revela/src/main.rs
@@ -872,6 +905,22 @@ msgid ""
 "guardadas neste computador."
 msgstr ""
 
+#: crates/revela/src/library_view.rs crates/revela/src/reason.rs
+msgid ""
+"Os ajustes guardados não puderam ser lidos quando a foto foi aberta. Abra a "
+"foto de novo."
+msgstr ""
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid "Os ajustes de {foto} não puderam ser guardados."
+msgstr ""
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid ""
+"Os ajustes de {foto} não puderam ser guardados. Uma cópia deles ficou em "
+"{path}."
+msgstr ""
+
 #: crates/revela/src/library_view.rs crates/revela/src/main.rs
 msgid ""
 "Em {n} delas, a pasta não aceita gravação: as marcas ficam guardadas neste "
@@ -879,12 +928,26 @@ msgid ""
 msgstr ""
 
 #: crates/revela/src/library_view.rs crates/revela/src/main.rs
-msgid "Os ajustes não puderam ser guardados."
+#: crates/revela/src/proof_window.rs
+msgid "Fechar"
 msgstr ""
 
 #: crates/revela/src/library_view.rs crates/revela/src/main.rs
-#: crates/revela/src/proof_window.rs
-msgid "Fechar"
+msgid ""
+"O Revela não encontrou uma placa de vídeo com Vulkan. Ele está usando o "
+"processador e pode ficar lento."
+msgstr ""
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid ""
+"Os ajustes guardados neste computador são de outra versão desta foto, ou de "
+"outra foto com o mesmo nome, e por isso não aparecem."
+msgstr ""
+
+#: crates/revela/src/library_view.rs crates/revela/src/main.rs
+msgid ""
+"O arquivo desta foto foi trocado por outro enquanto ela estava aberta. Os "
+"ajustes não foram gravados junto dele: uma cópia deles ficou em {caminho}."
 msgstr ""
 
 #: crates/revela/src/library_view.rs crates/revela/src/main.rs
@@ -1032,6 +1095,10 @@ msgstr ""
 #: crates/revela/src/main.rs
 msgid ""
 "O Revela precisa de uma placa de vídeo com Vulkan e não encontrou nenhuma."
+msgstr ""
+
+#: crates/revela/src/main.rs
+msgid "Instale o driver Vulkan da sua placa de vídeo e abra o Revela de novo."
 msgstr ""
 
 #: crates/revela/src/main.rs
@@ -1398,8 +1465,8 @@ msgid ""
 "Este RAW não pode ser revelado. Mostrando só a prévia que vem dentro dele."
 msgstr ""
 
-#: crates/revela/src/main.rs
-msgid "Não foi possível abrir a foto."
+#: crates/revela/src/main.rs crates/revela/src/reason.rs
+msgid "Este RAW não pode ser revelado."
 msgstr ""
 
 #: crates/revela/src/main.rs
@@ -1493,6 +1560,10 @@ msgid ""
 msgstr ""
 
 #: crates/revela/src/main.rs
+msgid "{names} e mais {n}"
+msgstr ""
+
+#: crates/revela/src/main.rs
 msgid ""
 "Esta foto foi mudada em outro lugar, e aquela mudança ficou. Os ajustes "
 "desta janela foram guardados no mesmo lugar, com .unread no nome."
@@ -1501,10 +1572,6 @@ msgid_plural ""
 "ajustes desta janela foram guardados no mesmo lugar, com .unread no nome."
 msgstr[0] ""
 msgstr[1] ""
-
-#: crates/revela/src/main.rs
-msgid "{names} e mais {n}"
-msgstr ""
 
 #: crates/revela/src/main.rs
 msgid ""
@@ -1522,6 +1589,12 @@ msgstr ""
 
 #: crates/revela/src/main.rs
 msgid "Os arquivos RAW são lidos pelo {flashraw}."
+msgstr ""
+
+#: crates/revela/src/main.rs
+msgid ""
+"Os ajustes desta foto foram mudados em outro lugar, e são esses que "
+"aparecem. Os que estavam guardados neste computador continuam nele."
 msgstr ""
 
 #: crates/revela/src/main.rs
@@ -1917,12 +1990,6 @@ msgid "Arquivo que não pôde ser lido: {path}"
 msgstr ""
 
 #: crates/revela/src/reason.rs
-msgid ""
-"Os ajustes guardados não puderam ser lidos quando a foto foi aberta. Abra a "
-"foto de novo."
-msgstr ""
-
-#: crates/revela/src/reason.rs
 msgid "Arquivo que não pôde ser gravado: {path}"
 msgstr ""
 
@@ -1931,11 +1998,11 @@ msgid "Este arquivo não é uma foto que o Revela saiba abrir."
 msgstr ""
 
 #: crates/revela/src/reason.rs
-msgid "Este RAW não pode ser revelado."
+msgid "O arquivo da foto pode estar danificado ou incompleto."
 msgstr ""
 
 #: crates/revela/src/reason.rs
-msgid "O arquivo da foto pode estar danificado ou incompleto."
+msgid "Não foi possível ler esta pasta."
 msgstr ""
 
 #: crates/revela/src/scopes.rs

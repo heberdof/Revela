@@ -1,10 +1,10 @@
 //! The looks in the left column: "Nenhum", then each family's looks in a grid of two columns, each a
 //! small picture of the photo itself with that look.
 
-use gtk4 as gtk;
 use gtk::gdk;
 use gtk::glib;
 use gtk::prelude::*;
+use gtk4 as gtk;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -21,7 +21,13 @@ const COLUMN_EDGE: i32 = 84;
 /// A thumbnail as a texture.
 pub fn texture(t: &revela_render::Thumbnail) -> gdk::MemoryTexture {
     let bytes = glib::Bytes::from(&t.pixels[..]);
-    gdk::MemoryTexture::new(t.width as i32, t.height as i32, gdk::MemoryFormat::R8g8b8a8, &bytes, t.width as usize * 4)
+    gdk::MemoryTexture::new(
+        t.width as i32,
+        t.height as i32,
+        gdk::MemoryFormat::R8g8b8a8,
+        &bytes,
+        t.width as usize * 4,
+    )
 }
 
 /// What the person's own presets, at the end of the column, ask of the window: each gets the index of the
@@ -64,12 +70,20 @@ enum Move {
 /// same column in the row above or below (the last of a row that is shorter). Stops at the ends.
 fn neighbour(rows: &[Vec<usize>], at: usize, to: Move) -> usize {
     let last = rows.iter().map(Vec::len).sum::<usize>().saturating_sub(1);
-    let (row, col) = rows.iter().enumerate().find_map(|(r, items)| items.iter().position(|&i| i == at).map(|c| (r, c))).unwrap_or((0, 0));
+    let (row, col) = rows
+        .iter()
+        .enumerate()
+        .find_map(|(r, items)| items.iter().position(|&i| i == at).map(|c| (r, c)))
+        .unwrap_or((0, 0));
     match to {
         Move::Back => at.saturating_sub(1),
         Move::Forward => (at + 1).min(last),
         Move::Up | Move::Down => {
-            let other = if matches!(to, Move::Up) { row.checked_sub(1) } else { Some(row + 1).filter(|r| *r < rows.len()) };
+            let other = if matches!(to, Move::Up) {
+                row.checked_sub(1)
+            } else {
+                Some(row + 1).filter(|r| *r < rows.len())
+            };
             match other {
                 Some(r) => rows[r][col.min(rows[r].len() - 1)],
                 None => at,
@@ -119,44 +133,55 @@ impl LooksStrip {
     /// `chose` gets the look picked by the person (`None`: no look), and whether it came from
     /// browsing with the arrows (ended by [`LooksStrip::on_leave`]) rather than a click.
     pub fn new(chose: impl Fn(Option<String>, bool) + 'static, presets: PresetActions) -> LooksStrip {
-        let grid = gtk::Grid::builder().row_spacing(4).column_spacing(8).column_homogeneous(true).build();
+        let grid = gtk::Grid::builder()
+            .row_spacing(4)
+            .column_spacing(8)
+            .column_homogeneous(true)
+            .build();
         grid.add_css_class("looks");
         let mut items = Vec::new();
         let mut rows: Vec<Vec<usize>> = Vec::new();
-        let mut add = |grid: &gtk::Grid, id: Option<String>, name: &str, about: &str, column: i32, row: i32| {
-            let picture = gtk::Picture::new();
-            picture.set_size_request(COLUMN_EDGE, COLUMN_EDGE * 3 / 4);
-            picture.set_content_fit(gtk::ContentFit::Cover);
-            let label = gtk::Label::new(Some(name));
-            label.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            label.set_max_width_chars(12);
-            label.set_xalign(0.0);
-            let what = gtk::Label::new(Some(about));
-            what.add_css_class("sobre");
-            what.set_ellipsize(gtk::pango::EllipsizeMode::End);
-            what.set_max_width_chars(12);
-            what.set_xalign(0.0);
-            let inner = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            inner.append(&picture);
-            inner.append(&label);
-            inner.append(&what);
-            let button = gtk::ToggleButton::new();
-            button.set_child(Some(&inner));
-            button.add_css_class("look");
-            button.update_property(&[gtk::accessible::Property::Label(name), gtk::accessible::Property::Description(about)]);
-            if let Some((_, first, _)) = items.first() {
-                button.set_group(Some(first));
-            }
-            grid.attach(&button, column, row, 1, 1);
-            items.push((id, button, picture));
-        };
+        let mut add =
+            |grid: &gtk::Grid, id: Option<String>, name: &str, about: &str, column: i32, row: i32| {
+                let picture = gtk::Picture::new();
+                picture.set_size_request(COLUMN_EDGE, COLUMN_EDGE * 3 / 4);
+                picture.set_content_fit(gtk::ContentFit::Cover);
+                let label = gtk::Label::new(Some(name));
+                label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                label.set_max_width_chars(12);
+                label.set_xalign(0.0);
+                let what = gtk::Label::new(Some(about));
+                what.add_css_class("sobre");
+                what.set_ellipsize(gtk::pango::EllipsizeMode::End);
+                what.set_max_width_chars(12);
+                what.set_xalign(0.0);
+                let inner = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                inner.append(&picture);
+                inner.append(&label);
+                inner.append(&what);
+                let button = gtk::ToggleButton::new();
+                button.set_child(Some(&inner));
+                button.add_css_class("look");
+                button.update_property(&[
+                    gtk::accessible::Property::Label(name),
+                    gtk::accessible::Property::Description(about),
+                ]);
+                if let Some((_, first, _)) = items.first() {
+                    button.set_group(Some(first));
+                }
+                grid.attach(&button, column, row, 1, 1);
+                items.push((id, button, picture));
+            };
         add(&grid, None, &gettext("Nenhum"), &about(None), 0, 0);
         rows.push(vec![0]);
         // the next free row of the grid: the titles take rows of it that are no row of the looks
         let mut next = 1;
         let mut index = 1;
         for (family, family_name) in revela_ajustes::FAMILIES {
-            let looks: Vec<_> = revela_ajustes::looks().iter().filter(|l| l.family == family).collect();
+            let looks: Vec<_> = revela_ajustes::looks()
+                .iter()
+                .filter(|l| l.family == family)
+                .collect();
             if looks.is_empty() {
                 continue;
             }
@@ -172,7 +197,14 @@ impl LooksStrip {
                 }
                 rows.last_mut().expect("a row").push(index);
                 index += 1;
-                add(&grid, Some(l.id.clone()), &gettext(&l.name), &about(Some(&l.id)), column, row);
+                add(
+                    &grid,
+                    Some(l.id.clone()),
+                    &gettext(&l.name),
+                    &about(Some(&l.id)),
+                    column,
+                    row,
+                );
             }
             next += 1 + (count + 1) / 2;
         }
@@ -189,7 +221,11 @@ impl LooksStrip {
                 }
             });
         }
-        let mine_grid = gtk::Grid::builder().row_spacing(4).column_spacing(8).column_homogeneous(true).build();
+        let mine_grid = gtk::Grid::builder()
+            .row_spacing(4)
+            .column_spacing(8)
+            .column_homogeneous(true)
+            .build();
         mine_grid.add_css_class("looks");
         let mine = gtk::Box::new(gtk::Orientation::Vertical, 0);
         mine.append(&mine_grid);
@@ -210,7 +246,11 @@ impl LooksStrip {
             let (menu, target, actions) = (mine_menu.clone(), mine_target.clone(), mine_actions.clone());
             b.connect_clicked(move |_| {
                 menu.popdown();
-                if run == 0 { (actions.rename)(target.get()) } else { (actions.delete)(target.get()) }
+                if run == 0 {
+                    (actions.rename)(target.get())
+                } else {
+                    (actions.delete)(target.get())
+                }
             });
             entries.append(&b);
         }
@@ -221,7 +261,19 @@ impl LooksStrip {
         root.set_child(Some(&column));
         root.set_vexpand(true);
         root.add_css_class("faixa");
-        let strip = LooksStrip { root, mine, mine_grid, mine_pictures: RefCell::new(Vec::new()), mine_actions, mine_menu, mine_target, items, quiet, browsing, rows: Rc::new(rows) };
+        let strip = LooksStrip {
+            root,
+            mine,
+            mine_grid,
+            mine_pictures: RefCell::new(Vec::new()),
+            mine_actions,
+            mine_menu,
+            mine_target,
+            items,
+            quiet,
+            browsing,
+            rows: Rc::new(rows),
+        };
         strip.arrows();
         strip
     }
@@ -259,11 +311,18 @@ impl LooksStrip {
             button.connect_clicked(move |_| (actions.apply)(n));
             let click = gtk::GestureClick::new();
             click.set_button(gdk::BUTTON_SECONDARY);
-            let (menu, target, button_w, parent) = (self.mine_menu.clone(), self.mine_target.clone(), button.clone(), self.mine.clone());
+            let (menu, target, button_w, parent) = (
+                self.mine_menu.clone(),
+                self.mine_target.clone(),
+                button.clone(),
+                self.mine.clone(),
+            );
             click.connect_pressed(move |_, _, x, y| {
                 target.set(n);
                 // the point clicked, in the box the menu hangs from
-                let at = button_w.compute_point(&parent, &gtk::graphene::Point::new(x as f32, y as f32)).map_or((0, 0), |p| (p.x() as i32, p.y() as i32));
+                let at = button_w
+                    .compute_point(&parent, &gtk::graphene::Point::new(x as f32, y as f32))
+                    .map_or((0, 0), |p| (p.x() as i32, p.y() as i32));
                 menu.set_pointing_to(Some(&gdk::Rectangle::new(at.0, at.1, 1, 1)));
                 menu.popup();
             });
@@ -282,7 +341,8 @@ impl LooksStrip {
                 _ => glib::Propagation::Proceed,
             });
             button.add_controller(keys);
-            self.mine_grid.attach(&button, n as i32 % 2, 1 + n as i32 / 2, 1, 1);
+            self.mine_grid
+                .attach(&button, n as i32 % 2, 1 + n as i32 / 2, 1, 1);
             pictures.push(picture);
         }
         *self.mine_pictures.borrow_mut() = pictures;
@@ -337,7 +397,11 @@ impl LooksStrip {
 
     /// Shows the look the edits have, without counting it as the person's choice.
     pub fn select(&self, id: Option<&str>) {
-        let found = self.items.iter().find(|(i, _, _)| i.as_deref() == id).or(self.items.first());
+        let found = self
+            .items
+            .iter()
+            .find(|(i, _, _)| i.as_deref() == id)
+            .or(self.items.first());
         if let Some((_, b, _)) = found {
             self.quiet.set(true);
             b.set_active(true);

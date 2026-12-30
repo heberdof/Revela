@@ -57,7 +57,14 @@ pub struct Correction {
 impl Default for Correction {
     fn default() -> Self {
         // a fiftieth of the long side, half soft, full strength: covers a spot at once (our own design)
-        Correction { mode: Mode::Heal, points: vec![], source: [0.5, 0.5], size: 0.03, softness: 0.5, opacity: 1.0 }
+        Correction {
+            mode: Mode::Heal,
+            points: vec![],
+            source: [0.5, 0.5],
+            size: 0.03,
+            softness: 0.5,
+            opacity: 1.0,
+        }
     }
 }
 
@@ -85,7 +92,16 @@ pub fn key(list: &[Correction]) -> u64 {
     let mut s = std::collections::hash_map::DefaultHasher::new();
     list.len().hash(&mut s);
     for c in list {
-        (c.mode as u8, c.size.to_bits(), c.softness.to_bits(), c.opacity.to_bits(), c.source[0].to_bits(), c.source[1].to_bits(), c.points.len()).hash(&mut s);
+        (
+            c.mode as u8,
+            c.size.to_bits(),
+            c.softness.to_bits(),
+            c.opacity.to_bits(),
+            c.source[0].to_bits(),
+            c.source[1].to_bits(),
+            c.points.len(),
+        )
+            .hash(&mut s);
         for p in &c.points {
             (p[0].to_bits(), p[1].to_bits()).hash(&mut s);
         }
@@ -138,11 +154,21 @@ pub fn tile(c: &Correction, photo: (u32, u32)) -> Option<Tile> {
         size: 2.0 * radius * k / tw.max(th),
         softness: c.softness,
         flow: 1.0,
-        points: px.iter().map(|p| [(p[0] - x0) * k / tw, (p[1] - y0) * k / th]).collect(),
+        points: px
+            .iter()
+            .map(|p| [(p[0] - x0) * k / tw, (p[1] - y0) * k / th])
+            .collect(),
     };
     let mut weights = vec![0.0; (tw * th) as usize];
     paint(&mut weights, tw as u32, th as u32, &stroke);
-    Some(Tile { origin: [x0 as u32, y0 as u32], area: [bw as u32, bh as u32], scale: k, width: tw as u32, height: th as u32, weights })
+    Some(Tile {
+        origin: [x0 as u32, y0 as u32],
+        area: [bw as u32, bh as u32],
+        scale: k,
+        width: tw as u32,
+        height: th as u32,
+        weights,
+    })
 }
 
 // The numbers of the search for a source, all our own design, chosen so that a few thousand
@@ -168,7 +194,10 @@ const NEARNESS: f32 = 1e-3;
 
 /// `line` as `n` points spread evenly along it.
 fn resample(line: &[[f32; 2]], n: usize) -> Vec<[f32; 2]> {
-    let lens: Vec<f32> = line.windows(2).map(|s| (s[1][0] - s[0][0]).hypot(s[1][1] - s[0][1])).collect();
+    let lens: Vec<f32> = line
+        .windows(2)
+        .map(|s| (s[1][0] - s[0][0]).hypot(s[1][1] - s[0][1]))
+        .collect();
     let total: f32 = lens.iter().sum();
     if line.len() < 2 || total < 1e-6 {
         return vec![line[0]];
@@ -179,7 +208,10 @@ fn resample(line: &[[f32; 2]], n: usize) -> Vec<[f32; 2]> {
             for (s, l) in line.windows(2).zip(&lens) {
                 if left <= *l {
                     let t = if *l > 0.0 { left / l } else { 0.0 };
-                    return [s[0][0] + (s[1][0] - s[0][0]) * t, s[0][1] + (s[1][1] - s[0][1]) * t];
+                    return [
+                        s[0][0] + (s[1][0] - s[0][0]) * t,
+                        s[0][1] + (s[1][1] - s[0][1]) * t,
+                    ];
                 }
                 left -= l;
             }
@@ -197,7 +229,11 @@ pub fn dist_to_line(p: [f32; 2], line: &[[f32; 2]]) -> f32 {
             let (a, b) = (s[0], s[1]);
             let d = [b[0] - a[0], b[1] - a[1]];
             let len2 = d[0] * d[0] + d[1] * d[1];
-            let t = if len2 > 1e-9 { (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / len2).clamp(0.0, 1.0) } else { 0.0 };
+            let t = if len2 > 1e-9 {
+                (((p[0] - a[0]) * d[0] + (p[1] - a[1]) * d[1]) / len2).clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
             (p[0] - a[0] - d[0] * t).hypot(p[1] - a[1] - d[1] * t)
         })
         .fold(f32::MAX, f32::min)
@@ -220,12 +256,19 @@ pub fn find_source(grey: (usize, usize, &[f32]), points: &[[f32; 2]], size: f32)
         return None;
     }
     let at = |x: i32, y: i32| g[y as usize * gw + x as usize];
-    let pts: Vec<[f32; 2]> = points.iter().map(|p| [p[0] * gw as f32, p[1] * gh as f32]).collect();
+    let pts: Vec<[f32; 2]> = points
+        .iter()
+        .map(|p| [p[0] * gw as f32, p[1] * gh as f32])
+        .collect();
     // at least two pixels of radius, so the ring has something to compare
     let r = (size.clamp(SIZE_LEAST, SIZE_MOST) * gw.max(gh) as f32 / 2.0).max(LEAST_RADIUS);
     let anchor = pts[0];
     // the reach of the place from its first point: where a copy must start to miss it
-    let reach = pts.iter().map(|p| (p[0] - anchor[0]).hypot(p[1] - anchor[1])).fold(0.0, f32::max) + r;
+    let reach = pts
+        .iter()
+        .map(|p| (p[0] - anchor[0]).hypot(p[1] - anchor[1]))
+        .fold(0.0, f32::max)
+        + r;
     let (mut lo, mut hi) = (anchor, anchor);
     for p in &pts {
         lo = [lo[0].min(p[0]), lo[1].min(p[1])];
@@ -282,7 +325,9 @@ pub fn find_source(grey: (usize, usize, &[f32]), points: &[[f32; 2]], size: f32)
                 continue;
             }
             // the copy must not touch the place (its line shifted keeps two radii and more from the line)
-            if skeleton.iter().any(|p| dist_to_line([p[0] + off[0] as f32, p[1] + off[1] as f32], &skeleton) < APART * r + 1.0) {
+            if skeleton.iter().any(|p| {
+                dist_to_line([p[0] + off[0] as f32, p[1] + off[1] as f32], &skeleton) < APART * r + 1.0
+            }) {
                 continue;
             }
             let (cx, cy) = (ax + off[0], ay + off[1]);
@@ -301,14 +346,25 @@ pub fn find_source(grey: (usize, usize, &[f32]), points: &[[f32; 2]], size: f32)
             }
             // a copy busier inside than the place's surroundings would bring another blemish
             if !inside.is_empty() {
-                cost += (variance(&mut inside.iter().map(|rel| at((cx + rel[0]).clamp(0, gw as i32 - 1), (cy + rel[1]).clamp(0, gh as i32 - 1)))) - around).max(0.0);
+                cost += (variance(&mut inside.iter().map(|rel| {
+                    at(
+                        (cx + rel[0]).clamp(0, gw as i32 - 1),
+                        (cy + rel[1]).clamp(0, gh as i32 - 1),
+                    )
+                })) - around)
+                    .max(0.0);
             }
             if cost < ceiling {
                 best = Some((cost, off));
             }
         }
     }
-    best.map(|(_, off)| [(anchor[0] + off[0] as f32) / gw as f32, (anchor[1] + off[1] as f32) / gh as f32])
+    best.map(|(_, off)| {
+        [
+            (anchor[0] + off[0] as f32) / gw as f32,
+            (anchor[1] + off[1] as f32) / gh as f32,
+        ]
+    })
 }
 
 #[cfg(test)]
@@ -316,7 +372,11 @@ mod tests {
     use super::*;
 
     fn dot(at: [f32; 2]) -> Correction {
-        Correction { points: vec![at], size: 0.05, ..Default::default() }
+        Correction {
+            points: vec![at],
+            size: 0.05,
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -329,22 +389,59 @@ mod tests {
         let at = |tile: &Tile, x: u32, y: u32| tile.weights[(y * tile.width + x) as usize];
         assert!(at(&t, t.width / 2, t.height / 2) > 0.99);
         assert_eq!(at(&t, 0, 0), 0.0);
-        let stroke = Correction { points: vec![[0.2, 0.5], [0.4, 0.5], [0.4, 0.6]], size: 0.02, ..Default::default() };
+        let stroke = Correction {
+            points: vec![[0.2, 0.5], [0.4, 0.5], [0.4, 0.6]],
+            size: 0.02,
+            ..Default::default()
+        };
         let s = tile(&stroke, photo).unwrap();
         // 0.2 of the width and the stroke's own size, over to the 0.4 mark
         assert!(s.area[0] > 600 && s.area[1] > 200, "{:?}", s.area);
         // a point of the first line has weight, a point beside the stroke has none
-        let w = |p: [f32; 2]| at(&s, ((p[0] * 3000.0 - s.origin[0] as f32) * s.scale) as u32, ((p[1] * 2000.0 - s.origin[1] as f32) * s.scale) as u32);
-        assert!(w([0.3, 0.5]) > 0.9 && w([0.3, 0.6]) == 0.0, "{} {}", w([0.3, 0.5]), w([0.3, 0.6]));
+        let w = |p: [f32; 2]| {
+            at(
+                &s,
+                ((p[0] * 3000.0 - s.origin[0] as f32) * s.scale) as u32,
+                ((p[1] * 2000.0 - s.origin[1] as f32) * s.scale) as u32,
+            )
+        };
+        assert!(
+            w([0.3, 0.5]) > 0.9 && w([0.3, 0.6]) == 0.0,
+            "{} {}",
+            w([0.3, 0.5]),
+            w([0.3, 0.6])
+        );
         // nothing of it in the photo
-        assert!(tile(&Correction { points: vec![[3.0, 3.0]], ..Default::default() }, photo).is_none());
+        assert!(
+            tile(
+                &Correction {
+                    points: vec![[3.0, 3.0]],
+                    ..Default::default()
+                },
+                photo
+            )
+            .is_none()
+        );
         assert!(tile(&Correction::default(), photo).is_none());
     }
 
     #[test]
     fn a_large_correction_is_painted_smaller_and_still_covers_its_disc() {
-        let t = tile(&Correction { points: vec![[0.5, 0.5]], size: 0.2, ..Default::default() }, (6000, 4000)).unwrap();
-        assert!(t.scale < 0.5 && t.width.max(t.height) as f32 <= TILE_SIDE + 1.0, "{} {}", t.scale, t.width);
+        let t = tile(
+            &Correction {
+                points: vec![[0.5, 0.5]],
+                size: 0.2,
+                ..Default::default()
+            },
+            (6000, 4000),
+        )
+        .unwrap();
+        assert!(
+            t.scale < 0.5 && t.width.max(t.height) as f32 <= TILE_SIDE + 1.0,
+            "{} {}",
+            t.scale,
+            t.width
+        );
         assert!(t.weights[(t.height / 2 * t.width + t.width / 2) as usize] > 0.99);
     }
 
@@ -363,7 +460,10 @@ mod tests {
 
     #[test]
     fn moving_a_correction_moves_its_source_with_it() {
-        let c = Correction { source: [0.6, 0.5], ..dot([0.5, 0.5]) };
+        let c = Correction {
+            source: [0.6, 0.5],
+            ..dot([0.5, 0.5])
+        };
         assert!((c.offset()[0] - 0.1).abs() < 1e-6);
         let m = c.moved([0.1, 0.2]);
         assert_eq!(m.offset(), c.offset());
@@ -376,7 +476,11 @@ mod tests {
         let mut g = vec![0.0; w * h];
         for y in 0..h {
             for x in 0..w {
-                g[y * w + x] = if x < 200 { 0.5 + 0.3 * (x as f32 * std::f32::consts::TAU / 8.0).sin() } else { 0.2 };
+                g[y * w + x] = if x < 200 {
+                    0.5 + 0.3 * (x as f32 * std::f32::consts::TAU / 8.0).sin()
+                } else {
+                    0.2
+                };
             }
         }
         (w, h, g)
@@ -397,7 +501,10 @@ mod tests {
         // 20 pixels across on a picture 400 wide
         let found = find_source((w, h, &g), &[at], 20.0 / 400.0).expect("a source");
         let (x, y) = (found[0] * w as f32, found[1] * h as f32);
-        assert!((0.0..200.0).contains(&x) && (0.0..h as f32).contains(&y), "outside the striped half or the photo: {x},{y}");
+        assert!(
+            (0.0..200.0).contains(&x) && (0.0..h as f32).contains(&y),
+            "outside the striped half or the photo: {x},{y}"
+        );
         assert!((x - 100.0).hypot(y - 150.0) > 20.0, "on the defect: {x},{y}");
         // it takes the stripes in phase: a whole number of periods across
         let phase = ((x - 100.0) / 8.0).fract().abs();
@@ -412,7 +519,10 @@ mod tests {
         assert!(found[0] > 0.0 && found[0] < 1.0 && found[1] > 0.0 && found[1] < 1.0);
         // the copy of the line keeps clear of the line: two radii (0.04 of 400 pixels across is 8 pixels' radius) at least
         let px = |p: [f32; 2]| [p[0] * w as f32, p[1] * h as f32];
-        let (line_px, off) = (line.map(px), [px(found)[0] - px(line[0])[0], px(found)[1] - px(line[0])[1]]);
+        let (line_px, off) = (
+            line.map(px),
+            [px(found)[0] - px(line[0])[0], px(found)[1] - px(line[0])[1]],
+        );
         for p in line_px {
             let d = dist_to_line([p[0] + off[0], p[1] + off[1]], &line_px);
             assert!(d > 2.0 * 8.0, "the copy of {p:?} is {d} from the line");
@@ -420,9 +530,17 @@ mod tests {
         // a long stroke finds a place as well, and not on itself
         let long = [[0.3, 0.5], [0.45, 0.5], [0.6, 0.52]];
         let found = find_source((w, h, &g), &long, 0.03).expect("a source for a long stroke");
-        let off = [(found[0] - long[0][0]) * w as f32, (found[1] - long[0][1]) * h as f32];
+        let off = [
+            (found[0] - long[0][0]) * w as f32,
+            (found[1] - long[0][1]) * h as f32,
+        ];
         let line_px = long.map(px);
-        assert!(line_px.iter().all(|p| dist_to_line([p[0] + off[0], p[1] + off[1]], &line_px) > 2.0 * 6.0), "{off:?}");
+        assert!(
+            line_px
+                .iter()
+                .all(|p| dist_to_line([p[0] + off[0], p[1] + off[1]], &line_px) > 2.0 * 6.0),
+            "{off:?}"
+        );
         assert!(find_source((3, 3, &[0.0; 9]), &[[0.5, 0.5]], 0.05).is_none());
         assert!(find_source((w, h, &g), &[], 0.05).is_none());
     }

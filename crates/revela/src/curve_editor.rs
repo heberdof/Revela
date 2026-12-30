@@ -4,8 +4,8 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use gtk4 as gtk;
 use gtk::prelude::*;
+use gtk4 as gtk;
 use revela_ajustes::{Curve, Curves};
 
 use crate::i18n::gettext;
@@ -33,10 +33,18 @@ fn channel(c: &mut Curves, i: u32) -> &mut Curve {
 impl CurveEditor {
     /// `changed` gets the new curves on every move.
     pub fn new(changed: impl Fn(Curves) + 'static) -> Self {
-        let names = [gettext("RGB"), gettext("Vermelho"), gettext("Verde"), gettext("Azul")];
+        let names = [
+            gettext("RGB"),
+            gettext("Vermelho"),
+            gettext("Verde"),
+            gettext("Azul"),
+        ];
         let pick = gtk::DropDown::from_strings(&names.iter().map(String::as_str).collect::<Vec<_>>());
         pick.update_property(&[gtk::accessible::Property::Label(&gettext("Canal da curva"))]);
-        let area = gtk::DrawingArea::builder().content_width(SIZE).content_height(SIZE * 3 / 4).build();
+        let area = gtk::DrawingArea::builder()
+            .content_width(SIZE)
+            .content_height(SIZE * 3 / 4)
+            .build();
         area.update_property(&[gtk::accessible::Property::Label(&gettext("Curva"))]);
         let root = gtk::Box::new(gtk::Orientation::Vertical, 6);
         root.append(&pick);
@@ -48,23 +56,40 @@ impl CurveEditor {
 
         let (c, p) = (curves.clone(), pick.clone());
         area.add_css_class("grafico");
-        area.set_draw_func(move |area, cr, w, h| draw(&area.color(), cr, w as f64, h as f64, &c.borrow(), p.selected()));
+        area.set_draw_func(move |area, cr, w, h| {
+            draw(&area.color(), cr, w as f64, h as f64, &c.borrow(), p.selected())
+        });
         pick.connect_selected_notify(glib_redraw(&area));
 
         let to_unit = |w: f64, h: f64, x: f64, y: f64| -> [f32; 2] {
-            [((x - PAD) / (w - 2.0 * PAD)).clamp(0.0, 1.0) as f32, (1.0 - (y - PAD) / (h - 2.0 * PAD)).clamp(0.0, 1.0) as f32]
+            [
+                ((x - PAD) / (w - 2.0 * PAD)).clamp(0.0, 1.0) as f32,
+                (1.0 - (y - PAD) / (h - 2.0 * PAD)).clamp(0.0, 1.0) as f32,
+            ]
         };
         let nearest = |w: f64, h: f64, pts: &[[f32; 2]], x: f64, y: f64| -> Option<usize> {
             pts.iter()
                 .enumerate()
-                .map(|(i, q)| (i, (PAD + q[0] as f64 * (w - 2.0 * PAD) - x).hypot(PAD + (1.0 - q[1] as f64) * (h - 2.0 * PAD) - y)))
+                .map(|(i, q)| {
+                    (
+                        i,
+                        (PAD + q[0] as f64 * (w - 2.0 * PAD) - x)
+                            .hypot(PAD + (1.0 - q[1] as f64) * (h - 2.0 * PAD) - y),
+                    )
+                })
                 .filter(|(_, d)| *d <= GRAB)
                 .min_by(|a, b| a.1.total_cmp(&b.1))
                 .map(|(i, _)| i)
         };
 
         let drag = gtk::GestureDrag::new();
-        let (c, p, a, hd, ch) = (curves.clone(), pick.clone(), area.clone(), held.clone(), changed.clone());
+        let (c, p, a, hd, ch) = (
+            curves.clone(),
+            pick.clone(),
+            area.clone(),
+            held.clone(),
+            changed.clone(),
+        );
         drag.connect_drag_begin(move |_, x, y| {
             let (w, h) = (a.width() as f64, a.height() as f64);
             let mut all = c.borrow_mut();
@@ -83,9 +108,17 @@ impl CurveEditor {
             a.queue_draw();
             ch(now);
         });
-        let (c, p, a, hd, ch) = (curves.clone(), pick.clone(), area.clone(), held.clone(), changed.clone());
+        let (c, p, a, hd, ch) = (
+            curves.clone(),
+            pick.clone(),
+            area.clone(),
+            held.clone(),
+            changed.clone(),
+        );
         drag.connect_drag_update(move |g, dx, dy| {
-            let (Some(i), Some((x0, y0))) = (hd.get(), g.start_point()) else { return };
+            let (Some(i), Some((x0, y0))) = (hd.get(), g.start_point()) else {
+                return;
+            };
             let (w, h) = (a.width() as f64, a.height() as f64);
             let mut q = to_unit(w, h, x0 + dx, y0 + dy);
             let mut all = c.borrow_mut();
@@ -93,7 +126,11 @@ impl CurveEditor {
             let pts = &mut curve.0;
             // A point stays between its neighbours, so the curve never folds back.
             let lo = if i > 0 { pts[i - 1][0] + 0.01 } else { 0.0 };
-            let hi = if i + 1 < pts.len() { pts[i + 1][0] - 0.01 } else { 1.0 };
+            let hi = if i + 1 < pts.len() {
+                pts[i + 1][0] - 0.01
+            } else {
+                1.0
+            };
             q[0] = q[0].clamp(lo.min(hi), hi.max(lo));
             pts[i] = q;
             let now = all.clone();
@@ -116,7 +153,11 @@ impl CurveEditor {
             }
             if let Some(i) = nearest(w, h, &pts, x, y) {
                 pts.remove(i);
-                curve.0 = if pts == [[0.0, 0.0], [1.0, 1.0]] { vec![] } else { pts };
+                curve.0 = if pts == [[0.0, 0.0], [1.0, 1.0]] {
+                    vec![]
+                } else {
+                    pts
+                };
                 let now = all.clone();
                 drop(all);
                 a.queue_draw();
@@ -148,7 +189,11 @@ fn glib_redraw(area: &gtk::DrawingArea) -> impl Fn(&gtk::DropDown) + 'static {
 fn draw(text: &gtk::gdk::RGBA, cr: &gtk::cairo::Context, w: f64, h: f64, curves: &Curves, selected: u32) {
     let (iw, ih) = (w - 2.0 * PAD, h - 2.0 * PAD);
     let at = |q: [f32; 2]| (PAD + q[0] as f64 * iw, PAD + (1.0 - q[1] as f64) * ih);
-    let (tr, tg, tb) = (f64::from(text.red()), f64::from(text.green()), f64::from(text.blue()));
+    let (tr, tg, tb) = (
+        f64::from(text.red()),
+        f64::from(text.green()),
+        f64::from(text.blue()),
+    );
     cr.set_line_width(1.0);
     cr.set_source_rgba(tr, tg, tb, 0.12);
     for k in 0..=4 {
@@ -176,7 +221,11 @@ fn draw(text: &gtk::gdk::RGBA, cr: &gtk::cairo::Context, w: f64, h: f64, curves:
     cr.set_line_width(2.0);
     for (i, y) in curve.sample(128).iter().enumerate() {
         let (x, y) = at([i as f32 / 127.0, *y]);
-        if i == 0 { cr.move_to(x, y) } else { cr.line_to(x, y) }
+        if i == 0 {
+            cr.move_to(x, y)
+        } else {
+            cr.line_to(x, y)
+        }
     }
     let _ = cr.stroke();
     for q in curve.points() {

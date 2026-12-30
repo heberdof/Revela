@@ -25,7 +25,13 @@ const EPSILON: f32 = 1e-5;
 /// What one node does to the picture, with its numbers already on the card.
 enum Op {
     /// A convolution; a product by a table is one of a single place.
-    Convolve { weights: Tensor<4>, offsets: Option<Tensor<1>>, stride: usize, pad: usize, groups: usize },
+    Convolve {
+        weights: Tensor<4>,
+        offsets: Option<Tensor<1>>,
+        stride: usize,
+        pad: usize,
+        groups: usize,
+    },
     /// Times the first, plus the second, channel by channel; true: each channel first taken to mean 0 and spread 1.
     Scale(Tensor<4>, Tensor<4>, bool),
     Clamp(f32, f32),
@@ -61,7 +67,8 @@ impl Person {
     pub fn load(folder: &Path) -> Result<Self, Error> {
         let bytes = file(folder, "person.onnx", SUM, FILE_MOST, &AtomicBool::new(false))?;
         let card = Card(gpu()?);
-        let steps = guarded(|| Ok(parse(&bytes, &card.0)))?.ok_or_else(|| Error::File(folder.into(), "not a network this version can run".into()))?;
+        let steps = guarded(|| Ok(parse(&bytes, &card.0)))?
+            .ok_or_else(|| Error::File(folder.into(), "not a network this version can run".into()))?;
         Ok(Person { steps, card })
     }
 
@@ -70,7 +77,15 @@ impl Person {
     /// The network was made for pictures with a person in them, and in others it takes whatever stands out: a flower, a
     /// hill. There it seldom says the same twice (see [`twice`]).
     pub fn mask(&self, rgba: &[u8], width: usize, height: usize) -> Result<Plane, Error> {
-        twice((rgba, width), |rgba| ask(&self.card.0, (rgba, width, height), SIDE, (HALF, HALF), |picture| self.forward(picture)))
+        twice((rgba, width), |rgba| {
+            ask(
+                &self.card.0,
+                (rgba, width, height),
+                SIDE,
+                (HALF, HALF),
+                |picture| self.forward(picture),
+            )
+        })
     }
 
     /// Each picture on the way leaves the card with its last use.
@@ -85,12 +100,27 @@ impl Person {
             for name in &s.inputs {
                 let left = uses.get_mut(name.as_str())?;
                 *left -= 1;
-                inputs.push(if *left == 0 { made.remove(name.as_str())? } else { made.get(name.as_str())?.clone() });
+                inputs.push(if *left == 0 {
+                    made.remove(name.as_str())?
+                } else {
+                    made.get(name.as_str())?.clone()
+                });
             }
             let mut inputs = inputs.into_iter();
             let x = inputs.next()?;
             let y = match &s.op {
-                Op::Convolve { weights, offsets, stride, pad, groups } => conv2d(x, weights.clone(), offsets.clone(), ConvOptions::new([*stride; 2], [*pad; 2], [1; 2], *groups)),
+                Op::Convolve {
+                    weights,
+                    offsets,
+                    stride,
+                    pad,
+                    groups,
+                } => conv2d(
+                    x,
+                    weights.clone(),
+                    offsets.clone(),
+                    ConvOptions::new([*stride; 2], [*pad; 2], [1; 2], *groups),
+                ),
                 Op::Scale(by, plus, even) => {
                     let x = if *even {
                         let from_mean = x.clone() - x.mean_dims(&[2, 3]);
@@ -113,7 +143,12 @@ impl Person {
                     if to.iter().any(|n| !(1..=SIDE).contains(n)) {
                         return None;
                     }
-                    interpolate(x, InterpolateOptions::new(InterpolateMode::Bilinear).with_align_corners(false).with_output_size(to))
+                    interpolate(
+                        x,
+                        InterpolateOptions::new(InterpolateMode::Bilinear)
+                            .with_align_corners(false)
+                            .with_output_size(to),
+                    )
                 }
                 Op::Channels(from, to) => {
                     let to = x.dims()[1].min(*to);
@@ -199,10 +234,19 @@ fn table(b: &[u8]) -> Option<(String, Table)> {
 /// `None` where the file is not laid out as this one is.
 fn parse(file: &[u8], device: &Device) -> Option<Vec<Step>> {
     let graph = fields(fields(file)?.iter().find(|f| f.0 == 7)?.2)?;
-    let mut tables = graph.iter().filter(|f| f.0 == 5).map(|f| table(f.2)).collect::<Option<HashMap<_, _>>>()?;
+    let mut tables = graph
+        .iter()
+        .filter(|f| f.0 == 5)
+        .map(|f| table(f.2))
+        .collect::<Option<HashMap<_, _>>>()?;
     let mut steps = vec![];
     for node in graph.iter().filter(|f| f.0 == 1) {
-        let (mut inputs, mut output, mut kind, mut settings) = (vec![], String::new(), String::new(), HashMap::<String, Vec<i64>>::new());
+        let (mut inputs, mut output, mut kind, mut settings) = (
+            vec![],
+            String::new(),
+            String::new(),
+            HashMap::<String, Vec<i64>>::new(),
+        );
         for (number, _, bytes) in fields(node.2)? {
             match number {
                 1 => inputs.push(text(bytes)?),
@@ -214,17 +258,26 @@ fn parse(file: &[u8], device: &Device) -> Option<Vec<Step>> {
                     if let Some(value) = of.iter().find(|f| f.0 == 5) {
                         tables.insert(output.clone(), table(value.2)?.1);
                     }
-                    settings.insert(name, of.iter().filter(|f| f.0 == 3 || f.0 == 8).map(|f| f.1).collect());
+                    settings.insert(
+                        name,
+                        of.iter().filter(|f| f.0 == 3 || f.0 == 8).map(|f| f.1).collect(),
+                    );
                 }
                 _ => {}
             }
         }
-        let set = |name: &str| settings.get(name).and_then(|v| v.first()).and_then(|v| usize::try_from(*v).ok());
+        let set = |name: &str| {
+            settings
+                .get(name)
+                .and_then(|v| v.first())
+                .and_then(|v| usize::try_from(*v).ok())
+        };
         let of = |i: usize| tables.get(inputs.get(i)?);
         let whole = |i: usize| usize::try_from(*of(i)?.wholes.first()?).ok();
         let floats = |i: usize| of(i).filter(|t| !t.floats.is_empty());
         // one number a channel, laid over the picture
-        let channels = |v: Vec<f32>| Tensor::<4>::from_data(TensorData::new(v.clone(), [1, v.len(), 1, 1]), device);
+        let channels =
+            |v: Vec<f32>| Tensor::<4>::from_data(TensorData::new(v.clone(), [1, v.len(), 1, 1]), device);
         let mut taken = 1;
         let op = match kind.as_str() {
             // the sizes the file works out for itself, for the layouts that stay as they are here
@@ -235,30 +288,70 @@ fn parse(file: &[u8], device: &Device) -> Option<Vec<Step>> {
                 let dims = <[usize; 4]>::try_from(w.dims.clone()).ok()?;
                 let (stride, pad, groups) = (set("strides")?, set("pads")?, set("group")?);
                 // what would ask the card for more than the picture and the numbers read can fill
-                if !(1..=SIDE).contains(&stride) || pad >= dims[2] || groups == 0 || dims[0] % groups != 0 || b.floats.len() != dims[0] {
+                if !(1..=SIDE).contains(&stride)
+                    || pad >= dims[2]
+                    || groups == 0
+                    || dims[0] % groups != 0
+                    || b.floats.len() != dims[0]
+                {
                     return None;
                 }
                 let weights = Tensor::from_data(TensorData::new(w.floats.clone(), dims), device);
-                let offsets = Some(Tensor::from_data(TensorData::new(b.floats.clone(), [b.floats.len()]), device));
-                Op::Convolve { weights, offsets, stride, pad, groups }
+                let offsets = Some(Tensor::from_data(
+                    TensorData::new(b.floats.clone(), [b.floats.len()]),
+                    device,
+                ));
+                Op::Convolve {
+                    weights,
+                    offsets,
+                    stride,
+                    pad,
+                    groups,
+                }
             }
             "MatMul" => {
                 let w = floats(1)?;
                 let [from, to] = <[usize; 2]>::try_from(w.dims.clone()).ok()?;
-                let weights = Tensor::<2>::from_data(TensorData::new(w.floats.clone(), [from, to]), device).transpose().reshape([to, from, 1, 1]);
-                Op::Convolve { weights, offsets: None, stride: 1, pad: 0, groups: 1 }
+                let weights = Tensor::<2>::from_data(TensorData::new(w.floats.clone(), [from, to]), device)
+                    .transpose()
+                    .reshape([to, from, 1, 1]);
+                Op::Convolve {
+                    weights,
+                    offsets: None,
+                    stride: 1,
+                    pad: 0,
+                    groups: 1,
+                }
             }
             "BatchNormalization" => {
                 // the means and spreads found in training, folded into one scale and one offset
-                let [w, b, mean, variance] = [&floats(1)?.floats, &floats(2)?.floats, &floats(3)?.floats, &floats(4)?.floats];
+                let [w, b, mean, variance] = [
+                    &floats(1)?.floats,
+                    &floats(2)?.floats,
+                    &floats(3)?.floats,
+                    &floats(4)?.floats,
+                ];
                 if [b, mean, variance].iter().any(|t| t.len() != w.len()) {
                     return None;
                 }
-                let by: Vec<f32> = w.iter().zip(variance).map(|(w, v)| w / (v + EPSILON).sqrt()).collect();
-                let plus = b.iter().zip(mean).zip(&by).map(|((b, m), by)| b - m * by).collect();
+                let by: Vec<f32> = w
+                    .iter()
+                    .zip(variance)
+                    .map(|(w, v)| w / (v + EPSILON).sqrt())
+                    .collect();
+                let plus = b
+                    .iter()
+                    .zip(mean)
+                    .zip(&by)
+                    .map(|((b, m), by)| b - m * by)
+                    .collect();
                 Op::Scale(channels(by), channels(plus), false)
             }
-            "InstanceNormalization" => Op::Scale(channels(floats(1)?.floats.clone()), channels(floats(2)?.floats.clone()), true),
+            "InstanceNormalization" => Op::Scale(
+                channels(floats(1)?.floats.clone()),
+                channels(floats(2)?.floats.clone()),
+                true,
+            ),
             "Clip" => Op::Clamp(*of(1)?.floats.first()?, *of(2)?.floats.first()?),
             "Relu" => Op::Relu,
             "Sigmoid" => Op::Sigmoid,
@@ -309,11 +402,25 @@ mod tests {
     }
 
     fn table_of(name: &str, dims: &[u64], kind: u64, raw: &[u8]) -> Vec<u8> {
-        [dims.iter().flat_map(|d| whole(1, *d)).collect(), whole(2, kind), part(8, name.as_bytes()), part(9, raw)].concat()
+        [
+            dims.iter().flat_map(|d| whole(1, *d)).collect(),
+            whole(2, kind),
+            part(8, name.as_bytes()),
+            part(9, raw),
+        ]
+        .concat()
     }
 
     fn floats(name: &str, dims: &[u64], v: f32) -> Vec<u8> {
-        part(5, &table_of(name, dims, 1, &v.to_le_bytes().repeat(dims.iter().product::<u64>() as usize)))
+        part(
+            5,
+            &table_of(
+                name,
+                dims,
+                1,
+                &v.to_le_bytes().repeat(dims.iter().product::<u64>() as usize),
+            ),
+        )
     }
 
     fn wholes(name: &str, v: u64) -> Vec<u8> {
@@ -321,21 +428,62 @@ mod tests {
     }
 
     fn node(kind: &str, inputs: &[&str], output: &str, settings: &[(&str, u64)]) -> Vec<u8> {
-        let settings = settings.iter().flat_map(|(name, v)| part(5, &[part(1, name.as_bytes()), whole(3, *v)].concat()));
-        part(1, &[inputs.iter().flat_map(|i| part(1, i.as_bytes())).collect(), part(2, output.as_bytes()), part(4, kind.as_bytes()), settings.collect()].concat())
+        let settings = settings
+            .iter()
+            .flat_map(|(name, v)| part(5, &[part(1, name.as_bytes()), whole(3, *v)].concat()));
+        part(
+            1,
+            &[
+                inputs.iter().flat_map(|i| part(1, i.as_bytes())).collect(),
+                part(2, output.as_bytes()),
+                part(4, kind.as_bytes()),
+                settings.collect(),
+            ]
+            .concat(),
+        )
     }
 
     /// A file laid out as the network's, with one of each kind of record the reader knows, for pictures of any size:
     /// `conv` are the stride, the pad and the groups of its first convolution, `times` what it is resized by.
     fn small_file([stride, pad, groups]: [u64; 3], times: f32) -> Vec<u8> {
-        let scales = [1.0, 1.0, times, times].iter().flat_map(|v: &f32| v.to_le_bytes()).collect::<Vec<_>>();
-        let axis = part(5, &[part(1, b"value"), part(5, &table_of("", &[1], 7, &1u64.to_le_bytes()))].concat());
+        let scales = [1.0, 1.0, times, times]
+            .iter()
+            .flat_map(|v: &f32| v.to_le_bytes())
+            .collect::<Vec<_>>();
+        let axis = part(
+            5,
+            &[
+                part(1, b"value"),
+                part(5, &table_of("", &[1], 7, &1u64.to_le_bytes())),
+            ]
+            .concat(),
+        );
         let constant = part(1, &[part(2, b"one"), part(4, b"Constant"), axis].concat());
-        let tables = [floats("w", &[4, 3, 3, 3], 0.1), floats("four", &[4], 0.5), floats("square", &[4, 4], 0.2), floats("last", &[1, 5, 1, 1], 0.3), floats("half", &[1], 0.5), floats("none", &[1], 0.0), wholes("from", 0), wholes("to", 1), part(5, &table_of("scales", &[4], 1, &scales))];
+        let tables = [
+            floats("w", &[4, 3, 3, 3], 0.1),
+            floats("four", &[4], 0.5),
+            floats("square", &[4, 4], 0.2),
+            floats("last", &[1, 5, 1, 1], 0.3),
+            floats("half", &[1], 0.5),
+            floats("none", &[1], 0.0),
+            wholes("from", 0),
+            wholes("to", 1),
+            part(5, &table_of("scales", &[4], 1, &scales)),
+        ];
         let nodes = [
             constant,
-            node("Conv", &["input", "w", "four"], "a", &[("strides", stride), ("pads", pad), ("group", groups)]),
-            node("BatchNormalization", &["a", "four", "four", "four", "four"], "b", &[]),
+            node(
+                "Conv",
+                &["input", "w", "four"],
+                "a",
+                &[("strides", stride), ("pads", pad), ("group", groups)],
+            ),
+            node(
+                "BatchNormalization",
+                &["a", "four", "four", "four", "four"],
+                "b",
+                &[],
+            ),
             node("InstanceNormalization", &["b", "four", "four"], "c", &[]),
             node("Relu", &["c"], "d", &[]),
             node("GlobalAveragePool", &["d"], "e", &[]),
@@ -347,7 +495,12 @@ mod tests {
             node("Slice", &["j", "from", "to", "one", "one"], "k", &[]),
             node("Concat", &["k", "j"], "l", &[("axis", 1)]),
             node("Resize", &["l", "", "scales"], "m", &[]),
-            node("Conv", &["m", "last", "half"], "n", &[("strides", 1), ("pads", 0), ("group", 1)]),
+            node(
+                "Conv",
+                &["m", "last", "half"],
+                "n",
+                &[("strides", 1), ("pads", 0), ("group", 1)],
+            ),
             node("Clip", &["n", "none", "half"], "output", &[]),
         ];
         [whole(1, 6), part(7, &[nodes.concat(), tables.concat()].concat())].concat()
@@ -355,9 +508,17 @@ mod tests {
 
     /// What the network of `bytes` answers, the check of the sum stepped over: `None` where the file is refused.
     fn answer(bytes: &[u8], card: &Device) -> Option<Result<[usize; 4], Error>> {
-        let person = Person { steps: parse(bytes, card)?, card: Card(card.clone()) };
+        let person = Person {
+            steps: parse(bytes, card)?,
+            card: Card(card.clone()),
+        };
         let picture = Tensor::<4>::from_data(TensorData::new(vec![0.5f32; 3 * 64], [1, 3, 8, 8]), card);
-        Some(guarded(|| person.forward(picture).map(|t| t.dims()).ok_or_else(|| Error::Gpu("no answer".into()))))
+        Some(guarded(|| {
+            person
+                .forward(picture)
+                .map(|t| t.dims())
+                .ok_or_else(|| Error::Gpu("no answer".into()))
+        }))
     }
 
     #[test]
@@ -367,9 +528,15 @@ mod tests {
         }
         let card = gpu().unwrap();
         let whole = small_file([1, 1, 1], 2.0);
-        assert_eq!(answer(&whole, &card).unwrap().unwrap(), [1, 1, 16, 16], "whole, it runs");
+        assert_eq!(
+            answer(&whole, &card).unwrap().unwrap(),
+            [1, 1, 16, 16],
+            "whole, it runs"
+        );
         let read = |bytes: &[u8], what: &str| {
-            let (steps, most) = largest_asked_for(|| std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parse(bytes, &card).is_some())));
+            let (steps, most) = largest_asked_for(|| {
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| parse(bytes, &card).is_some()))
+            });
             assert!(most <= 64 * whole.len(), "{what}: {most} bytes asked for at once");
             steps.unwrap_or_else(|_| panic!("{what}: a panic"))
         };
@@ -377,7 +544,9 @@ mod tests {
         for n in (0..whole.len()).filter(|n| *n != 2) {
             assert!(!read(&whole[..n], &format!("cut at {n}")), "cut at {n}");
         }
-        for (at, (which, change)) in (0..whole.len()).flat_map(|at| CHANGES.iter().enumerate().map(move |c| (at, c))) {
+        for (at, (which, change)) in
+            (0..whole.len()).flat_map(|at| CHANGES.iter().enumerate().map(move |c| (at, c)))
+        {
             let mut bytes = whole.clone();
             bytes[at] = change(bytes[at]);
             read(&bytes, &format!("byte {at} changed by {which}"));
@@ -385,7 +554,10 @@ mod tests {
         // the network's own file, cut at every hundredth part
         let own = std::fs::read(files(&NETS[1]).join("person.onnx")).unwrap();
         for part in 0..100 {
-            assert!(!read(&own[..own.len() / 100 * part], &format!("its own, cut at {part} of 100")));
+            assert!(!read(
+                &own[..own.len() / 100 * part],
+                &format!("its own, cut at {part} of 100")
+            ));
         }
     }
 
@@ -397,7 +569,13 @@ mod tests {
             let (read, most) = lies(&[&[0x3a], length, b"ab"].concat());
             assert!(!read && most < 1024, "{length:x?}: {most}");
         }
-        for dims in [vec![1 << 32, 1 << 32], vec![u64::MAX], vec![1 << 63, 2], vec![1 << 40], vec![3]] {
+        for dims in [
+            vec![1 << 32, 1 << 32],
+            vec![u64::MAX],
+            vec![1 << 63, 2],
+            vec![1 << 40],
+            vec![3],
+        ] {
             for kind in [1, 7] {
                 let bytes = table_of("t", &dims, kind, &[]);
                 let (read, most) = largest_asked_for(|| std::panic::catch_unwind(|| table(&bytes).is_some()));
@@ -412,11 +590,25 @@ mod tests {
             return;
         }
         let card = gpu().unwrap();
-        for conv in [[0, 1, 1], [1 << 40, 1, 1], [1, 1 << 40, 1], [1, 100, 1], [1, 1, 0], [1, 1, 3], [1, 1, 1 << 40]] {
-            assert!(parse(&small_file(conv, 2.0), &card).is_none(), "stride, pad and groups {conv:?}");
+        for conv in [
+            [0, 1, 1],
+            [1 << 40, 1, 1],
+            [1, 1 << 40, 1],
+            [1, 100, 1],
+            [1, 1, 0],
+            [1, 1, 3],
+            [1, 1, 1 << 40],
+        ] {
+            assert!(
+                parse(&small_file(conv, 2.0), &card).is_none(),
+                "stride, pad and groups {conv:?}"
+            );
         }
         for times in [0.0, -1.0, 1e-9, 65.0, 1e9, f32::INFINITY, f32::NAN] {
-            assert!(matches!(answer(&small_file([1, 1, 1], times), &card), None | Some(Err(_))), "resized by {times}");
+            assert!(
+                matches!(answer(&small_file([1, 1, 1], times), &card), None | Some(Err(_))),
+                "resized by {times}"
+            );
         }
     }
 }

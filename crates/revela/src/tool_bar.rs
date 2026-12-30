@@ -31,7 +31,14 @@ impl Parts {
             next = w.next_sibling();
             w
         };
-        Parts { start: part(), beside: part(), tools: part(), work: part(), end: part(), under: part() }
+        Parts {
+            start: part(),
+            beside: part(),
+            tools: part(),
+            work: part(),
+            end: part(),
+            under: part(),
+        }
     }
 
     /// What one row asks for.
@@ -68,13 +75,23 @@ fn in_a_row(widgets: &[&gtk::Widget]) -> gtk::Box {
 }
 
 /// Fills `header` with the bar; the window's own buttons, laid out as `buttons` says, are at its ends.
-pub fn fill(header: &gtk::HeaderBar, buttons: Option<&str>, start: &[&gtk::Widget], tools: &[&gtk::Widget], work: &[&gtk::Widget], end: &[&gtk::Widget]) {
+pub fn fill(
+    header: &gtk::HeaderBar,
+    buttons: Option<&str>,
+    start: &[&gtk::Widget],
+    tools: &[&gtk::Widget],
+    work: &[&gtk::Widget],
+    end: &[&gtk::Widget],
+) {
     let own = |side| {
         let own = gtk::WindowControls::new(side);
         own.set_decoration_layout(buttons);
         // GTK stretches them to the bar's height; centred, they keep the size of a control
         own.set_valign(gtk::Align::Center);
-        own.bind_property("empty", &own, "visible").invert_boolean().sync_create().build();
+        own.bind_property("empty", &own, "visible")
+            .invert_boolean()
+            .sync_create()
+            .build();
         own.upcast::<gtk::Widget>()
     };
     let (first, last) = (own(gtk::PackType::Start), own(gtk::PackType::End));
@@ -133,17 +150,27 @@ fn measure(bar: &gtk::Widget, of: gtk::Orientation, width: i32) -> (i32, i32, i3
     }
     let first = tall(&p.start).max(tall(&p.end));
     let second = tall(&p.tools).max(tall(&p.work));
-    let height = if width < 0 || width >= p.in_one_row() { first.max(second) } else { first + tall(&p.under) + second };
+    let height = if width < 0 || width >= p.in_one_row() {
+        first.max(second)
+    } else {
+        first + tall(&p.under) + second
+    };
     (height, height, -1, -1)
 }
 
 fn allocate(bar: &gtk::Widget, width: i32, height: i32) {
     let p = Parts::of(bar);
     let one = width >= p.in_one_row();
-    let put = |w: &gtk::Widget, x: i32, y: i32, wide: i32, tall: i32| w.size_allocate(&gtk::Allocation::new(x, y, wide, tall), -1);
+    let put = |w: &gtk::Widget, x: i32, y: i32, wide: i32, tall: i32| {
+        w.size_allocate(&gtk::Allocation::new(x, y, wide, tall), -1)
+    };
     let [start, tools, work, end] = [&p.start, &p.tools, &p.work, &p.end].map(wide);
     // the first row has its own height; the second, what is left
-    let first = if one { height } else { tall(&p.start).max(tall(&p.end)) };
+    let first = if one {
+        height
+    } else {
+        tall(&p.start).max(tall(&p.end))
+    };
     put(&p.start, 0, 0, start, first);
     put(&p.end, width - end, 0, end, first);
     p.beside.set_child_visible(one && tools > 0);

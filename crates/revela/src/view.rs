@@ -39,18 +39,34 @@ fn limited(scale: f32, photo: (f32, f32), area: (f32, f32)) -> Option<f32> {
 /// smaller than the area is centred.
 fn keep_in(centre: f32, photo: f32, area: f32, scale: f32) -> f32 {
     let half = area / (2.0 * scale);
-    if photo <= 2.0 * half { photo / 2.0 } else { centre.clamp(half, photo - half) }
+    if photo <= 2.0 * half {
+        photo / 2.0
+    } else {
+        centre.clamp(half, photo - half)
+    }
 }
 
 /// The view at `scale` with `centre`, held inside the picture; `None` at fit.
 pub fn zoom(scale: f32, centre: (f32, f32), photo: (f32, f32), area: (f32, f32)) -> Option<Zoom> {
     let scale = limited(scale, photo, area)?;
-    Some(Zoom { scale, centre: (keep_in(centre.0, photo.0, area.0, scale), keep_in(centre.1, photo.1, area.1, scale)) })
+    Some(Zoom {
+        scale,
+        centre: (
+            keep_in(centre.0, photo.0, area.0, scale),
+            keep_in(centre.1, photo.1, area.1, scale),
+        ),
+    })
 }
 
 /// Zooms to `scale` keeping the photo's point under `cursor` (in the area, from its top left)
 /// where it is. `now` is the current view, `None` for fit.
-pub fn zoom_at(now: Option<Zoom>, scale: f32, cursor: (f32, f32), photo: (f32, f32), area: (f32, f32)) -> Option<Zoom> {
+pub fn zoom_at(
+    now: Option<Zoom>,
+    scale: f32,
+    cursor: (f32, f32),
+    photo: (f32, f32),
+    area: (f32, f32),
+) -> Option<Zoom> {
     let (s0, c0) = match now {
         Some(z) => (z.scale, z.centre),
         None => (fit_scale(photo, area), (photo.0 / 2.0, photo.1 / 2.0)),
@@ -58,7 +74,12 @@ pub fn zoom_at(now: Option<Zoom>, scale: f32, cursor: (f32, f32), photo: (f32, f
     let from_middle = (cursor.0 - area.0 / 2.0, cursor.1 - area.1 / 2.0);
     let point = (c0.0 + from_middle.0 / s0, c0.1 + from_middle.1 / s0);
     let s = limited(scale, photo, area)?;
-    zoom(s, (point.0 - from_middle.0 / s, point.1 - from_middle.1 / s), photo, area)
+    zoom(
+        s,
+        (point.0 - from_middle.0 / s, point.1 - from_middle.1 / s),
+        photo,
+        area,
+    )
 }
 
 /// The part to develop. Its left and top edges fall on whole device pixels, so at 100% every
@@ -76,7 +97,10 @@ pub fn visible(now: Option<Zoom>, photo: (f32, f32), area: (f32, f32)) -> Visibl
     };
     let (x, w, ow) = axis(centre.0, photo.0, area.0);
     let (y, h, oh) = axis(centre.1, photo.1, area.1);
-    Visible { rect: [x, y, w, h], size: (ow, oh) }
+    Visible {
+        rect: [x, y, w, h],
+        size: (ow, oh),
+    }
 }
 
 #[cfg(test)]
@@ -104,7 +128,10 @@ mod tests {
         let p0 = before(None);
         let z = zoom_at(None, 1.0, cursor, PHOTO, AREA);
         let p1 = before(z);
-        assert!((p0.0 - p1.0).abs() < 0.01 && (p0.1 - p1.1).abs() < 0.01, "{p0:?} {p1:?}");
+        assert!(
+            (p0.0 - p1.0).abs() < 0.01 && (p0.1 - p1.1).abs() < 0.01,
+            "{p0:?} {p1:?}"
+        );
         // Zooming on from there keeps it too.
         let z2 = zoom_at(z, 2.0, cursor, PHOTO, AREA);
         let p2 = before(z2);
@@ -133,7 +160,16 @@ mod tests {
 
     #[test]
     fn zooming_out_to_fit_ends_the_zoom() {
-        assert_eq!(zoom_at(zoom_at(None, 1.0, (0.0, 0.0), PHOTO, AREA), 0.2, (0.0, 0.0), PHOTO, AREA), None);
+        assert_eq!(
+            zoom_at(
+                zoom_at(None, 1.0, (0.0, 0.0), PHOTO, AREA),
+                0.2,
+                (0.0, 0.0),
+                PHOTO,
+                AREA
+            ),
+            None
+        );
         assert_eq!(zoom(8.0 * 4.0, (0.0, 0.0), PHOTO, AREA).unwrap().scale, MAX_SCALE);
     }
 
@@ -143,7 +179,10 @@ mod tests {
         let v = visible(z, PHOTO, AREA);
         assert_eq!(v.size, (1200, 800));
         let (x0, y0) = (v.rect[0] * PHOTO.0, v.rect[1] * PHOTO.1);
-        assert!((x0 - x0.round()).abs() < 0.01 && (y0 - y0.round()).abs() < 0.01, "{x0} {y0}");
+        assert!(
+            (x0 - x0.round()).abs() < 0.01 && (y0 - y0.round()).abs() < 0.01,
+            "{x0} {y0}"
+        );
         assert!((v.rect[2] * PHOTO.0 - 1200.0).abs() < 0.01);
     }
 }

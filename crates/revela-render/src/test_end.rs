@@ -38,14 +38,86 @@ pub fn abort_if_the_driver_is_taken_down() {
     assert_eq!(unsafe { atexit(taken_down) }, 0);
 }
 
-/// Runs the ignored test `name` (its whole path) in a process of its own, which must end well. What it skipped is said again.
+/// Keeps Vulkan's loader, and the driver with it, in the program from the first connection on. The tests of one thread close
+/// each connection before the next, so all of it was taken out and loaded again for each, and after some thirty tests NVIDIA's
+/// was not found any more: we suspect that each loading uses up something it does not give back. Revela itself has a
+/// connection open while it has a window.
+#[cfg(test)]
+pub fn keep_loaded(instance: &wgpu::Instance) {
+    static FIRST: std::sync::OnceLock<wgpu::Instance> = std::sync::OnceLock::new();
+    FIRST.get_or_init(|| instance.clone());
+}
+
+/// Runs the ignored test `name` (its whole path) in a process of its own, which must end well, and within fifteen minutes
+/// (our own design). What it skipped is said again.
 pub fn alone(name: &str) {
-    let out = std::process::Command::new(std::env::current_exe().unwrap()).args(["--ignored", "--exact", "--nocapture", name]).output().unwrap();
-    let (said, complained) = (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    // `--foreground`: it stays in this group, and goes with it when that is ended
+    let out = std::process::Command::new("timeout")
+        .args(["--foreground", "-k", "10", "900"])
+        .arg(std::env::current_exe().unwrap())
+        .args(["--ignored", "--exact", "--nocapture", name])
+        .output()
+        .unwrap();
+    let (said, complained) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
     println!("{said}ended with {}", out.status);
-    assert!(said.contains("1 passed") && out.status.success(), "{said}{complained}\nended with {}", out.status);
+    assert!(
+        said.contains("1 passed") && out.status.success(),
+        "{said}{complained}\nended with {}",
+        out.status
+    );
     for line in complained.lines().filter(|line| line.starts_with("skipped")) {
         // not by `eprintln!`: what that says of a test that passes is not shown
         let _ = writeln!(std::io::stderr(), "{line}");
+    }
+}
+
+/// Ends the test program, as one that failed, unless it is dropped before `limit`: for what waits where the test cannot
+/// look at the time.
+pub fn deadline(limit: std::time::Duration) -> impl Drop {
+    use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+    struct Until(Option<Sender<()>>);
+    impl Drop for Until {
+        fn drop(&mut self) {
+            self.0.take();
+        }
+    }
+    let (tx, rx) = channel::<()>();
+    // the runner names it after its test
+    let name = std::thread::current().name().unwrap_or_default().to_owned();
+    std::thread::spawn(move || {
+        if rx.recv_timeout(limit) == Err(RecvTimeoutError::Timeout) {
+            let _ = writeln!(std::io::stdout(), "PROOF {name} timed out after {limit:?}");
+            std::process::exit(101);
+        }
+    });
+    Until(Some(tx))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    #[test]
+    fn a_deadline_that_passes_says_in_which_test() {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--ignored", "--exact", "--nocapture", "test_end::tests::passes"])
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert_eq!(out.status.code(), Some(101), "{said}");
+        assert!(
+            said.contains("PROOF test_end::tests::passes timed out after 100ms"),
+            "{said}"
+        );
+    }
+
+    #[test]
+    #[ignore = "run by a_deadline_that_passes_says_in_which_test"]
+    fn passes() {
+        let _until = super::deadline(Duration::from_millis(100));
+        std::thread::sleep(Duration::from_secs(60));
     }
 }

@@ -15,22 +15,29 @@ mod presets;
 mod queue;
 mod sections;
 
-pub use batch::{Batch, load_choice, paste_into, restore, save_choice};
+pub use batch::{Pasted, give_back, load_choice, paste_onto, save_choice};
 pub use crop::{Crop, GUIDES};
-pub use geometry::Geometry;
-pub use lines::{Axis, Perspective, Segment, detect_lines, fit_guides, fit_lines};
 pub use curve::{Curve, Curves};
 #[cfg(feature = "probe")]
 pub use file::slow_disk;
-pub use queue::{changes, wait_for_writes};
-pub use file::{EditsFile, LoadError, SaveError, create_fresh, FOLDER, VERSION, fnv1a};
-pub use healing::{Correction, dist_to_line, MAX_CORRECTIONS, Mode as HealMode, SIZE_LEAST as HEAL_SIZE_LEAST, SIZE_MOST as HEAL_SIZE_MOST, TILE_SIDE, Tile, find_source, key as healing_key, tile as healing_tile};
+pub use file::{EditsFile, FOLDER, LoadError, SaveError, VERSION, create_fresh, fnv1a, is_stuck, later};
+pub use geometry::Geometry;
+pub use healing::{
+    Correction, MAX_CORRECTIONS, Mode as HealMode, SIZE_LEAST as HEAL_SIZE_LEAST,
+    SIZE_MOST as HEAL_SIZE_MOST, TILE_SIDE, Tile, dist_to_line, find_source, key as healing_key,
+    tile as healing_tile,
+};
 pub use history::History;
-pub use marks::{Flag, Label, Marks};
-pub use mask::{BRUSH_SIDE, COLOUR_LIGHTNESS, COLOUR_REACH, ColourRange, Found, LUM_FADE, Local, LumRange, MAX_MASKS, Map, Mask, Shape, Stroke, paint, raster, raster_key, raster_over, raster_size, sample, smoothstep};
-pub use presets::{PRESET_VERSION, Preset, load_presets, save_preset};
-pub use sections::{Section, leaves_maps, no_mask_travels, paste};
+pub use lines::{Axis, Perspective, Segment, detect_lines, fit_guides, fit_lines};
 pub use looks::{FAMILIES, Look, LookChoice, find as find_look, looks, parse as parse_looks};
+pub use marks::{Flag, Label, Marks};
+pub use mask::{
+    BRUSH_SIDE, COLOUR_LIGHTNESS, COLOUR_REACH, ColourRange, Found, LUM_FADE, Local, LumRange, MAX_MASKS,
+    Map, Mask, Shape, Stroke, paint, raster, raster_key, raster_over, raster_size, sample, smoothstep,
+};
+pub use presets::{PRESET_VERSION, Preset, load_presets, save_preset};
+pub use queue::{LIMIT, changes, wait_for_writes};
+pub use sections::{Section, leaves_maps, no_mask_travels, paste};
 
 /// The develop controls. Every field at its default leaves the photo unchanged.
 #[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
@@ -100,7 +107,14 @@ pub struct Lens {
 
 impl Default for Lens {
     fn default() -> Self {
-        Lens { camera: false, distortion: 0.0, vignette: 0.0, midpoint: 0.5, purple: 0.0, green: 0.0 }
+        Lens {
+            camera: false,
+            distortion: 0.0,
+            vignette: 0.0,
+            midpoint: 0.5,
+            purple: 0.0,
+            green: 0.0,
+        }
     }
 }
 
@@ -126,7 +140,15 @@ pub struct Detail {
 
 impl Default for Detail {
     fn default() -> Self {
-        Detail { sharpening: 0.0, radius: 1.0, clarity: 0.0, noise: 0.0, colour_noise: 0.0, texture: 0.0, dehaze: 0.0 }
+        Detail {
+            sharpening: 0.0,
+            radius: 1.0,
+            clarity: 0.0,
+            noise: 0.0,
+            colour_noise: 0.0,
+            texture: 0.0,
+            dehaze: 0.0,
+        }
     }
 }
 
@@ -142,7 +164,10 @@ pub struct Grain {
 
 impl Default for Grain {
     fn default() -> Self {
-        Grain { amount: 0.0, size: 0.5 }
+        Grain {
+            amount: 0.0,
+            size: 0.5,
+        }
     }
 }
 
@@ -160,7 +185,11 @@ pub struct Vignette {
 
 impl Default for Vignette {
     fn default() -> Self {
-        Vignette { amount: 0.0, midpoint: 0.5, feather: 0.5 }
+        Vignette {
+            amount: 0.0,
+            midpoint: 0.5,
+            feather: 0.5,
+        }
     }
 }
 
@@ -189,7 +218,13 @@ pub struct Grading {
 
 impl Default for Grading {
     fn default() -> Self {
-        Grading { shadows: Tint::default(), midtones: Tint::default(), highlights: Tint::default(), balance: 0.0, blending: 0.5 }
+        Grading {
+            shadows: Tint::default(),
+            midtones: Tint::default(),
+            highlights: Tint::default(),
+            balance: 0.0,
+            blending: 0.5,
+        }
     }
 }
 

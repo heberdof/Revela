@@ -86,7 +86,10 @@ fn nanos(t: std::time::SystemTime) -> u64 {
 /// The photos of `root` and its subfolders (hidden folders, `.revela` among them, are not entered), by
 /// path. `data` is Revela's data folder, where the marks are read from when a folder takes no writing.
 pub fn scan(root: &Path, cache: &Cache, data: &Path) -> Vec<Item> {
-    folders(root).iter().flat_map(|dir| scan_dir(dir, cache, data)).collect()
+    folders(root)
+        .iter()
+        .flat_map(|dir| scan_dir(dir, cache, data))
+        .collect()
 }
 
 /// The photos of the folder `dir` alone, by path.
@@ -100,9 +103,13 @@ pub fn scan_dir(dir: &Path, cache: &Cache, data: &Path) -> Vec<Item> {
             continue;
         }
         let path = entry.path();
-        let Some(kind) = revela_abrir::kind_of(&path) else { continue };
+        let Some(kind) = revela_abrir::kind_of(&path) else {
+            continue;
+        };
         // a link to a photo is a photo: the metadata is the target's
-        let Ok(meta) = std::fs::metadata(&path) else { continue };
+        let Ok(meta) = std::fs::metadata(&path) else {
+            continue;
+        };
         if !meta.is_file() {
             continue;
         }
@@ -111,17 +118,50 @@ pub fn scan_dir(dir: &Path, cache: &Cache, data: &Path) -> Vec<Item> {
     here.sort_by(|a, b| a.0.cmp(&b.0));
     let mut now = HashMap::new();
     for (path, size, modified, kind) in here {
-        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let kept = index.entries.get(&name).filter(|e| e.size == size && e.modified == modified);
+        let name = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned();
+        let kept = index
+            .entries
+            .get(&name)
+            .filter(|e| e.size == size && e.modified == modified);
         let (kind, taken) = match kept {
             Some(e) => (e.kind, e.taken),
-            None => (kind, revela_abrir::capture_time(&path).unwrap_or((modified / 1_000_000_000) as i64)),
+            None => {
+                let read = || {
+                    crate::panics_in_a_test(&path);
+                    revela_abrir::capture_time(&path)
+                };
+                let taken = crate::caught(read);
+                (
+                    kind,
+                    taken.ok().flatten().unwrap_or((modified / 1_000_000_000) as i64),
+                )
+            }
         };
-        now.insert(name, IndexEntry { size, modified, kind, taken });
+        now.insert(
+            name,
+            IndexEntry {
+                size,
+                modified,
+                kind,
+                taken,
+            },
+        );
         let file = EditsFile::new(&path, data);
         let (edits, marks) = file.load_all().unwrap_or_default();
         let edited = edits != Edits::default();
-        items.push(Item { path, kind, taken, marks, edited, size, modified });
+        items.push(Item {
+            path,
+            kind,
+            taken,
+            marks,
+            edited,
+            size,
+            modified,
+        });
     }
     index.entries = now;
     if index.entries != before {
@@ -137,11 +177,18 @@ pub fn folder_sequence(open: &Path, cache: &Cache, data: &Path) -> Vec<Item> {
     let dir = open.parent().unwrap_or(Path::new("."));
     let items = scan_dir(dir, cache, data);
     let start = Filter::default();
-    view(&items, Order::Date, &Filter { flag: FlagFilter::All, ..start })
-        .into_iter()
-        .filter(|&i| start.accepts(&items[i]) || items[i].path == open)
-        .map(|i| items[i].clone())
-        .collect()
+    view(
+        &items,
+        Order::Date,
+        &Filter {
+            flag: FlagFilter::All,
+            ..start
+        },
+    )
+    .into_iter()
+    .filter(|&i| start.accepts(&items[i]) || items[i].path == open)
+    .map(|i| items[i].clone())
+    .collect()
 }
 
 // ----- the index ------------------------------------------------------------------------------------------
@@ -167,11 +214,15 @@ const INDEX_HEADER: &str = "revela-index 1";
 
 impl Index {
     fn file(cache: &Cache, dir: &Path) -> PathBuf {
-        cache.indexes().join(format!("{:016x}.txt", fnv1a(dir.as_os_str().as_encoded_bytes())))
+        cache
+            .indexes()
+            .join(format!("{:016x}.txt", fnv1a(dir.as_os_str().as_encoded_bytes())))
     }
 
     fn load(cache: &Cache, dir: &Path) -> Index {
-        let Ok(text) = std::fs::read_to_string(Self::file(cache, dir)) else { return Index::default() };
+        let Ok(text) = std::fs::read_to_string(Self::file(cache, dir)) else {
+            return Index::default();
+        };
         Index::parse(&text)
     }
 
@@ -183,20 +234,33 @@ impl Index {
         let entries = lines
             .filter_map(|l| {
                 let mut f = l.splitn(5, '\t');
-                let (size, modified, kind, taken, name) = (f.next()?, f.next()?, f.next()?, f.next()?, f.next()?);
+                let (size, modified, kind, taken, name) =
+                    (f.next()?, f.next()?, f.next()?, f.next()?, f.next()?);
                 let kind = match kind {
                     "R" => Kind::Raw,
                     "C" => Kind::Common,
                     _ => return None,
                 };
-                Some((name.to_owned(), IndexEntry { size: size.parse().ok()?, modified: modified.parse().ok()?, kind, taken: taken.parse().ok()? }))
+                Some((
+                    name.to_owned(),
+                    IndexEntry {
+                        size: size.parse().ok()?,
+                        modified: modified.parse().ok()?,
+                        kind,
+                        taken: taken.parse().ok()?,
+                    },
+                ))
             })
             .collect();
         Index { entries }
     }
 
     fn render(&self) -> String {
-        let mut names: Vec<_> = self.entries.keys().filter(|n| !n.contains(['\n', '\r'])).collect();
+        let mut names: Vec<_> = self
+            .entries
+            .keys()
+            .filter(|n| !n.contains(['\n', '\r']))
+            .collect();
         names.sort();
         let mut out = format!("{INDEX_HEADER}\n");
         for n in names {
@@ -217,8 +281,13 @@ impl Index {
 pub(crate) fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let parent = path.parent().unwrap_or(Path::new("."));
     std::fs::create_dir_all(parent)?;
-    let tmp = parent.join(format!(".{}.tmp", path.file_name().unwrap_or_default().to_string_lossy()));
-    let result = revela_ajustes::create_fresh(&tmp).and_then(|mut f| f.write_all(bytes)).and_then(|()| std::fs::rename(&tmp, path));
+    let tmp = parent.join(format!(
+        ".{}.tmp",
+        path.file_name().unwrap_or_default().to_string_lossy()
+    ));
+    let result = revela_ajustes::create_fresh(&tmp)
+        .and_then(|mut f| f.write_all(bytes))
+        .and_then(|()| std::fs::rename(&tmp, path));
     if result.is_err() {
         let _ = std::fs::remove_file(&tmp);
     }
@@ -275,8 +344,20 @@ impl Filter {
 pub fn view(items: &[Item], order: Order, filter: &Filter) -> Vec<usize> {
     let mut shown: Vec<usize> = (0..items.len()).filter(|&i| filter.accepts(&items[i])).collect();
     match order {
-        Order::Date => shown.sort_by(|&a, &b| (items[a].taken, &items[a].path).cmp(&(items[b].taken, &items[b].path))),
-        Order::Name => shown.sort_by_cached_key(|&i| (items[i].path.file_name().unwrap_or_default().to_string_lossy().to_lowercase(), items[i].path.clone())),
+        Order::Date => {
+            shown.sort_by(|&a, &b| (items[a].taken, &items[a].path).cmp(&(items[b].taken, &items[b].path)))
+        }
+        Order::Name => shown.sort_by_cached_key(|&i| {
+            (
+                items[i]
+                    .path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .to_lowercase(),
+                items[i].path.clone(),
+            )
+        }),
     }
     shown
 }
@@ -311,16 +392,27 @@ pub fn thumb(cache: &Cache, item: &Item) -> Option<Thumb> {
     let small = match image::open(&file) {
         Ok(img) => img.into_rgb8(),
         Err(_) => {
-            let made = revela_abrir::thumbnail(&item.path, THUMB_EDGE)?;
+            let read = || {
+                crate::panics_in_a_test(&item.path);
+                revela_abrir::thumbnail(&item.path, THUMB_EDGE)
+            };
+            let made = crate::caught(read).ok()??;
             let mut jpeg = vec![];
-            if image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, THUMB_QUALITY).encode_image(&made).is_ok() {
+            if image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, THUMB_QUALITY)
+                .encode_image(&made)
+                .is_ok()
+            {
                 let _ = write_whole(&file, &jpeg);
             }
             made
         }
     };
     let (width, height) = small.dimensions();
-    Some(Thumb { width, height, rgba: image::DynamicImage::ImageRgb8(small).into_rgba8().into_raw() })
+    Some(Thumb {
+        width,
+        height,
+        rgba: image::DynamicImage::ImageRgb8(small).into_rgba8().into_raw(),
+    })
 }
 
 // ----- the list of folders -----------------------------------------------------------------------------------
@@ -334,13 +426,18 @@ struct FolderList {
 /// is no such file yet.
 pub fn load_folders(file: &Path, first: Option<PathBuf>) -> Vec<PathBuf> {
     match std::fs::read_to_string(file) {
-        Ok(text) => toml::from_str::<FolderList>(&text).map(|l| l.folders).unwrap_or_default(),
+        Ok(text) => toml::from_str::<FolderList>(&text)
+            .map(|l| l.folders)
+            .unwrap_or_default(),
         Err(_) => first.into_iter().collect(),
     }
 }
 
 pub fn save_folders(file: &Path, folders: &[PathBuf]) -> std::io::Result<()> {
-    let text = toml::to_string(&FolderList { folders: folders.to_vec() }).expect("a list of paths serialises");
+    let text = toml::to_string(&FolderList {
+        folders: folders.to_vec(),
+    })
+    .expect("a list of paths serialises");
     write_whole(file, text.as_bytes())
 }
 
@@ -348,7 +445,8 @@ pub fn save_folders(file: &Path, folders: &[PathBuf]) -> std::io::Result<()> {
 /// folder (`.revela` holds the marks and the edits), not a hidden file, not a temporary one.
 pub fn concerns_photos(root: &Path, path: &Path) -> bool {
     let rel = path.strip_prefix(root).unwrap_or(path);
-    !rel.components().any(|c| hidden(c.as_os_str())) && rel.extension().is_none_or(|e| !e.eq_ignore_ascii_case("tmp"))
+    !rel.components().any(|c| hidden(c.as_os_str()))
+        && rel.extension().is_none_or(|e| !e.eq_ignore_ascii_case("tmp"))
 }
 
 #[cfg(test)]
@@ -363,7 +461,9 @@ mod tests {
     fn jpeg(path: &Path, taken: Option<&str>) {
         let img = image::RgbImage::from_pixel(8, 8, image::Rgb([90, 120, 200]));
         let mut bytes = vec![];
-        image::codecs::jpeg::JpegEncoder::new(&mut bytes).encode_image(&img).unwrap();
+        image::codecs::jpeg::JpegEncoder::new(&mut bytes)
+            .encode_image(&img)
+            .unwrap();
         if let Some(t) = taken {
             // header, IFD0 with the EXIF pointer (to 26), the EXIF IFD with DateTimeOriginal (string at 44)
             let mut tiff = b"II".to_vec();
@@ -398,7 +498,10 @@ mod tests {
     }
 
     fn names(items: &[Item]) -> Vec<String> {
-        items.iter().map(|i| i.path.file_name().unwrap().to_string_lossy().into_owned()).collect()
+        items
+            .iter()
+            .map(|i| i.path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect()
     }
 
     #[test]
@@ -414,7 +517,8 @@ mod tests {
     /// Sets a file's date to `secs` after 1970.
     fn touch(path: &Path, secs: u64) {
         let f = std::fs::File::options().write(true).open(path).unwrap();
-        f.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(secs)).unwrap();
+        f.set_modified(UNIX_EPOCH + std::time::Duration::from_secs(secs))
+            .unwrap();
     }
 
     #[test]
@@ -428,13 +532,32 @@ mod tests {
         let taken = |n: &str| items.iter().find(|i| i.path.ends_with(n)).unwrap().taken;
         assert_eq!(taken("b.jpg"), 1_772_359_200);
         assert_eq!(taken("c.jpg"), 1_767_225_600);
-        let ordered = |o| view(&items, o, &Filter::default()).iter().map(|&i| items[i].clone()).collect::<Vec<_>>();
-        assert_eq!(names(&ordered(Order::Date)), ["c.jpg", "b.jpg", "a.jpg", "shot.ARW"]);
-        assert_eq!(names(&ordered(Order::Name)), ["a.jpg", "b.jpg", "c.jpg", "shot.ARW"]);
+        let ordered = |o| {
+            view(&items, o, &Filter::default())
+                .iter()
+                .map(|&i| items[i].clone())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(&ordered(Order::Date)),
+            ["c.jpg", "b.jpg", "a.jpg", "shot.ARW"]
+        );
+        assert_eq!(
+            names(&ordered(Order::Name)),
+            ["a.jpg", "b.jpg", "c.jpg", "shot.ARW"]
+        );
     }
 
     fn item(name: &str, kind: Kind, stars: u8, flag: Flag, label: Option<Label>) -> Item {
-        Item { path: name.into(), kind, taken: 0, marks: Marks { stars, flag, label }, edited: false, size: 1, modified: 1 }
+        Item {
+            path: name.into(),
+            kind,
+            taken: 0,
+            marks: Marks { stars, flag, label },
+            edited: false,
+            size: 1,
+            modified: 1,
+        }
     }
 
     #[test]
@@ -448,14 +571,64 @@ mod tests {
         let shown = |f: Filter| view(&items, Order::Name, &f);
         // at first the rejected are hidden
         assert_eq!(shown(Filter::default()), [0, 1, 3]);
-        assert_eq!(shown(Filter { flag: FlagFilter::All, ..Default::default() }), [0, 1, 2, 3]);
-        assert_eq!(shown(Filter { flag: FlagFilter::Rejected, ..Default::default() }), [2]);
-        assert_eq!(shown(Filter { flag: FlagFilter::Picked, ..Default::default() }), [1]);
-        assert_eq!(shown(Filter { flag: FlagFilter::Unmarked, ..Default::default() }), [0, 3]);
-        assert_eq!(shown(Filter { min_stars: 4, flag: FlagFilter::All, ..Default::default() }), [2, 3]);
-        assert_eq!(shown(Filter { label: Some(Label::Red), ..Default::default() }), [1, 3]);
-        assert_eq!(shown(Filter { kind: Some(Kind::Raw), ..Default::default() }), [1, 3]);
-        assert_eq!(shown(Filter { kind: Some(Kind::Common), flag: FlagFilter::All, ..Default::default() }), [0, 2]);
+        assert_eq!(
+            shown(Filter {
+                flag: FlagFilter::All,
+                ..Default::default()
+            }),
+            [0, 1, 2, 3]
+        );
+        assert_eq!(
+            shown(Filter {
+                flag: FlagFilter::Rejected,
+                ..Default::default()
+            }),
+            [2]
+        );
+        assert_eq!(
+            shown(Filter {
+                flag: FlagFilter::Picked,
+                ..Default::default()
+            }),
+            [1]
+        );
+        assert_eq!(
+            shown(Filter {
+                flag: FlagFilter::Unmarked,
+                ..Default::default()
+            }),
+            [0, 3]
+        );
+        assert_eq!(
+            shown(Filter {
+                min_stars: 4,
+                flag: FlagFilter::All,
+                ..Default::default()
+            }),
+            [2, 3]
+        );
+        assert_eq!(
+            shown(Filter {
+                label: Some(Label::Red),
+                ..Default::default()
+            }),
+            [1, 3]
+        );
+        assert_eq!(
+            shown(Filter {
+                kind: Some(Kind::Raw),
+                ..Default::default()
+            }),
+            [1, 3]
+        );
+        assert_eq!(
+            shown(Filter {
+                kind: Some(Kind::Common),
+                flag: FlagFilter::All,
+                ..Default::default()
+            }),
+            [0, 2]
+        );
     }
 
     #[test]
@@ -464,12 +637,27 @@ mod tests {
         let (cache, data) = (dir(), dir());
         jpeg(&d.path().join("a.jpg"), None);
         jpeg(&d.path().join("b.jpg"), None);
-        let marks = Marks { stars: 4, flag: Flag::Picked, label: Some(Label::Green) };
-        EditsFile::new(&d.path().join("a.jpg"), data.path()).save_marks(&marks).unwrap();
-        let edits = Edits { exposure: 1.0, ..Default::default() };
-        EditsFile::new(&d.path().join("b.jpg"), data.path()).save(&edits).unwrap();
+        let marks = Marks {
+            stars: 4,
+            flag: Flag::Picked,
+            label: Some(Label::Green),
+        };
+        EditsFile::new(&d.path().join("a.jpg"), data.path())
+            .save_marks(&marks)
+            .unwrap();
+        let edits = Edits {
+            exposure: 1.0,
+            ..Default::default()
+        };
+        EditsFile::new(&d.path().join("b.jpg"), data.path())
+            .save(&edits)
+            .unwrap();
         let items = scan(d.path(), &Cache::new(cache.path().into()), data.path());
-        assert_eq!((items[0].marks, items[0].edited), (marks, false), "marks alone are not an edit");
+        assert_eq!(
+            (items[0].marks, items[0].edited),
+            (marks, false),
+            "marks alone are not an edit"
+        );
         assert_eq!((items[1].marks, items[1].edited), (Marks::default(), true));
     }
 
@@ -497,7 +685,9 @@ mod tests {
         let d = dir();
         let cache = Cache::new(dir().keep());
         let p = d.path().join("a.jpg");
-        image::RgbImage::from_pixel(600, 300, image::Rgb([10, 200, 30])).save(&p).unwrap();
+        image::RgbImage::from_pixel(600, 300, image::Rgb([10, 200, 30]))
+            .save(&p)
+            .unwrap();
         let data = dir();
         let items = scan(d.path(), &cache, data.path());
         let t = thumb(&cache, &items[0]).unwrap();
@@ -514,9 +704,33 @@ mod tests {
     #[test]
     fn the_index_goes_out_and_comes_back_and_saves_reading_the_exif() {
         let mut index = Index::default();
-        index.entries.insert("a b\tc.jpg".into(), IndexEntry { size: 10, modified: 20, kind: Kind::Common, taken: -5 });
-        index.entries.insert("x.ARW".into(), IndexEntry { size: 1, modified: 2, kind: Kind::Raw, taken: 1_772_359_200 });
-        index.entries.insert("line\nbreak.jpg".into(), IndexEntry { size: 1, modified: 2, kind: Kind::Raw, taken: 0 });
+        index.entries.insert(
+            "a b\tc.jpg".into(),
+            IndexEntry {
+                size: 10,
+                modified: 20,
+                kind: Kind::Common,
+                taken: -5,
+            },
+        );
+        index.entries.insert(
+            "x.ARW".into(),
+            IndexEntry {
+                size: 1,
+                modified: 2,
+                kind: Kind::Raw,
+                taken: 1_772_359_200,
+            },
+        );
+        index.entries.insert(
+            "line\nbreak.jpg".into(),
+            IndexEntry {
+                size: 1,
+                modified: 2,
+                kind: Kind::Raw,
+                taken: 0,
+            },
+        );
         let back = Index::parse(&index.render());
         assert_eq!(back.entries.len(), 2, "a name with a line break is left out");
         assert_eq!(back.entries["a b\tc.jpg"], index.entries["a b\tc.jpg"]);
@@ -546,10 +760,16 @@ mod tests {
     fn the_folder_list_goes_out_and_comes_back() {
         let d = dir();
         let file = d.path().join("revela/biblioteca.toml");
-        assert_eq!(load_folders(&file, Some("/pics".into())), [PathBuf::from("/pics")]);
+        assert_eq!(
+            load_folders(&file, Some("/pics".into())),
+            [PathBuf::from("/pics")]
+        );
         assert!(load_folders(&file, None).is_empty());
         save_folders(&file, &["/a".into(), "/b c".into()]).unwrap();
-        assert_eq!(load_folders(&file, Some("/pics".into())), [PathBuf::from("/a"), PathBuf::from("/b c")]);
+        assert_eq!(
+            load_folders(&file, Some("/pics".into())),
+            [PathBuf::from("/a"), PathBuf::from("/b c")]
+        );
         // a list emptied by the person stays empty
         save_folders(&file, &[]).unwrap();
         assert!(load_folders(&file, Some("/pics".into())).is_empty());
@@ -565,7 +785,10 @@ mod tests {
         assert!(!concerns_photos(root, Path::new("/p/a.jpg.tmp")));
         assert!(!concerns_photos(root, Path::new("/p/sub/.hidden/a.jpg")));
         // a root that is itself in a hidden folder still counts
-        assert!(concerns_photos(Path::new("/home/u/.local/pics"), Path::new("/home/u/.local/pics/a.jpg")));
+        assert!(concerns_photos(
+            Path::new("/home/u/.local/pics"),
+            Path::new("/home/u/.local/pics/a.jpg")
+        ));
     }
 
     /// The test binary asks itself what the Pictures folder is under another environment: glib reads
@@ -575,7 +798,10 @@ mod tests {
     fn probe_the_pictures_folder() {
         use gtk4::glib;
         let pictures = glib::user_special_dir(glib::UserDirectory::Pictures);
-        println!("PICTURES={}", pictures.map(|p| p.display().to_string()).unwrap_or_default());
+        println!(
+            "PICTURES={}",
+            pictures.map(|p| p.display().to_string()).unwrap_or_default()
+        );
         println!("CONFIG={}", glib::user_config_dir().display());
         println!("CACHE={}", glib::user_cache_dir().display());
     }
@@ -585,9 +811,19 @@ mod tests {
         let d = dir();
         let config = d.path().join("config");
         std::fs::create_dir_all(&config).unwrap();
-        std::fs::write(config.join("user-dirs.dirs"), "XDG_PICTURES_DIR=\"/tmp/revela-fake-pictures\"\n").unwrap();
+        std::fs::write(
+            config.join("user-dirs.dirs"),
+            "XDG_PICTURES_DIR=\"/tmp/revela-fake-pictures\"\n",
+        )
+        .unwrap();
         let out = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--ignored", "--exact", "library::tests::probe_the_pictures_folder", "--nocapture", "--test-threads=1"])
+            .args([
+                "--ignored",
+                "--exact",
+                "library::tests::probe_the_pictures_folder",
+                "--nocapture",
+                "--test-threads=1",
+            ])
             .env("XDG_CONFIG_HOME", &config)
             .env("XDG_CACHE_HOME", d.path().join("cache"))
             .output()
@@ -595,7 +831,10 @@ mod tests {
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(text.contains("PICTURES=/tmp/revela-fake-pictures"), "{text}");
         assert!(text.contains(&format!("CONFIG={}", config.display())), "{text}");
-        assert!(text.contains(&format!("CACHE={}", d.path().join("cache").display())), "{text}");
+        assert!(
+            text.contains(&format!("CACHE={}", d.path().join("cache").display())),
+            "{text}"
+        );
     }
 
     #[test]
@@ -604,13 +843,25 @@ mod tests {
         let (cache, data) = (dir(), dir());
         let cache = Cache::new(cache.path().into());
         let rejected = d.path().join("shot.ARW");
-        EditsFile::new(&rejected, data.path()).save_marks(&Marks { flag: Flag::Rejected, ..Marks::default() }).unwrap();
+        EditsFile::new(&rejected, data.path())
+            .save_marks(&Marks {
+                flag: Flag::Rejected,
+                ..Marks::default()
+            })
+            .unwrap();
         // by date, no subfolder, the rejected one hidden as in a Library that has just opened
         let a = d.path().join("a.jpg");
-        assert_eq!(names(&folder_sequence(&a, &cache, data.path())), ["b.jpg", "a.jpg"]);
+        assert_eq!(
+            names(&folder_sequence(&a, &cache, data.path())),
+            ["b.jpg", "a.jpg"]
+        );
         // but the one that was opened stays, in its place
         assert_eq!(names(&folder_sequence(&rejected, &cache, data.path())).len(), 3);
-        assert!(folder_sequence(&rejected, &cache, data.path()).iter().any(|i| i.path == rejected));
+        assert!(
+            folder_sequence(&rejected, &cache, data.path())
+                .iter()
+                .any(|i| i.path == rejected)
+        );
     }
 
     /// A look at real photos, for whoever runs it by hand: the folder in REVELA_REAL_PHOTOS is read, the
@@ -618,19 +869,34 @@ mod tests {
     #[test]
     #[ignore = "by hand, on the photos of whoever runs it"]
     fn real_photos() {
-        let (from, out) = (std::env::var("REVELA_REAL_PHOTOS").unwrap(), std::env::var("REVELA_REAL_OUT").unwrap());
+        let (from, out) = (
+            std::env::var("REVELA_REAL_PHOTOS").unwrap(),
+            std::env::var("REVELA_REAL_OUT").unwrap(),
+        );
         std::fs::create_dir_all(&out).unwrap();
         for entry in std::fs::read_dir(from).unwrap().flatten() {
             let path = entry.path();
-            let Some(kind) = revela_abrir::kind_of(&path) else { continue };
+            let Some(kind) = revela_abrir::kind_of(&path) else {
+                continue;
+            };
             let t = std::time::Instant::now();
             let taken = revela_abrir::capture_time(&path);
             let t_date = t.elapsed();
             let t = std::time::Instant::now();
             let thumb = revela_abrir::thumbnail(&path, THUMB_EDGE);
-            println!("REAL {:?} {:?} taken {:?} ({t_date:?}) thumbnail {:?} ({:?})", path.file_name().unwrap(), kind, taken, thumb.as_ref().map(|i| i.dimensions()), t.elapsed());
+            println!(
+                "REAL {:?} {:?} taken {:?} ({t_date:?}) thumbnail {:?} ({:?})",
+                path.file_name().unwrap(),
+                kind,
+                taken,
+                thumb.as_ref().map(|i| i.dimensions()),
+                t.elapsed()
+            );
             if let Some(img) = thumb {
-                img.save(Path::new(&out).join(format!("{}.png", path.file_name().unwrap().to_string_lossy()))).unwrap();
+                img.save(
+                    Path::new(&out).join(format!("{}.png", path.file_name().unwrap().to_string_lossy())),
+                )
+                .unwrap();
             }
         }
     }

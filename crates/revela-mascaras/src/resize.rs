@@ -13,7 +13,9 @@ fn weights(from: usize, to: usize, reach: f64, filter: impl Fn(f64) -> f64) -> W
             let centre = (i as f64 + 0.5) * scale;
             let first = (centre - reach * wide + 0.5).max(0.0) as usize;
             let end = ((centre + reach * wide + 0.5) as usize).min(from);
-            let raw: Vec<f64> = (first..end).map(|x| filter((x as f64 - centre + 0.5) / wide)).collect();
+            let raw: Vec<f64> = (first..end)
+                .map(|x| filter((x as f64 - centre + 0.5) / wide))
+                .collect();
             let sum: f64 = raw.iter().sum();
             (first, raw.into_iter().map(|w| w / sum).collect())
         })
@@ -40,7 +42,10 @@ const BITS: u32 = 22;
 pub fn squash(rgba: &[u8], width: usize, height: usize, side: usize) -> Vec<u8> {
     let fixed = |from| -> Vec<(usize, Vec<i32>)> {
         let whole = |w: f64| (w * f64::from(1u32 << BITS)).round() as i32;
-        weights(from, side, 2.0, bicubic).into_iter().map(|(first, w)| (first, w.into_iter().map(whole).collect())).collect()
+        weights(from, side, 2.0, bicubic)
+            .into_iter()
+            .map(|(first, w)| (first, w.into_iter().map(whole).collect()))
+            .collect()
     };
     let blend = |w: &[i32], px: &mut dyn Iterator<Item = u8>| {
         let sum: i32 = w.iter().zip(px).map(|(w, p)| w * i32::from(p)).sum();
@@ -58,7 +63,10 @@ pub fn squash(rgba: &[u8], width: usize, height: usize, side: usize) -> Vec<u8> 
     let mut out = Vec::with_capacity(side * side * 3);
     for (first, w) in &down {
         for x in 0..side * 3 {
-            out.push(blend(w, &mut rows[first * side * 3 + x..].iter().step_by(side * 3).copied()));
+            out.push(blend(
+                w,
+                &mut rows[first * side * 3 + x..].iter().step_by(side * 3).copied(),
+            ));
         }
     }
     out
@@ -67,11 +75,20 @@ pub fn squash(rgba: &[u8], width: usize, height: usize, side: usize) -> Vec<u8> 
 /// One plane of values from `from` to `to` (width, height), bilinear.
 pub fn plane(values: &[f32], from: (usize, usize), to: (usize, usize)) -> Vec<f32> {
     let triangle = |x: f64| (1.0 - x.abs()).max(0.0);
-    let blend = |w: &[f64], v: &mut dyn Iterator<Item = f32>| w.iter().zip(v).map(|(w, v)| w * f64::from(v)).sum::<f64>() as f32;
-    let (across, down) = (weights(from.0, to.0, 1.0, triangle), weights(from.1, to.1, 1.0, triangle));
+    let blend = |w: &[f64], v: &mut dyn Iterator<Item = f32>| {
+        w.iter().zip(v).map(|(w, v)| w * f64::from(v)).sum::<f64>() as f32
+    };
+    let (across, down) = (
+        weights(from.0, to.0, 1.0, triangle),
+        weights(from.1, to.1, 1.0, triangle),
+    );
     let mut rows = Vec::with_capacity(to.0 * from.1);
     for row in values.chunks_exact(from.0) {
-        rows.extend(across.iter().map(|(first, w)| blend(w, &mut row[*first..].iter().copied())));
+        rows.extend(
+            across
+                .iter()
+                .map(|(first, w)| blend(w, &mut row[*first..].iter().copied())),
+        );
     }
     let mut out = Vec::with_capacity(to.0 * to.1);
     for (first, w) in &down {

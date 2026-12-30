@@ -31,11 +31,20 @@ pub fn told(adapter: &Adapter) -> Option<(u64, u64)> {
     if instance.instance_api_version() < VULKAN_1_1 {
         return None;
     }
-    let mut budget = Budget { kind: BUDGET, next: std::ptr::null_mut(), may_hold: [0; 16], holds: [0; 16] };
+    let mut budget = Budget {
+        kind: BUDGET,
+        next: std::ptr::null_mut(),
+        may_hold: [0; 16],
+        holds: [0; 16],
+    };
     let mut heaps = Default::default();
     let ask = |heaps: &mut _| {
         // SAFETY: the instance is of a version that has this question, and `heaps` is the struct it fills.
-        unsafe { instance.raw_instance().get_physical_device_memory_properties2(card.raw_physical_device(), heaps) }
+        unsafe {
+            instance
+                .raw_instance()
+                .get_physical_device_memory_properties2(card.raw_physical_device(), heaps)
+        }
     };
     ask(&mut heaps);
     // SAFETY (of the question that follows): `budget` is laid out as the specification says, outlives the question,
@@ -43,7 +52,8 @@ pub fn told(adapter: &Adapter) -> Option<(u64, u64)> {
     heaps.p_next = (&raw mut budget).cast();
     ask(&mut heaps);
     let of = &heaps.memory_properties;
-    let own = (0..of.memory_heap_count as usize).filter(|i| of.memory_heaps[*i].flags.as_raw() & OF_THE_CARD != 0);
+    let own =
+        (0..of.memory_heap_count as usize).filter(|i| of.memory_heaps[*i].flags.as_raw() & OF_THE_CARD != 0);
     // the largest: some cards also have a small one the processor can write to
     let i = own.max_by_key(|i| of.memory_heaps[*i].size)?;
     (budget.may_hold[i] > 0).then(|| (budget.may_hold[i], budget.holds[i]))

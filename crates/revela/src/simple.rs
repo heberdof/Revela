@@ -29,14 +29,24 @@ struct Config {
 
 /// The mode the person left the program in: Pro when nothing was said, or the file is broken.
 pub fn load_mode(file: &Path) -> Mode {
-    match std::fs::read_to_string(file).ok().and_then(|t| toml::from_str::<Config>(&t).ok()) {
+    match std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| toml::from_str::<Config>(&t).ok())
+    {
         Some(Config { simple: true }) => Mode::Simple,
         _ => Mode::Pro,
     }
 }
 
 pub fn save_mode(file: &Path, mode: Mode) -> std::io::Result<()> {
-    library::write_whole(file, toml::to_string(&Config { simple: mode == Mode::Simple }).expect("a flag serialises").as_bytes())
+    library::write_whole(
+        file,
+        toml::to_string(&Config {
+            simple: mode == Mode::Simple,
+        })
+        .expect("a flag serialises")
+        .as_bytes(),
+    )
 }
 
 /// A look's picture, in logical pixels: our own design, big enough to judge a look, four of them in a
@@ -63,7 +73,12 @@ pub struct SimpleBar {
 
 /// So many side by side, and on another line what a large text leaves no room for.
 fn in_lines(most: u32, gap: u32) -> gtk::FlowBox {
-    gtk::FlowBox::builder().selection_mode(gtk::SelectionMode::None).column_spacing(gap).row_spacing(6).max_children_per_line(most).build()
+    gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .column_spacing(gap)
+        .row_spacing(6)
+        .max_children_per_line(most)
+        .build()
 }
 
 impl SimpleBar {
@@ -75,7 +90,10 @@ impl SimpleBar {
         let mut looks = Vec::new();
         let mut families = Vec::new();
         for (family, family_name) in revela_ajustes::FAMILIES {
-            let in_family: Vec<_> = revela_ajustes::looks().iter().filter(|l| l.family == family).collect();
+            let in_family: Vec<_> = revela_ajustes::looks()
+                .iter()
+                .filter(|l| l.family == family)
+                .collect();
             if in_family.is_empty() {
                 continue;
             }
@@ -120,8 +138,19 @@ impl SimpleBar {
         let names = in_lines(7, 2);
         names.set_halign(gtk::Align::Center);
         for (family, button) in families.iter() {
-            names.append(&gtk::FlowBoxChild::builder().child(button).focusable(false).build());
-            let (family, all, tray, stack, quiet) = (family.clone(), families.clone(), tray.clone(), family_stack.clone(), quiet.clone());
+            names.append(
+                &gtk::FlowBoxChild::builder()
+                    .child(button)
+                    .focusable(false)
+                    .build(),
+            );
+            let (family, all, tray, stack, quiet) = (
+                family.clone(),
+                families.clone(),
+                tray.clone(),
+                family_stack.clone(),
+                quiet.clone(),
+            );
             button.connect_toggled(move |b| {
                 if quiet.get() {
                     return;
@@ -176,7 +205,17 @@ impl SimpleBar {
         root.append(&names);
         root.append(&bottom);
         root.set_visible(false);
-        SimpleBar { root, intensity, bars, auto, tray, family_stack, families, looks, quiet }
+        SimpleBar {
+            root,
+            intensity,
+            bars,
+            auto,
+            tray,
+            family_stack,
+            families,
+            looks,
+            quiet,
+        }
     }
 
     /// Shows the look the edits have, without counting it as the person's choice.
@@ -199,7 +238,9 @@ impl SimpleBar {
 
     /// L: the focus to the open family, or to the first.
     pub fn focus(&self) {
-        let open = self.families.iter().find(|(f, _)| self.tray.is_visible() && self.family_stack.visible_child_name().as_deref() == Some(f.as_str()));
+        let open = self.families.iter().find(|(f, _)| {
+            self.tray.is_visible() && self.family_stack.visible_child_name().as_deref() == Some(f.as_str())
+        });
         if let Some((_, b)) = open.or(self.families.first()) {
             b.grab_focus();
         }
@@ -208,12 +249,22 @@ impl SimpleBar {
     /// What the person does with a click, for the proofs of the window.
     #[cfg(test)]
     pub fn open_family(&self, family: &str) {
-        self.families.iter().find(|(f, _)| f == family).expect("a family").1.set_active(true);
+        self.families
+            .iter()
+            .find(|(f, _)| f == family)
+            .expect("a family")
+            .1
+            .set_active(true);
     }
 
     #[cfg(test)]
     pub fn click_look(&self, id: &str) {
-        self.looks.iter().find(|(i, _, _)| i == id).expect("a look").1.set_active(true);
+        self.looks
+            .iter()
+            .find(|(i, _, _)| i == id)
+            .expect("a look")
+            .1
+            .set_active(true);
     }
 
     /// Whether the looks of a family are shown.

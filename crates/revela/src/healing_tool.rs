@@ -8,9 +8,11 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use gtk4 as gtk;
 use gtk::{gdk, glib, prelude::*};
-use revela_ajustes::{Correction, Edits, HEAL_SIZE_LEAST, HEAL_SIZE_MOST, HealMode, MAX_CORRECTIONS, dist_to_line};
+use gtk4 as gtk;
+use revela_ajustes::{
+    Correction, Edits, HEAL_SIZE_LEAST, HEAL_SIZE_MOST, HealMode, MAX_CORRECTIONS, dist_to_line,
+};
 
 use crate::i18n::gettext;
 use crate::masks_tool::{PhotoView, photo_view};
@@ -46,7 +48,12 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let c = Correction::default();
-        Settings { mode: c.mode, size: c.size, softness: c.softness, opacity: c.opacity }
+        Settings {
+            mode: c.mode,
+            size: c.size,
+            softness: c.softness,
+            opacity: c.opacity,
+        }
     }
 }
 
@@ -80,16 +87,28 @@ pub struct HealingTools {
 /// stroke and two and a half diameters over), to the right if that fits the photo, else to the left.
 pub fn fallback_source(points: &[[f32; 2]], size: f32, photo: (u32, u32)) -> [f32; 2] {
     let first = points.first().copied().unwrap_or([0.5, 0.5]);
-    let (lo, hi) = points.iter().fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p[0]), hi.max(p[0])));
+    let (lo, hi) = points
+        .iter()
+        .fold((f32::MAX, f32::MIN), |(lo, hi), p| (lo.min(p[0]), hi.max(p[0])));
     let by = (hi - lo).max(0.0) + FALLBACK_DIAMETERS * size * photo.0.max(photo.1) as f32 / photo.0 as f32;
     // measured from the line's far end on the side it goes to, so the copy does not start on the stroke
-    let x = if hi + by <= 1.0 { first[0] + (hi - first[0]) + by } else { first[0] - (first[0] - lo) - by };
+    let x = if hi + by <= 1.0 {
+        first[0] + (hi - first[0]) + by
+    } else {
+        first[0] - (first[0] - lo) - by
+    };
     [x.clamp(0.0, 1.0), first[1]]
 }
 
 /// True when the point `p` of the area is within `r` of the line of `points` (parts of the photo).
 fn near_line(view: &PhotoView, points: &[[f32; 2]], shift: [f32; 2], r: f64, p: (f64, f64)) -> bool {
-    let line: Vec<[f32; 2]> = points.iter().filter_map(|q| view.to_area([q[0] + shift[0], q[1] + shift[1]]).map(|(x, y)| [x as f32, y as f32])).collect();
+    let line: Vec<[f32; 2]> = points
+        .iter()
+        .filter_map(|q| {
+            view.to_area([q[0] + shift[0], q[1] + shift[1]])
+                .map(|(x, y)| [x as f32, y as f32])
+        })
+        .collect();
     !line.is_empty() && (dist_to_line([p.0 as f32, p.1 as f32], &line) as f64) <= r
 }
 
@@ -125,7 +144,12 @@ fn bar(
         // with none chosen the bar shows what the next correction is made with
         get: Box::new(move |e| match c1.get().and_then(|i| e.healing.get(i)) {
             Some(c) => get(c),
-            None => get(&Correction { size: s1.get().size, softness: s1.get().softness, opacity: s1.get().opacity, ..Default::default() }),
+            None => get(&Correction {
+                size: s1.get().size,
+                softness: s1.get().softness,
+                opacity: s1.get().opacity,
+                ..Default::default()
+            }),
         }),
         set: Box::new(move |e, v| {
             if let Some(c) = c2.get().and_then(|i| e.healing.get_mut(i)) {
@@ -161,7 +185,9 @@ pub fn build(
     let row = gtk::Box::new(gtk::Orientation::Horizontal, 4);
     row.set_homogeneous(true);
     let heal = gtk::ToggleButton::with_label(&gettext("Corrigir"));
-    heal.set_tooltip_text(Some(&gettext("Corrigir: a textura da origem com o tom e a luz da borda")));
+    heal.set_tooltip_text(Some(&gettext(
+        "Corrigir: a textura da origem com o tom e a luz da borda",
+    )));
     let copy = gtk::ToggleButton::with_label(&gettext("Clonar"));
     copy.set_tooltip_text(Some(&gettext("Clonar: uma cópia fiel da origem")));
     copy.set_group(Some(&heal));
@@ -171,17 +197,48 @@ pub fn build(
     body.append(&row);
 
     let bars = [
-        bar(&body, sliders, &chosen, &settings, &gettext("Tamanho"), (HEAL_SIZE_LEAST as f64, HEAL_SIZE_MOST as f64), (|c| c.size, |c, v| c.size = v), crate::percent),
-        bar(&body, sliders, &chosen, &settings, &gettext("Suavidade"), (0.0, 1.0), (|c| c.softness, |c, v| c.softness = v), crate::amount),
-        bar(&body, sliders, &chosen, &settings, &gettext("Opacidade"), (0.0, 1.0), (|c| c.opacity, |c, v| c.opacity = v), crate::amount),
+        bar(
+            &body,
+            sliders,
+            &chosen,
+            &settings,
+            &gettext("Tamanho"),
+            (HEAL_SIZE_LEAST as f64, HEAL_SIZE_MOST as f64),
+            (|c| c.size, |c, v| c.size = v),
+            crate::percent,
+        ),
+        bar(
+            &body,
+            sliders,
+            &chosen,
+            &settings,
+            &gettext("Suavidade"),
+            (0.0, 1.0),
+            (|c| c.softness, |c, v| c.softness = v),
+            crate::amount,
+        ),
+        bar(
+            &body,
+            sliders,
+            &chosen,
+            &settings,
+            &gettext("Opacidade"),
+            (0.0, 1.0),
+            (|c| c.opacity, |c, v| c.opacity = v),
+            crate::amount,
+        ),
     ];
-    bars[0].set_tooltip_text(Some(&gettext("O diâmetro da correção, em parte do lado maior da foto ([ e ] mudam)")));
+    bars[0].set_tooltip_text(Some(&gettext(
+        "O diâmetro da correção, em parte do lado maior da foto ([ e ] mudam)",
+    )));
     bars[1].set_tooltip_text(Some(&gettext("Quanto da borda cai aos poucos")));
 
     let outlines = crate::check_in_a_column(&gettext("Mostrar as correções"));
     outlines.set_active(true);
     outlines.add_css_class("controle");
-    outlines.set_tooltip_text(Some(&gettext("Mostra o contorno de cada correção e a sua origem sobre a foto")));
+    outlines.set_tooltip_text(Some(&gettext(
+        "Mostra o contorno de cada correção e a sua origem sobre a foto",
+    )));
     body.append(&outlines);
 
     let list = gtk::ListBox::new();
@@ -189,14 +246,45 @@ pub fn build(
     list.add_css_class("lista-mascaras");
     list.set_margin_top(6);
     list.update_property(&[gtk::accessible::Property::Label(&gettext("Correções da foto"))]);
-    let scroll = gtk::ScrolledWindow::builder().child(&list).max_content_height(LIST_HEIGHT).propagate_natural_height(true).hscrollbar_policy(gtk::PolicyType::Never).build();
+    let scroll = gtk::ScrolledWindow::builder()
+        .child(&list)
+        .max_content_height(LIST_HEIGHT)
+        .propagate_natural_height(true)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .build();
     body.append(&scroll);
     body.append(&crate::hint(&gettext("Clique no defeito ou arraste sobre ele: a origem se escolhe sozinha e pode ser arrastada. [ e ] mudam o tamanho, , e . também; Delete apaga a correção escolhida. Até 200 correções por foto.")));
 
-    let words = [gettext("Corretivo"), gettext("Corrigir"), gettext("Clonar"), gettext("Tamanho"), gettext("Suavidade"), gettext("Opacidade"), gettext("Mostrar as correções")];
-    crate::add_target(targets, &section, &gettext("Corretivo"), None, section.upcast_ref(), &words.join(" "));
+    let words = [
+        gettext("Corretivo"),
+        gettext("Corrigir"),
+        gettext("Clonar"),
+        gettext("Tamanho"),
+        gettext("Suavidade"),
+        gettext("Opacidade"),
+        gettext("Mostrar as correções"),
+    ];
+    crate::add_target(
+        targets,
+        &section,
+        &gettext("Corretivo"),
+        None,
+        section.upcast_ref(),
+        &words.join(" "),
+    );
 
-    HealingTools { section, selected: chosen, list, shown: RefCell::new(vec![]), modes: [heal, copy], bars, outlines, settings, frame, drag: RefCell::new(None) }
+    HealingTools {
+        section,
+        selected: chosen,
+        list,
+        shown: RefCell::new(vec![]),
+        modes: [heal, copy],
+        bars,
+        outlines,
+        settings,
+        frame,
+        drag: RefCell::new(None),
+    }
 }
 
 // ---- state the window reads ----
@@ -252,7 +340,11 @@ pub fn sync(ui: &Rc<Ui>) {
         Some(row) => t.list.select_row(Some(&row)),
         None => t.list.unselect_all(),
     }
-    let mode = t.selected.get().and_then(|i| e.healing.get(i)).map_or(t.settings.get().mode, |c| c.mode);
+    let mode = t
+        .selected
+        .get()
+        .and_then(|i| e.healing.get(i))
+        .map_or(t.settings.get().mode, |c| c.mode);
     t.modes[(mode == HealMode::Clone) as usize].set_active(true);
     ui.state.borrow_mut().quiet = false;
     t.frame.queue_draw();
@@ -285,7 +377,11 @@ fn rebuild(ui: &Rc<Ui>, e: &Edits) {
         });
     }
     // the scroller keeps the height it had when the list was shorter: ask for every row, up to the tallest height
-    if let Some(scroll) = t.list.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>() {
+    if let Some(scroll) = t
+        .list
+        .ancestor(gtk::ScrolledWindow::static_type())
+        .and_downcast::<gtk::ScrolledWindow>()
+    {
         scroll.set_min_content_height((e.healing.len() as i32 * ROW_HEIGHT).min(LIST_HEIGHT));
     }
 }
@@ -308,11 +404,14 @@ pub fn remove(ui: &Rc<Ui>, i: usize) {
         e.healing.remove(i);
     });
     let left = now(ui).healing.len();
-    ui.healing.selected.set(match ui.healing.selected.get() {
-        Some(s) if s == i => None,
-        Some(s) if s > i => Some(s - 1),
-        other => other,
-    }.filter(|&s| s < left));
+    ui.healing.selected.set(
+        match ui.healing.selected.get() {
+            Some(s) if s == i => None,
+            Some(s) if s > i => Some(s - 1),
+            other => other,
+        }
+        .filter(|&s| s < left),
+    );
     crate::set_sliders(ui);
     crate::request(ui);
 }
@@ -510,7 +609,21 @@ fn press_at(ui: &Rc<Ui>, view: &PhotoView, (x, y): (f64, f64), at: [f32; 2]) {
             }
         }
         // a press on a correction chooses it (the last drawn is on top)
-        let hit = e.healing.iter().enumerate().rev().find(|(_, c)| near_line(view, &c.points, [0.0, 0.0], area_radius(view, c.size, &e.crop).max(HANDLE), (x, y))).map(|(i, _)| i);
+        let hit = e
+            .healing
+            .iter()
+            .enumerate()
+            .rev()
+            .find(|(_, c)| {
+                near_line(
+                    view,
+                    &c.points,
+                    [0.0, 0.0],
+                    area_radius(view, c.size, &e.crop).max(HANDLE),
+                    (x, y),
+                )
+            })
+            .map(|(i, _)| i);
         if let Some(i) = hit {
             ui.healing.selected.set(Some(i));
             crate::set_sliders(ui);
@@ -523,13 +636,17 @@ fn press_at(ui: &Rc<Ui>, view: &PhotoView, (x, y): (f64, f64), at: [f32; 2]) {
 }
 
 fn update(ui: &Rc<Ui>, (x0, y0): (f64, f64), dx: f64, dy: f64) {
-    let Some(drag) = ui.healing.drag.borrow().clone() else { return };
+    let Some(drag) = ui.healing.drag.borrow().clone() else {
+        return;
+    };
     let Some(view) = view_of(ui) else { return };
     let (x, y) = (x0 + dx, y0 + dy);
     let Some(at) = view.to_photo(x, y) else { return };
     match drag {
         Drag::Source(off) => {
-            let Some(i) = ui.healing.selected.get() else { return };
+            let Some(i) = ui.healing.selected.get() else {
+                return;
+            };
             let mut e = now(ui);
             let Some(c) = e.healing.get_mut(i) else { return };
             c.source = [(at[0] + off[0]).clamp(0.0, 1.0), (at[1] + off[1]).clamp(0.0, 1.0)];
@@ -538,7 +655,9 @@ fn update(ui: &Rc<Ui>, (x0, y0): (f64, f64), dx: f64, dy: f64) {
         }
         Drag::Stroke(mut points) => {
             // a point only when the pointer has gone a little way: a stroke of every twitch is a long file
-            let Some((lx, ly)) = points.last().and_then(|&p| view.to_area(p)) else { return };
+            let Some((lx, ly)) = points.last().and_then(|&p| view.to_area(p)) else {
+                return;
+            };
             if (lx - x).hypot(ly - y) < POINT_EVERY || points.len() >= MOST_POINTS {
                 return;
             }
@@ -550,7 +669,9 @@ fn update(ui: &Rc<Ui>, (x0, y0): (f64, f64), dx: f64, dy: f64) {
 }
 
 fn end(ui: &Rc<Ui>) {
-    let Some(drag) = ui.healing.drag.borrow_mut().take() else { return };
+    let Some(drag) = ui.healing.drag.borrow_mut().take() else {
+        return;
+    };
     match drag {
         Drag::Source(_) => {
             crate::settle(ui);
@@ -575,11 +696,25 @@ pub fn add(ui: &Rc<Ui>, points: Vec<[f32; 2]>) {
         return;
     }
     // shortcut: waits on the render thread (a develop at most), as the colour picker does.
-    let found = ui.state.borrow().worker.heal_source(points.clone(), s.size).recv().ok().flatten();
+    let found = ui
+        .state
+        .borrow()
+        .worker
+        .heal_source(points.clone(), s.size)
+        .recv()
+        .ok()
+        .flatten();
     let source = found.unwrap_or_else(|| fallback_source(&points, s.size, photo));
     let mut at = None;
     commit(ui, |e| {
-        e.healing.push(Correction { mode: s.mode, points, source, size: s.size, softness: s.softness, opacity: s.opacity });
+        e.healing.push(Correction {
+            mode: s.mode,
+            points,
+            source,
+            size: s.size,
+            softness: s.softness,
+            opacity: s.opacity,
+        });
         at = Some(e.healing.len() - 1);
     });
     ui.healing.selected.set(at);
@@ -590,7 +725,9 @@ pub fn add(ui: &Rc<Ui>, points: Vec<[f32; 2]>) {
 #[cfg(test)]
 /// The chosen correction's source moved to `to` (a point of the photo): one step. For the proofs and the keys.
 pub fn move_source(ui: &Rc<Ui>, to: [f32; 2]) {
-    let Some(i) = ui.healing.selected.get() else { return };
+    let Some(i) = ui.healing.selected.get() else {
+        return;
+    };
     commit(ui, |e| {
         if let Some(c) = e.healing.get_mut(i) {
             c.source = to;
@@ -627,7 +764,10 @@ fn outline(cr: &gtk::cairo::Context, line: &[(f64, f64)], r: f64) {
     let n = pts.len();
     let normals: Vec<(f64, f64)> = (0..n)
         .map(|i| {
-            let (a, b) = (dir(pts[i.saturating_sub(1)], pts[i]), dir(pts[i], pts[(i + 1).min(n - 1)]));
+            let (a, b) = (
+                dir(pts[i.saturating_sub(1)], pts[i]),
+                dir(pts[i], pts[(i + 1).min(n - 1)]),
+            );
             let s = (a.0 + b.0, a.1 + b.1);
             let l = s.0.hypot(s.1).max(1e-9);
             (-s.1 / l, s.0 / l)
@@ -637,22 +777,43 @@ fn outline(cr: &gtk::cairo::Context, line: &[(f64, f64)], r: f64) {
     cr.new_sub_path();
     for (i, p) in pts.iter().enumerate() {
         let (x, y) = (p.0 + normals[i].0 * r, p.1 + normals[i].1 * r);
-        if i == 0 { cr.move_to(x, y) } else { cr.line_to(x, y) }
+        if i == 0 {
+            cr.move_to(x, y)
+        } else {
+            cr.line_to(x, y)
+        }
     }
     let end = last.1.atan2(last.0);
-    cr.arc_negative(pts[n - 1].0, pts[n - 1].1, r, end + std::f64::consts::FRAC_PI_2, end - std::f64::consts::FRAC_PI_2);
+    cr.arc_negative(
+        pts[n - 1].0,
+        pts[n - 1].1,
+        r,
+        end + std::f64::consts::FRAC_PI_2,
+        end - std::f64::consts::FRAC_PI_2,
+    );
     for (i, p) in pts.iter().enumerate().rev() {
         cr.line_to(p.0 - normals[i].0 * r, p.1 - normals[i].1 * r);
     }
     let start = first.1.atan2(first.0);
-    cr.arc_negative(pts[0].0, pts[0].1, r, start - std::f64::consts::FRAC_PI_2, start - 3.0 * std::f64::consts::FRAC_PI_2);
+    cr.arc_negative(
+        pts[0].0,
+        pts[0].1,
+        r,
+        start - std::f64::consts::FRAC_PI_2,
+        start - 3.0 * std::f64::consts::FRAC_PI_2,
+    );
     cr.close_path();
 }
 
 fn draw(ui: &Rc<Ui>, cr: &gtk::cairo::Context) {
     let Some(view) = view_of(ui) else { return };
     let e = now(ui);
-    let area = |points: &[[f32; 2]], shift: [f32; 2]| -> Vec<(f64, f64)> { points.iter().filter_map(|p| view.to_area([p[0] + shift[0], p[1] + shift[1]])).collect() };
+    let area = |points: &[[f32; 2]], shift: [f32; 2]| -> Vec<(f64, f64)> {
+        points
+            .iter()
+            .filter_map(|p| view.to_area([p[0] + shift[0], p[1] + shift[1]]))
+            .collect()
+    };
     cr.set_line_width(1.0);
     if ui.healing.outlines.is_active() {
         for (i, c) in e.healing.iter().enumerate() {
@@ -729,6 +890,9 @@ mod tests {
     fn the_settings_start_as_a_correction_does() {
         let c = Correction::default();
         let s = Settings::default();
-        assert_eq!((s.mode, s.size, s.softness, s.opacity), (c.mode, c.size, c.softness, c.opacity));
+        assert_eq!(
+            (s.mode, s.size, s.softness, s.opacity),
+            (c.mode, c.size, c.softness, c.opacity)
+        );
     }
 }

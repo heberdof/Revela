@@ -70,7 +70,10 @@ struct Config {
 /// What the person left the frame at, and the waveform's view they last used: the histogram and Light
 /// when nothing was said, or the file is broken.
 pub fn load_mode(file: &Path) -> (Mode, Mode) {
-    let Some(Config { wave, rgb }) = std::fs::read_to_string(file).ok().and_then(|t| toml::from_str::<Config>(&t).ok()) else {
+    let Some(Config { wave, rgb }) = std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| toml::from_str::<Config>(&t).ok())
+    else {
         return (Mode::Histogram, Mode::Light);
     };
     let view = if rgb { Mode::Rgb } else { Mode::Light };
@@ -79,8 +82,18 @@ pub fn load_mode(file: &Path) -> (Mode, Mode) {
 
 /// `last_wave` is the waveform's view to keep when the frame is on the histogram.
 fn save_mode(file: &Path, mode: Mode, last_wave: Mode) -> std::io::Result<()> {
-    let config = Config { wave: mode != Mode::Histogram, rgb: if mode == Mode::Histogram { last_wave == Mode::Rgb } else { mode == Mode::Rgb } };
-    library::write_whole(file, toml::to_string(&config).expect("two flags serialise").as_bytes())
+    let config = Config {
+        wave: mode != Mode::Histogram,
+        rgb: if mode == Mode::Histogram {
+            last_wave == Mode::Rgb
+        } else {
+            mode == Mode::Rgb
+        },
+    };
+    library::write_whole(
+        file,
+        toml::to_string(&config).expect("two flags serialise").as_bytes(),
+    )
 }
 
 /// The picture of a waveform, `w` x `h` pixels of premultiplied ARGB32 (cairo's own order in memory).
@@ -120,7 +133,10 @@ pub fn raster(wave: &Waveform, rgb: bool, w: usize, h: usize, colours: [[f64; 3]
         let band = (0..n).rev().find(|&i| x >= i * w / n).unwrap_or(0);
         let colour = colours[planes[band]];
         let alpha = (s / top).sqrt().min(1.0) as f64 * 0.9;
-        let px = (((alpha * 255.0).round() as u32) << 24) | (0..3).fold(0u32, |acc, c| (acc << 8) | (colour[c] * alpha * 255.0).round() as u32);
+        let px = (((alpha * 255.0).round() as u32) << 24)
+            | (0..3).fold(0u32, |acc, c| {
+                (acc << 8) | (colour[c] * alpha * 255.0).round() as u32
+            });
         out[at * 4..at * 4 + 4].copy_from_slice(&px.to_ne_bytes());
     }
     out
@@ -154,7 +170,13 @@ pub struct Scopes {
 impl Scopes {
     /// `file` is where the frame's last choice is kept.
     pub fn new(file: PathBuf) -> Rc<Scopes> {
-        let data = Rc::new(Data { levels: RefCell::new(vec![]), wave: RefCell::new(Waveform::default()), mode: Cell::new(Mode::Histogram), clipped: Cell::new(Clipped::default()), on: Cell::new(Clip::default()) });
+        let data = Rc::new(Data {
+            levels: RefCell::new(vec![]),
+            wave: RefCell::new(Waveform::default()),
+            mode: Cell::new(Mode::Histogram),
+            clipped: Cell::new(Clipped::default()),
+            on: Cell::new(Clip::default()),
+        });
         let area = gtk::DrawingArea::builder().content_height(110).build();
         area.add_css_class("grafico");
         let d = data.clone();
@@ -166,13 +188,41 @@ impl Scopes {
         root.set_child(Some(&area));
         // the two triangles, on the top corners
         let triangles = [true, false].map(|left| {
-            let t = gtk::DrawingArea::builder().content_width(TRIANGLE).content_height(TRIANGLE).halign(if left { gtk::Align::Start } else { gtk::Align::End }).valign(gtk::Align::Start).build();
+            let t = gtk::DrawingArea::builder()
+                .content_width(TRIANGLE)
+                .content_height(TRIANGLE)
+                .halign(if left { gtk::Align::Start } else { gtk::Align::End })
+                .valign(gtk::Align::Start)
+                .build();
             t.set_cursor_from_name(Some("pointer"));
-            let name = if left { gettext("Aviso dos pretos") } else { gettext("Aviso dos brancos") };
+            let name = if left {
+                gettext("Aviso dos pretos")
+            } else {
+                gettext("Aviso dos brancos")
+            };
             t.set_tooltip_text(Some(&name));
             t.update_property(&[gtk::accessible::Property::Label(&name)]);
             let d = data.clone();
-            t.set_draw_func(move |t, cr, w, h| draw_triangle(&t.color(), cr, (w as f64, h as f64), left, (if left { d.clipped.get().blacks > 0 } else { d.clipped.get().whites > 0 }, if left { d.on.get().blacks } else { d.on.get().whites })));
+            t.set_draw_func(move |t, cr, w, h| {
+                draw_triangle(
+                    &t.color(),
+                    cr,
+                    (w as f64, h as f64),
+                    left,
+                    (
+                        if left {
+                            d.clipped.get().blacks > 0
+                        } else {
+                            d.clipped.get().whites > 0
+                        },
+                        if left {
+                            d.on.get().blacks
+                        } else {
+                            d.on.get().whites
+                        },
+                    ),
+                )
+            });
             root.add_overlay(&t);
             t
         });
@@ -191,7 +241,18 @@ impl Scopes {
         selector.append(&rgb);
         selector.set_visible(false);
         root.add_overlay(&selector);
-        let s = Rc::new(Scopes { root, area, data, triangles, selector, views: [light, rgb], last_wave: Cell::new(Mode::Light), file: file.clone(), on_clip: RefCell::new(None), quiet: Cell::new(false) });
+        let s = Rc::new(Scopes {
+            root,
+            area,
+            data,
+            triangles,
+            selector,
+            views: [light, rgb],
+            last_wave: Cell::new(Mode::Light),
+            file: file.clone(),
+            on_clip: RefCell::new(None),
+            quiet: Cell::new(false),
+        });
         for (i, left) in [true, false].into_iter().enumerate() {
             let click = gtk::GestureClick::new();
             let weak = Rc::downgrade(&s);
@@ -243,14 +304,21 @@ impl Scopes {
     /// A click on a triangle: that half on, or off (`blacks` is the left one).
     pub fn flip(&self, blacks: bool) {
         let mut on = self.data.on.get();
-        if blacks { on.blacks = !on.blacks } else { on.whites = !on.whites }
+        if blacks {
+            on.blacks = !on.blacks
+        } else {
+            on.whites = !on.whites
+        }
         self.set_clip(on);
     }
 
     /// J: both halves on, or off when any is on.
     pub fn toggle_clip(&self) {
         let on = !self.clip().any();
-        self.set_clip(Clip { blacks: on, whites: on });
+        self.set_clip(Clip {
+            blacks: on,
+            whites: on,
+        });
     }
 
     #[cfg(test)]
@@ -266,7 +334,11 @@ impl Scopes {
 
     /// W: the waveform in its last view, or the histogram.
     pub fn toggle_wave(&self) {
-        self.set_mode(if self.mode() == Mode::Histogram { self.last_wave.get() } else { Mode::Histogram });
+        self.set_mode(if self.mode() == Mode::Histogram {
+            self.last_wave.get()
+        } else {
+            Mode::Histogram
+        });
     }
 
     pub fn set_mode(&self, mode: Mode) {
@@ -285,8 +357,13 @@ impl Scopes {
         self.views[usize::from(self.last_wave.get() == Mode::Rgb)].set_active(true);
         self.quiet.set(false);
         self.selector.set_visible(mode != Mode::Histogram);
-        let name = if mode == Mode::Histogram { gettext("Histograma") } else { gettext("Forma de onda") };
-        self.area.update_property(&[gtk::accessible::Property::Label(&name)]);
+        let name = if mode == Mode::Histogram {
+            gettext("Histograma")
+        } else {
+            gettext("Forma de onda")
+        };
+        self.area
+            .update_property(&[gtk::accessible::Property::Label(&name)]);
         self.area.queue_draw();
     }
 
@@ -300,7 +377,6 @@ impl Scopes {
             t.queue_draw();
         }
     }
-
 }
 
 /// The side of a triangle, in logical pixels: our own design, big enough to hit and small enough to stay
@@ -309,20 +385,34 @@ const TRIANGLE: i32 = 16;
 
 /// A right triangle in a top corner (`left` or right). Hollow when the picture has nothing at that end,
 /// filled with the colour of the warning when it has; a ring around it when the warning is on.
-fn draw_triangle(text: &gtk::gdk::RGBA, cr: &gtk::cairo::Context, (w, h): (f64, f64), left: bool, (lit, on): (bool, bool)) {
+fn draw_triangle(
+    text: &gtk::gdk::RGBA,
+    cr: &gtk::cairo::Context,
+    (w, h): (f64, f64),
+    left: bool,
+    (lit, on): (bool, bool),
+) {
     let (x0, x1) = if left { (0.5, w - 0.5) } else { (w - 0.5, 0.5) };
     cr.move_to(x0, 0.5);
     cr.line_to(x1, 0.5);
     cr.line_to(x0, h - 0.5);
     cr.close_path();
     let mark = if left { BLACK_MARK } else { WHITE_MARK };
-    let (r, g, b) = (f64::from(mark[0]) / 255.0, f64::from(mark[1]) / 255.0, f64::from(mark[2]) / 255.0);
+    let (r, g, b) = (
+        f64::from(mark[0]) / 255.0,
+        f64::from(mark[1]) / 255.0,
+        f64::from(mark[2]) / 255.0,
+    );
     if lit {
         cr.set_source_rgba(r, g, b, 0.9);
         let _ = cr.fill_preserve();
     }
     cr.set_line_width(if on { 2.0 } else { 1.0 });
-    let (tr, tg, tb) = (f64::from(text.red()), f64::from(text.green()), f64::from(text.blue()));
+    let (tr, tg, tb) = (
+        f64::from(text.red()),
+        f64::from(text.green()),
+        f64::from(text.blue()),
+    );
     cr.set_source_rgba(tr, tg, tb, if on { 0.9 } else { 0.35 });
     let _ = cr.stroke();
 }
@@ -346,8 +436,16 @@ fn draw_histogram(text: &gtk::gdk::RGBA, cr: &gtk::cairo::Context, w: f64, h: f6
     // On a dark card light adds up: where the three channels overlap the histogram turns white. On a
     // light card the channels lie over each other as ink (our own design).
     let dark_card = f64::from(text.red() + text.green() + text.blue()) / 3.0 > 0.5;
-    cr.set_operator(if dark_card { gtk::cairo::Operator::Add } else { gtk::cairo::Operator::Multiply });
-    let colours = if dark_card { [(0.95, 0.30, 0.30), (0.35, 0.85, 0.40), (0.40, 0.55, 1.0)] } else { [(1.0, 0.45, 0.45), (0.45, 0.85, 0.50), (0.45, 0.60, 1.0)] };
+    cr.set_operator(if dark_card {
+        gtk::cairo::Operator::Add
+    } else {
+        gtk::cairo::Operator::Multiply
+    });
+    let colours = if dark_card {
+        [(0.95, 0.30, 0.30), (0.35, 0.85, 0.40), (0.40, 0.55, 1.0)]
+    } else {
+        [(1.0, 0.45, 0.45), (0.45, 0.85, 0.50), (0.45, 0.60, 1.0)]
+    };
     for (c, (r, g, b)) in colours.into_iter().enumerate() {
         cr.set_source_rgba(r, g, b, 0.75);
         cr.move_to(0.0, h);
@@ -364,8 +462,19 @@ fn draw_histogram(text: &gtk::gdk::RGBA, cr: &gtk::cairo::Context, w: f64, h: f6
 /// The waveform: thin lines at 0, 25, 50, 75 and 100% in the grid's own hand, then the trace. The
 /// luminance is drawn in the colour of the text (white on a dark card, ink on a light one); the channels in
 /// red, green and blue.
-fn draw_waveform(text: &gtk::gdk::RGBA, cr: &gtk::cairo::Context, w: i32, h: i32, wave: &Waveform, rgb: bool) {
-    let (tr, tg, tb) = (f64::from(text.red()), f64::from(text.green()), f64::from(text.blue()));
+fn draw_waveform(
+    text: &gtk::gdk::RGBA,
+    cr: &gtk::cairo::Context,
+    w: i32,
+    h: i32,
+    wave: &Waveform,
+    rgb: bool,
+) {
+    let (tr, tg, tb) = (
+        f64::from(text.red()),
+        f64::from(text.green()),
+        f64::from(text.blue()),
+    );
     cr.set_line_width(1.0);
     cr.set_source_rgba(tr, tg, tb, 0.12);
     for k in 0..=4 {
@@ -378,10 +487,22 @@ fn draw_waveform(text: &gtk::gdk::RGBA, cr: &gtk::cairo::Context, w: i32, h: i32
         return;
     }
     let dark_card = (tr + tg + tb) / 3.0 > 0.5;
-    let channels = if dark_card { [[0.95, 0.30, 0.30], [0.35, 0.85, 0.40], [0.40, 0.55, 1.0]] } else { [[0.86, 0.22, 0.22], [0.16, 0.62, 0.28], [0.25, 0.45, 0.95]] };
-    let pixels = raster(wave, rgb, w as usize, h as usize, [channels[0], channels[1], channels[2], [tr, tg, tb]]);
+    let channels = if dark_card {
+        [[0.95, 0.30, 0.30], [0.35, 0.85, 0.40], [0.40, 0.55, 1.0]]
+    } else {
+        [[0.86, 0.22, 0.22], [0.16, 0.62, 0.28], [0.25, 0.45, 0.95]]
+    };
+    let pixels = raster(
+        wave,
+        rgb,
+        w as usize,
+        h as usize,
+        [channels[0], channels[1], channels[2], [tr, tg, tb]],
+    );
     let stride = w as usize * 4;
-    if let Ok(surface) = gtk::cairo::ImageSurface::create_for_data(pixels, gtk::cairo::Format::ARgb32, w, h, stride as i32) {
+    if let Ok(surface) =
+        gtk::cairo::ImageSurface::create_for_data(pixels, gtk::cairo::Format::ARgb32, w, h, stride as i32)
+    {
         let _ = cr.set_source_surface(&surface, 0.0, 0.0);
         let _ = cr.paint();
     }
@@ -394,18 +515,36 @@ mod tests {
     #[test]
     fn the_warning_paints_the_blown_red_and_the_crushed_blue_and_nothing_else() {
         // black, white, a channel at 255, a mid grey, a pixel at 1 (not crushed), a pixel with alpha kept
-        let px = [0, 0, 0, 255, 255, 255, 255, 255, 0, 255, 0, 255, 128, 128, 128, 255, 1, 0, 0, 255, 0, 0, 0, 77];
-        let both = mark_clipping(&px, Clip { blacks: true, whites: true });
+        let px = [
+            0, 0, 0, 255, 255, 255, 255, 255, 0, 255, 0, 255, 128, 128, 128, 255, 1, 0, 0, 255, 0, 0, 0, 77,
+        ];
+        let both = mark_clipping(
+            &px,
+            Clip {
+                blacks: true,
+                whites: true,
+            },
+        );
         assert_eq!(&both[0..4], &[0, 80, 255, 255]);
         assert_eq!(&both[4..8], &[255, 0, 0, 255]);
         assert_eq!(&both[8..12], &[255, 0, 0, 255], "one channel at 255 is enough");
         assert_eq!(&both[12..16], &px[12..16]);
         assert_eq!(&both[16..20], &px[16..20], "1 is not 0");
         assert_eq!(&both[20..24], &[0, 80, 255, 77], "the alpha stays");
-        let whites = mark_clipping(&px, Clip { blacks: false, whites: true });
+        let whites = mark_clipping(
+            &px,
+            Clip {
+                blacks: false,
+                whites: true,
+            },
+        );
         assert_eq!(&whites[0..4], &px[0..4], "the crushed half is off");
         assert_eq!(&whites[4..8], &[255, 0, 0, 255]);
-        assert_eq!(mark_clipping(&px, Clip::default()), px, "both off changes nothing");
+        assert_eq!(
+            mark_clipping(&px, Clip::default()),
+            px,
+            "both off changes nothing"
+        );
     }
 
     #[test]
@@ -416,17 +555,39 @@ mod tests {
         let (w, h) = (30, 26);
         let rgb = raster(&wave, true, w, h, colours);
         let alpha = |p: &[u8], x: usize, y: usize| p[(y * w + x) * 4 + 3];
-        let pixel = |p: &[u8], x: usize, y: usize| u32::from_ne_bytes(p[(y * w + x) * 4..(y * w + x) * 4 + 4].try_into().unwrap());
-        assert!((0..10).any(|x| alpha(&rgb, x, 0) > 0), "red at the top of its third");
-        assert!((10..20).all(|x| alpha(&rgb, x, 0) == 0) && (20..30).all(|x| alpha(&rgb, x, 0) == 0), "nothing at the top of the others");
-        assert!((10..20).any(|x| alpha(&rgb, x, h - 1) > 0) && (20..30).any(|x| alpha(&rgb, x, h - 1) > 0), "green and blue at the bottom");
+        let pixel = |p: &[u8], x: usize, y: usize| {
+            u32::from_ne_bytes(p[(y * w + x) * 4..(y * w + x) * 4 + 4].try_into().unwrap())
+        };
+        assert!(
+            (0..10).any(|x| alpha(&rgb, x, 0) > 0),
+            "red at the top of its third"
+        );
+        assert!(
+            (10..20).all(|x| alpha(&rgb, x, 0) == 0) && (20..30).all(|x| alpha(&rgb, x, 0) == 0),
+            "nothing at the top of the others"
+        );
+        assert!(
+            (10..20).any(|x| alpha(&rgb, x, h - 1) > 0) && (20..30).any(|x| alpha(&rgb, x, h - 1) > 0),
+            "green and blue at the bottom"
+        );
         let top = (0..10).map(|x| pixel(&rgb, x, 0)).find(|&p| p >> 24 > 0).unwrap();
-        assert!((top >> 16) & 255 > 0 && (top >> 8) & 255 == 0 && top & 255 == 0, "the red third is red, premultiplied");
+        assert!(
+            (top >> 16) & 255 > 0 && (top >> 8) & 255 == 0 && top & 255 == 0,
+            "the red third is red, premultiplied"
+        );
         let light = raster(&wave, false, w, h, colours);
         let row = (255 - 54) * (h - 1) / 255;
-        assert!((0..w).all(|x| alpha(&light, x, row) > 0), "the luminance spans the whole width, at 54, with no gaps");
+        assert!(
+            (0..w).all(|x| alpha(&light, x, row) > 0),
+            "the luminance spans the whole width, at 54, with no gaps"
+        );
         assert!((0..w).all(|x| alpha(&light, x, 0) == 0));
-        assert!(raster(&Waveform::default(), false, w, h, colours).iter().all(|&b| b == 0), "no picture, no trace");
+        assert!(
+            raster(&Waveform::default(), false, w, h, colours)
+                .iter()
+                .all(|&b| b == 0),
+            "no picture, no trace"
+        );
     }
 
     #[test]

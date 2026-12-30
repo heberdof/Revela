@@ -34,7 +34,8 @@ fn koema_dir() -> PathBuf {
 
 /// Whether the desktop prefers the dark look, for where there is no KoemaOS to say.
 fn desktop_is_dark() -> bool {
-    gtk::Settings::default().is_some_and(|s| s.gtk_interface_color_scheme() == gtk::InterfaceColorScheme::Dark)
+    gtk::Settings::default()
+        .is_some_and(|s| s.gtk_interface_color_scheme() == gtk::InterfaceColorScheme::Dark)
 }
 
 /// The look the settings ask for now (the desktop's light and dark where there are none).
@@ -44,9 +45,15 @@ pub fn current_look() -> Look {
 
 /// Loads the sheet on the display and follows the settings from here on. Once, at start-up.
 pub fn start() {
-    let Some(display) = gtk::gdk::Display::default() else { return };
+    let Some(display) = gtk::gdk::Display::default() else {
+        return;
+    };
     let provider = gtk::CssProvider::new();
-    gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    gtk::style_context_add_provider_for_display(
+        &display,
+        &provider,
+        gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
+    );
     PROVIDER.set(Some(provider));
     apply(&current_look());
     if let Some(settings) = gtk::Settings::default() {
@@ -60,7 +67,9 @@ pub fn start() {
         settings.connect_gtk_interface_color_scheme_notify(move |_| changed());
         settings.connect_gtk_xft_dpi_notify(move |_| changed());
     }
-    if let Ok(monitor) = gio::File::for_path(koema_dir()).monitor_directory(gio::FileMonitorFlags::NONE, None::<&gio::Cancellable>) {
+    if let Ok(monitor) = gio::File::for_path(koema_dir())
+        .monitor_directory(gio::FileMonitorFlags::NONE, None::<&gio::Cancellable>)
+    {
         monitor.connect_changed(|_, _, _, _| apply(&current_look()));
         // lives as long as the program
         std::mem::forget(monitor);
@@ -102,7 +111,11 @@ fn apply(look: &Look) {
         }
     }
     if let Some(settings) = gtk::Settings::default() {
-        let scheme = if look.dark { gtk::InterfaceColorScheme::Dark } else { gtk::InterfaceColorScheme::Light };
+        let scheme = if look.dark {
+            gtk::InterfaceColorScheme::Dark
+        } else {
+            gtk::InterfaceColorScheme::Light
+        };
         // setting it again, even to the same value, tells whoever follows it, who applies the look
         // again: only a change is set
         if settings.gtk_interface_color_scheme() != scheme {
@@ -127,7 +140,11 @@ const NORMAL_DPI: f64 = 96.0 * 1024.0;
 /// How many times larger than usual the desktop asks the text to be. Nothing said is the usual size; the limits
 /// are those of GNOME's own `text-scaling-factor`.
 fn scale_of(dpi: i32) -> f64 {
-    if dpi <= 0 { 1.0 } else { (f64::from(dpi) / NORMAL_DPI).clamp(0.5, 3.0) }
+    if dpi <= 0 {
+        1.0
+    } else {
+        (f64::from(dpi) / NORMAL_DPI).clamp(0.5, 3.0)
+    }
 }
 
 /// The classes of the look on a window (a dialog too, when it is made).
@@ -144,13 +161,20 @@ pub fn dress(window: &impl IsA<gtk::Widget>) {
 /// The buttons of the window as the system lays them out, without the program's icon: the name of the
 /// program is in the bar already.
 pub fn window_buttons() -> Option<String> {
-    gtk::Settings::default().and_then(|s| s.gtk_decoration_layout()).map(|l| without_icon(&l))
+    gtk::Settings::default()
+        .and_then(|s| s.gtk_decoration_layout())
+        .map(|l| without_icon(&l))
 }
 
 fn without_icon(layout: &str) -> String {
     layout
         .split(':')
-        .map(|side| side.split(',').filter(|b| b.trim() != "icon").collect::<Vec<_>>().join(","))
+        .map(|side| {
+            side.split(',')
+                .filter(|b| b.trim() != "icon")
+                .collect::<Vec<_>>()
+                .join(",")
+        })
         .collect::<Vec<_>>()
         .join(":")
 }
@@ -161,7 +185,10 @@ mod tests {
 
     #[test]
     fn the_icon_leaves_the_layout_and_the_buttons_stay_where_they_are() {
-        assert_eq!(without_icon("icon:minimize,maximize,close"), ":minimize,maximize,close");
+        assert_eq!(
+            without_icon("icon:minimize,maximize,close"),
+            ":minimize,maximize,close"
+        );
         assert_eq!(without_icon("close,icon:"), "close:");
         assert_eq!(without_icon("menu:close"), "menu:close");
     }

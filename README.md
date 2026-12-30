@@ -107,7 +107,7 @@ Dê um duplo clique numa barra para ela voltar ao padrão.
   makepkg -si
   ```
 
-- **Outras distribuições:** baixe o AppImage ou o Flatpak na [página de versões](../../releases). Os dois precisam de uma placa de vídeo com Vulkan.
+- **Outras distribuições:** baixe o AppImage ou o Flatpak na [página de versões](../../releases). Os dois precisam de um driver Vulkan: com placa de vídeo, o Revela é rápido; sem ela, ele usa o processador, fica mais lento e a máscara Assunto não funciona.
   - **AppImage:** confira a soma (`sha256sum -c Revela-<versão>-x86_64.AppImage.sha256`), dê permissão de execução (`chmod +x Revela-<versão>-x86_64.AppImage`) e abra. Ele pede a biblioteca C 2.39 ou mais nova (Ubuntu 24.04, Debian 13, Fedora 40 ou mais novos).
   - **Flatpak:** `flatpak install --user Revela-<versão>-x86_64.flatpak`. O Flatpak busca no Flathub o GNOME 51, sobre o qual ele roda.
 - **Montar os pacotes:** o AppImage com `scripts/appimage.sh` (que no fim lê nele, com `scripts/names.py`, os nomes que um leitor de tela ouve nos menus: se falhar, não publique) e o Flatpak com a receita `flatpak/org.koema.Revela.yml`.
@@ -249,7 +249,7 @@ Double-click a slider to put it back to its default.
   makepkg -si
   ```
 
-- **Other distributions:** download the AppImage or the Flatpak from the [releases page](../../releases). Both need a graphics card with Vulkan.
+- **Other distributions:** download the AppImage or the Flatpak from the [releases page](../../releases). Both need a Vulkan driver: with a graphics card, Revela is fast; without one, it uses the processor, is slower, and the Subject mask does not work.
   - **AppImage:** check the sum (`sha256sum -c Revela-<version>-x86_64.AppImage.sha256`), make it executable (`chmod +x Revela-<version>-x86_64.AppImage`) and open it. It asks for the C library 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40 or newer).
   - **Flatpak:** `flatpak install --user Revela-<version>-x86_64.flatpak`. Flatpak fetches from Flathub GNOME 51, which it runs on.
 - **Building the packages:** the AppImage with `scripts/appimage.sh` (which ends by reading in it, with `scripts/names.py`, the names a screen reader is told in the menus: if that fails, do not publish it) and the Flatpak with the recipe `flatpak/org.koema.Revela.yml`.

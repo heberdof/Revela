@@ -38,11 +38,19 @@ struct Config {
 
 /// Whether the person wants the strip shown: yes when nothing was said.
 pub fn load_shown(file: &Path) -> bool {
-    std::fs::read_to_string(file).ok().and_then(|t| toml::from_str::<Config>(&t).ok()).is_none_or(|c| c.shown)
+    std::fs::read_to_string(file)
+        .ok()
+        .and_then(|t| toml::from_str::<Config>(&t).ok())
+        .is_none_or(|c| c.shown)
 }
 
 fn save_shown(file: &Path, shown: bool) -> std::io::Result<()> {
-    library::write_whole(file, toml::to_string(&Config { shown }).expect("a flag serialises").as_bytes())
+    library::write_whole(
+        file,
+        toml::to_string(&Config { shown })
+            .expect("a flag serialises")
+            .as_bytes(),
+    )
 }
 
 /// What the window does with the photo whose thumbnail was clicked.
@@ -80,11 +88,17 @@ impl Strip {
         let list = gtk::ListView::new(Some(selection.clone()), Some(factory.clone()));
         list.set_orientation(gtk::Orientation::Horizontal);
         list.add_css_class("faixa-fotos");
-        let root = gtk::ScrolledWindow::builder().vscrollbar_policy(gtk::PolicyType::Never).child(&list).visible(false).build();
+        let root = gtk::ScrolledWindow::builder()
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .child(&list)
+            .visible(false)
+            .build();
         root.add_css_class("faixa-miniaturas");
         // the tile's picture plus its padding: the list has no rows to measure before the first photo
         root.set_size_request(-1, EDGE + 18);
-        root.set_tooltip_text(Some(&crate::i18n::gettext("Miniaturas das fotos da sequência (T mostra ou esconde)")));
+        root.set_tooltip_text(Some(&crate::i18n::gettext(
+            "Miniaturas das fotos da sequência (T mostra ou esconde)",
+        )));
 
         let strip = Rc::new(Strip {
             root,
@@ -105,18 +119,29 @@ impl Strip {
 
         let weak = Rc::downgrade(&strip);
         factory.connect_setup(move |_, obj| {
-            let (Some(strip), Some(row)) = (weak.upgrade(), obj.downcast_ref::<gtk::ListItem>()) else { return };
+            let (Some(strip), Some(row)) = (weak.upgrade(), obj.downcast_ref::<gtk::ListItem>()) else {
+                return;
+            };
             let tile = Tile::new();
             tile.name.set_visible(false);
             tile.resize(EDGE);
             row.set_child(Some(&tile.root));
-            strip.slots.borrow_mut().push(Rc::new(Slot { row: row.clone(), tile, path: RefCell::default() }));
+            strip.slots.borrow_mut().push(Rc::new(Slot {
+                row: row.clone(),
+                tile,
+                path: RefCell::default(),
+            }));
         });
         let weak = Rc::downgrade(&strip);
         factory.connect_bind(move |_, obj| {
-            let (Some(strip), Some(row)) = (weak.upgrade(), obj.downcast_ref::<gtk::ListItem>()) else { return };
+            let (Some(strip), Some(row)) = (weak.upgrade(), obj.downcast_ref::<gtk::ListItem>()) else {
+                return;
+            };
             let Some(slot) = strip.slot_of(row) else { return };
-            let path = row.item().and_downcast::<gtk::StringObject>().map(|s| PathBuf::from(s.string().as_str()));
+            let path = row
+                .item()
+                .and_downcast::<gtk::StringObject>()
+                .map(|s| PathBuf::from(s.string().as_str()));
             *slot.path.borrow_mut() = path.clone();
             if let Some(item) = path.and_then(|p| strip.item_at(&p)) {
                 slot.tile.show(&item);
@@ -125,7 +150,9 @@ impl Strip {
         });
         let weak = Rc::downgrade(&strip);
         factory.connect_unbind(move |_, obj| {
-            let (Some(strip), Some(row)) = (weak.upgrade(), obj.downcast_ref::<gtk::ListItem>()) else { return };
+            let (Some(strip), Some(row)) = (weak.upgrade(), obj.downcast_ref::<gtk::ListItem>()) else {
+                return;
+            };
             let Some(slot) = strip.slot_of(row) else { return };
             if let Some(path) = slot.path.borrow_mut().take()
                 && let Some(cancel) = strip.pending.borrow_mut().remove(&path)
@@ -136,7 +163,9 @@ impl Strip {
         });
         let weak = Rc::downgrade(&strip);
         factory.connect_teardown(move |_, obj| {
-            let (Some(strip), Some(row)) = (weak.upgrade(), obj.downcast_ref::<gtk::ListItem>()) else { return };
+            let (Some(strip), Some(row)) = (weak.upgrade(), obj.downcast_ref::<gtk::ListItem>()) else {
+                return;
+            };
             strip.slots.borrow_mut().retain(|s| &s.row != row);
         });
 
@@ -149,9 +178,18 @@ impl Strip {
                 match thumb {
                     Some(t) => {
                         let bytes = glib::Bytes::from_owned(t.rgba);
-                        let tex = gdk::MemoryTexture::new(t.width as i32, t.height as i32, gdk::MemoryFormat::R8g8b8a8, &bytes, t.width as usize * 4);
+                        let tex = gdk::MemoryTexture::new(
+                            t.width as i32,
+                            t.height as i32,
+                            gdk::MemoryFormat::R8g8b8a8,
+                            &bytes,
+                            t.width as usize * 4,
+                        );
                         let slots: Vec<Rc<Slot>> = strip.slots.borrow().clone();
-                        for slot in slots.iter().filter(|s| s.path.borrow().as_deref() == Some(path.as_path())) {
+                        for slot in slots
+                            .iter()
+                            .filter(|s| s.path.borrow().as_deref() == Some(path.as_path()))
+                        {
                             slot.tile.picture.set_paintable(Some(&tex));
                         }
                     }
@@ -169,7 +207,11 @@ impl Strip {
             if strip.quiet.get() {
                 return;
             }
-            let path = strip.seq.borrow().as_ref().and_then(|s| s.items().get(sel.selected() as usize).map(|i| i.path.clone()));
+            let path = strip
+                .seq
+                .borrow()
+                .as_ref()
+                .and_then(|s| s.items().get(sel.selected() as usize).map(|i| i.path.clone()));
             if let (Some(path), Some(f)) = (path, strip.on_pick.borrow().as_ref()) {
                 f(path);
             }
@@ -188,7 +230,10 @@ impl Strip {
 
     fn item_at(&self, path: &Path) -> Option<Item> {
         let at = *self.index.borrow().get(path)?;
-        self.seq.borrow().as_ref().and_then(|s| s.items().get(at).cloned())
+        self.seq
+            .borrow()
+            .as_ref()
+            .and_then(|s| s.items().get(at).cloned())
     }
 
     fn ask(&self, item: Item) {
@@ -196,13 +241,16 @@ impl Strip {
             return;
         }
         let cancel = Arc::new(AtomicBool::new(false));
-        self.pending.borrow_mut().insert(item.path.clone(), cancel.clone());
+        self.pending
+            .borrow_mut()
+            .insert(item.path.clone(), cancel.clone());
         self.loader.ask(item, cancel);
     }
 
     /// Shows only when the person wants it and there are photos to show.
     fn refresh_visibility(&self) {
-        self.root.set_visible(self.wanted.get() && self.seq.borrow().is_some());
+        self.root
+            .set_visible(self.wanted.get() && self.seq.borrow().is_some());
     }
 
     /// The strip of `items`, with `current` the open photo (marked and brought into view).
@@ -212,8 +260,23 @@ impl Strip {
         }
         self.failed.borrow_mut().clear();
         let seq = Sequence::new(items, current);
-        *self.index.borrow_mut() = seq.iter().flat_map(|s| s.items().iter().enumerate().map(|(i, item)| (item.path.clone(), i))).collect();
-        let paths: Vec<gtk::StringObject> = seq.iter().flat_map(|s| s.items().iter().map(|i| gtk::StringObject::new(&i.path.to_string_lossy()))).collect();
+        *self.index.borrow_mut() = seq
+            .iter()
+            .flat_map(|s| {
+                s.items()
+                    .iter()
+                    .enumerate()
+                    .map(|(i, item)| (item.path.clone(), i))
+            })
+            .collect();
+        let paths: Vec<gtk::StringObject> = seq
+            .iter()
+            .flat_map(|s| {
+                s.items()
+                    .iter()
+                    .map(|i| gtk::StringObject::new(&i.path.to_string_lossy()))
+            })
+            .collect();
         *self.seq.borrow_mut() = seq;
         self.quiet.set(true);
         self.store.splice(0, self.store.n_items(), &paths);
@@ -225,7 +288,9 @@ impl Strip {
     /// Marks `path` as the open photo and brings it into view, when it is one of the strip's.
     pub fn select(&self, path: &Path) {
         let found = self.seq.borrow_mut().as_mut().is_some_and(|s| s.go_to(path));
-        let Some(at) = self.index.borrow().get(path).copied().filter(|_| found) else { return };
+        let Some(at) = self.index.borrow().get(path).copied().filter(|_| found) else {
+            return;
+        };
         self.quiet.set(true);
         self.selection.set_selected(at as u32);
         self.quiet.set(false);
@@ -241,13 +306,26 @@ impl Strip {
 
     /// The photos of the strip, in order.
     pub fn items(&self) -> Vec<Item> {
-        self.seq.borrow().as_ref().map(|s| s.items().to_vec()).unwrap_or_default()
+        self.seq
+            .borrow()
+            .as_ref()
+            .map(|s| s.items().to_vec())
+            .unwrap_or_default()
     }
 
-    /// The marks of `path` changed (written by somebody else): the tile shows them.
-    pub fn update_marks(&self, path: &Path, marks: Marks) {
+    /// The marks shown for this photo.
+    pub fn marks_of(&self, photo: &Path) -> Option<Marks> {
+        let seq = self.seq.borrow();
+        let item = seq.as_ref()?.items().iter().find(|i| i.path == photo);
+        item.map(|i| i.marks)
+    }
+
+    /// These photos have other marks: the tiles show them.
+    pub fn update_marks(&self, photos: &[(PathBuf, Marks)]) {
         if let Some(s) = self.seq.borrow_mut().as_mut() {
-            s.set_marks(path, marks);
+            photos
+                .iter()
+                .for_each(|(photo, marks)| s.set_marks(photo, *marks));
         }
         self.refresh_tiles();
     }
@@ -274,7 +352,11 @@ impl Strip {
     /// How many of the tiles bound have their picture.
     #[cfg(test)]
     pub fn pictured(&self) -> usize {
-        self.slots.borrow().iter().filter(|s| s.path.borrow().is_some() && s.tile.picture.paintable().is_some()).count()
+        self.slots
+            .borrow()
+            .iter()
+            .filter(|s| s.path.borrow().is_some() && s.tile.picture.paintable().is_some())
+            .count()
     }
 
     /// T: shows or hides the strip, and keeps the choice.

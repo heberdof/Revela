@@ -9,7 +9,8 @@ pub const DOMAIN: &str = "revela";
 /// `REVELA_LOCALEDIR`, else the system's.
 pub fn init() {
     use gettextrs::{LocaleCategory, bind_textdomain_codeset, bindtextdomain, setlocale, textdomain};
-    let dir = std::env::var_os("REVELA_LOCALEDIR").map_or_else(|| "/usr/share/locale".into(), std::path::PathBuf::from);
+    let dir = std::env::var_os("REVELA_LOCALEDIR")
+        .map_or_else(|| "/usr/share/locale".into(), std::path::PathBuf::from);
     // SAFETY: called once at the start, before any thread reads the locale.
     unsafe { setlocale(LocaleCategory::LcAll, "") };
     let _ = bindtextdomain(DOMAIN, dir);

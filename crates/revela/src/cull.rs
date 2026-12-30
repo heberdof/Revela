@@ -14,9 +14,9 @@ use revela_ajustes::{Flag, Marks};
 
 use crate::i18n::gettext;
 use crate::library::Item;
-use crate::library_view::Change;
-use crate::told;
+use crate::marking::{Unmarked, Wrote};
 use crate::sequence::Sequence;
+use crate::told;
 
 /// How many photos behind and ahead of the one shown are kept ready: our own design, one back for a
 /// slip of the arrow and two ahead so a quick run of marks never waits for a picture.
@@ -32,25 +32,42 @@ const MIN_EDGE: u32 = 1280;
 pub(crate) type Made = (PathBuf, Option<(u32, u32, Vec<u8>)>);
 
 /// Makes the picture of `path` on another thread (at most `edge` pixels on the longer side, or at its
-/// own size for `None`) and sends it to `done`. Shared by the Cull, the Compare and the Survey.
+/// own size for `None`) and sends it to `done`, or none when the photo cannot be read or the system refuses the thread.
+/// Shared by the Cull, the Compare and the Survey.
 pub(crate) fn spawn_load(path: PathBuf, edge: Option<u32>, done: async_channel::Sender<Made>) {
-    std::thread::spawn(move || {
-        let img = match edge {
-            Some(edge) => revela_abrir::thumbnail(&path, edge),
-            None => revela_abrir::full_size(&path),
-        };
+    let refused = (done.clone(), path.clone());
+    let asked = crate::on_a_thread(move || {
+        let img = crate::caught(|| {
+            crate::panics_in_a_test(&path);
+            match edge {
+                Some(edge) => revela_abrir::thumbnail(&path, edge),
+                None => revela_abrir::full_size(&path),
+            }
+        });
+        let img = img.ok().flatten();
         let made = img.map(|img| {
             let (w, h) = img.dimensions();
             (w, h, image::DynamicImage::ImageRgb8(img).into_rgba8().into_raw())
         });
         let _ = done.send_blocking((path, made));
     });
+    if asked.is_err() {
+        let (done, path) = refused;
+        let _ = done.try_send((path, None));
+    }
 }
 
 /// The texture of a picture made by [`spawn_load`].
 pub(crate) fn texture(w: u32, h: u32, rgba: Vec<u8>) -> gdk::Texture {
     let bytes = glib::Bytes::from_owned(rgba);
-    gdk::MemoryTexture::new(w as i32, h as i32, gdk::MemoryFormat::R8g8b8a8, &bytes, w as usize * 4).upcast()
+    gdk::MemoryTexture::new(
+        w as i32,
+        h as i32,
+        gdk::MemoryFormat::R8g8b8a8,
+        &bytes,
+        w as usize * 4,
+    )
+    .upcast()
 }
 
 pub struct CullView {
@@ -59,20 +76,18 @@ pub struct CullView {
     position: gtk::Label,
     marks: MarksRow,
     message: gtk::Label,
-    data: PathBuf,
     seq: RefCell<Option<Sequence>>,
     ready: RefCell<HashMap<PathBuf, gdk::Texture>>,
     loading: RefCell<HashSet<PathBuf>>,
     failed: RefCell<HashSet<PathBuf>>,
     edge: Cell<u32>,
     done: async_channel::Sender<Made>,
-    /// The marks could not be written: said until the next move.
-    error: RefCell<Option<String>>,
+    /// The marks that could not be written.
+    unmarked: RefCell<Unmarked>,
 }
 
 impl CullView {
-    /// `data` is Revela's data folder, where marks go when the photo's folder takes no writing.
-    pub fn new(data: PathBuf) -> Rc<CullView> {
+    pub fn new() -> Rc<CullView> {
         let picture = gtk::Picture::new();
         picture.set_content_fit(gtk::ContentFit::Contain);
         picture.set_hexpand(true);
@@ -109,14 +124,13 @@ impl CullView {
             position,
             marks,
             message,
-            data,
             seq: RefCell::default(),
             ready: RefCell::default(),
             loading: RefCell::default(),
             failed: RefCell::default(),
             edge: Cell::new(MIN_EDGE),
             done,
-            error: RefCell::default(),
+            unmarked: RefCell::default(),
         });
         let weak = Rc::downgrade(&view);
         glib::MainContext::default().spawn_local(async move {
@@ -143,11 +157,13 @@ impl CullView {
     /// Starts over `items` at the photo `start`, with pictures of at most `side` pixels on the longer
     /// side (the window's, in device pixels). False when there is nothing to walk.
     pub fn start(&self, items: Vec<Item>, start: &Path, side: u32) -> bool {
-        let Some(seq) = Sequence::new(items, start) else { return false };
+        let Some(seq) = Sequence::new(items, start) else {
+            return false;
+        };
         self.edge.set(side.clamp(MIN_EDGE, MAX_EDGE));
         *self.seq.borrow_mut() = Some(seq);
         self.failed.borrow_mut().clear();
-        *self.error.borrow_mut() = None;
+        self.unmarked.take();
         self.show();
         true
     }
@@ -164,7 +180,8 @@ impl CullView {
     /// True when the picture of the photo shown is ready.
     #[cfg(test)]
     pub fn picture_ready(&self) -> bool {
-        self.current().is_some_and(|i| self.ready.borrow().contains_key(&i.path))
+        self.current()
+            .is_some_and(|i| self.ready.borrow().contains_key(&i.path))
     }
 
     /// The photo shown now.
@@ -180,7 +197,6 @@ impl CullView {
     /// An arrow: to the neighbour, marking nothing.
     pub fn go(&self, delta: isize) {
         if self.seq.borrow_mut().as_mut().is_some_and(|s| s.go(delta)) {
-            *self.error.borrow_mut() = None;
             self.show();
         }
     }
@@ -191,14 +207,21 @@ impl CullView {
         self.message.text().into()
     }
 
-    /// A marking key: the mark is written and the next photo comes (the last one stays).
-    /// Gives where the mark went, when there is a change.
-    pub fn mark_and_advance(&self, change: &Change) -> Option<crate::sequence::Marked> {
-        let result = self.seq.borrow_mut().as_mut()?.mark_and_advance(&self.data, &**change);
-        let (marked, error) = result.map_or_else(|e| (None, Some(e)), |marked| (marked, None));
-        *self.error.borrow_mut() = error;
+    /// These photos have other marks: the one shown says so.
+    pub fn update_marks(&self, photos: &[(PathBuf, Marks)]) {
+        if let Some(s) = self.seq.borrow_mut().as_mut() {
+            photos
+                .iter()
+                .for_each(|(photo, marks)| s.set_marks(photo, *marks));
+        }
         self.show();
-        marked
+    }
+
+    /// How the writes of marks went; gives what is said of them.
+    pub fn marks_written(&self, went: &Wrote) -> Option<String> {
+        self.unmarked.borrow_mut().wrote(went);
+        self.show_picture();
+        self.unmarked.borrow().said()
     }
 
     /// The photos that are kept ready: the one shown, a few ahead and one behind.
@@ -214,11 +237,16 @@ impl CullView {
     fn show(&self) {
         let Some(item) = self.current() else { return };
         let Some((n, total)) = self.place() else { return };
-        self.position.set_text(&gettext("{n} de {total}").replace("{n}", &n.to_string()).replace("{total}", &total.to_string()));
+        self.position.set_text(
+            &gettext("{n} de {total}")
+                .replace("{n}", &n.to_string())
+                .replace("{total}", &total.to_string()),
+        );
         self.marks.set(&item);
         let m: Marks = item.marks;
         // a rejected photo stays in the sequence, faded as in the grid
-        self.picture.set_opacity(if m.flag == Flag::Rejected { 0.5 } else { 1.0 });
+        self.picture
+            .set_opacity(if m.flag == Flag::Rejected { 0.5 } else { 1.0 });
         let wanted = self.wanted();
         self.ready.borrow_mut().retain(|p, _| wanted.contains(p));
         // the shown one is asked first, then the next ones, then the one behind
@@ -233,20 +261,25 @@ impl CullView {
         let Some(item) = self.current() else { return };
         let texture = self.ready.borrow().get(&item.path).cloned();
         self.picture.set_paintable(texture.as_ref());
-        let text = if let Some(e) = self.error.borrow().as_ref() {
-            format!("{}\n{e}", gettext("Não foi possível gravar a marca."))
+        let text = if let Some(said) = self.unmarked.borrow().said() {
+            said
         } else if self.failed.borrow().contains(&item.path) {
             gettext("Não foi possível ler esta foto.")
         } else if texture.is_none() {
             gettext("Preparando a foto…")
         } else {
-            gettext("← → andam sem marcar. 0 a 5, P, X, U e 6 a 9 marcam e passam para a próxima. Esc ou C voltam.")
+            gettext(
+                "← → andam sem marcar. 0 a 5, P, X, U e 6 a 9 marcam e passam para a próxima. Esc ou C voltam.",
+            )
         };
         self.message.set_text(&text);
     }
 
     fn request(&self, path: PathBuf) {
-        if self.ready.borrow().contains_key(&path) || self.failed.borrow().contains(&path) || !self.loading.borrow_mut().insert(path.clone()) {
+        if self.ready.borrow().contains_key(&path)
+            || self.failed.borrow().contains(&path)
+            || !self.loading.borrow_mut().insert(path.clone())
+        {
             return;
         }
         spawn_load(path, Some(self.edge.get()), self.done.clone());
@@ -278,14 +311,31 @@ impl MarksRow {
         let colour = told::colour_dot();
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 14);
         row.set_hexpand(true);
-        for w in [name.upcast_ref::<gtk::Widget>(), stars.upcast_ref(), flag.upcast_ref(), colour.upcast_ref()] {
+        for w in [
+            name.upcast_ref::<gtk::Widget>(),
+            stars.upcast_ref(),
+            flag.upcast_ref(),
+            colour.upcast_ref(),
+        ] {
             row.append(w);
         }
-        MarksRow { row, name, stars, flag, colour }
+        MarksRow {
+            row,
+            name,
+            stars,
+            flag,
+            colour,
+        }
     }
 
     pub fn set(&self, item: &Item) {
-        self.name.set_text(&item.path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+        self.name.set_text(
+            &item
+                .path
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+        );
         let m: Marks = item.marks;
         self.stars.set_text(&stars_text(m.stars));
         self.flag.set_text(&match m.flag {

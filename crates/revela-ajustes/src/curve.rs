@@ -13,7 +13,11 @@ impl Curve {
 
     /// The points to draw and drag: the curve's own, or the two ends of the straight line.
     pub fn points(&self) -> Vec<[f32; 2]> {
-        if self.0.len() < 2 { vec![[0.0, 0.0], [1.0, 1.0]] } else { self.0.clone() }
+        if self.0.len() < 2 {
+            vec![[0.0, 0.0], [1.0, 1.0]]
+        } else {
+            self.0.clone()
+        }
     }
 
     /// The curve sampled at `n` evenly spaced x from 0 to 1. Between points it follows a
@@ -28,12 +32,19 @@ impl Curve {
         if k < 2 {
             return (0..n).map(|i| i as f32 / (n - 1) as f32).collect();
         }
-        let d: Vec<f32> = p.windows(2).map(|w| (w[1][1] - w[0][1]) / (w[1][0] - w[0][0])).collect();
+        let d: Vec<f32> = p
+            .windows(2)
+            .map(|w| (w[1][1] - w[0][1]) / (w[1][0] - w[0][0]))
+            .collect();
         let mut m = vec![0.0f32; k];
         m[0] = d[0];
         m[k - 1] = d[k - 2];
         for i in 1..k - 1 {
-            m[i] = if d[i - 1] * d[i] > 0.0 { (d[i - 1] + d[i]) / 2.0 } else { 0.0 };
+            m[i] = if d[i - 1] * d[i] > 0.0 {
+                (d[i - 1] + d[i]) / 2.0
+            } else {
+                0.0
+            };
         }
         for i in 0..k - 1 {
             if d[i] == 0.0 {
@@ -83,7 +94,9 @@ pub struct Curves {
 
 impl Curves {
     pub fn is_identity(&self) -> bool {
-        [&self.all, &self.red, &self.green, &self.blue].iter().all(|c| c.is_identity())
+        [&self.all, &self.red, &self.green, &self.blue]
+            .iter()
+            .all(|c| c.is_identity())
     }
 }
 
@@ -102,7 +115,10 @@ mod tests {
         let c = Curve(vec![[0.0, 0.0], [0.25, 0.15], [0.75, 0.85], [1.0, 1.0]]);
         let s = c.sample(257);
         assert!((s[64] - 0.15).abs() < 1e-4 && (s[192] - 0.85).abs() < 1e-4);
-        assert!(s.windows(2).all(|w| w[1] >= w[0] - 1e-6), "rising points, rising curve");
+        assert!(
+            s.windows(2).all(|w| w[1] >= w[0] - 1e-6),
+            "rising points, rising curve"
+        );
         assert!(s.iter().all(|&v| (0.0..=1.0).contains(&v)));
     }
 

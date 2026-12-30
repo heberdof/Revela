@@ -5527,7 +5527,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "revela"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "async-channel",
  "gettext-rs",
@@ -5546,7 +5546,7 @@ dependencies = [
 
 [[package]]
 name = "revela-abrir"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "flashraw",
  "image",
@@ -5556,8 +5556,9 @@ dependencies = [
 
 [[package]]
 name = "revela-ajustes"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
+ "libc",
  "serde",
  "tempfile",
  "toml",
@@ -5565,7 +5566,7 @@ dependencies = [
 
 [[package]]
 name = "revela-mascaras"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "burn",
  "revela-render",
@@ -5575,7 +5576,7 @@ dependencies = [
 
 [[package]]
 name = "revela-render"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "bytemuck",
  "half",

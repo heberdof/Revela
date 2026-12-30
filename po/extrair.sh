@@ -10,7 +10,7 @@ trap 'rm -f "$names"' EXIT
     sed -n 's/^name = \("[^"]*"\)$/gettext(\1);/p' crates/revela-ajustes/looks.toml
     sed -n 's/^    ("[^"]*", \("[^"]*"\)),$/gettext(\1);/p' crates/revela-ajustes/src/looks.rs
     # the masks' bars are named in tuples the code translates later, so xgettext does not see them
-    sed -n 's/^ *("\(De\|Até\|Ruído\)",.*/gettext("\1");/p' crates/revela/src/masks_tool.rs
+    sed -n 's/^ *(\{0,1\}"\(De\|Até\|Ruído\)",.*/gettext("\1");/p' crates/revela/src/masks_tool.rs
 } > "$names"
 xgettext --language=Rust --keyword=gettext --keyword=ngettext:1,2 --keyword=pgettext:1c,2 --from-code=UTF-8 \
     --add-location=file --package-name=revela \

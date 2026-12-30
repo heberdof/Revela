@@ -34,7 +34,11 @@ struct Entry {
 
 /// The key of a text with a context, as gettext itself joins them.
 fn key(context: &str, id: &str) -> String {
-    if context.is_empty() { id.to_owned() } else { format!("{context}\u{4}{id}") }
+    if context.is_empty() {
+        id.to_owned()
+    } else {
+        format!("{context}\u{4}{id}")
+    }
 }
 
 /// Reads a .po or .pot file into key (see [`key`]) -> entry, without the header.
@@ -49,7 +53,13 @@ fn read_po(path: &Path) -> BTreeMap<String, Entry> {
     let (mut plural, mut in_plural) = (String::new(), false);
     let mut flush = |context: &mut String, id: &mut String, s: &mut String, fuzzy: &mut bool| {
         if !id.is_empty() {
-            map.insert(key(context, id), Entry { msgstr: std::mem::take(s), fuzzy: *fuzzy });
+            map.insert(
+                key(context, id),
+                Entry {
+                    msgstr: std::mem::take(s),
+                    fuzzy: *fuzzy,
+                },
+            );
         }
         context.clear();
         id.clear();
@@ -79,12 +89,21 @@ fn read_po(path: &Path) -> BTreeMap<String, Entry> {
             flush(&mut context, &mut id, &mut s, &mut fuzzy);
             (id, fuzzy) = (std::mem::take(&mut plural), was);
             s.push_str(&unescape(&rest[1..rest.len() - 1]));
-        } else if let Some(rest) = line.strip_prefix("msgstr ").or_else(|| line.strip_prefix("msgstr[0] ")) {
+        } else if let Some(rest) = line
+            .strip_prefix("msgstr ")
+            .or_else(|| line.strip_prefix("msgstr[0] "))
+        {
             s.push_str(&unescape(&rest[1..rest.len() - 1]));
             (in_str, in_plural) = (true, false);
         } else if line.starts_with('"') {
             let piece = unescape(&line[1..line.len() - 1]);
-            let of = if in_str { &mut s } else if in_plural { &mut plural } else { &mut id };
+            let of = if in_str {
+                &mut s
+            } else if in_plural {
+                &mut plural
+            } else {
+                &mut id
+            };
             of.push_str(&piece);
         } else if line.starts_with("#,") && line.contains("fuzzy") {
             // The flag line comes before the msgid it marks; keep it across the flush.
@@ -119,14 +138,24 @@ fn source_texts(src: &str) -> Vec<String> {
     let mut found = Vec::new();
     for call in ["gettext(", "ngettext(", "pgettext("] {
         for (at, _) in src.match_indices(call) {
-            if src[..at].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_') {
+            if src[..at]
+                .chars()
+                .next_back()
+                .is_some_and(|c| c.is_alphanumeric() || c == '_')
+            {
                 continue;
             }
-            let Some((first, rest)) = literal(&src[at + call.len()..]) else { continue };
+            let Some((first, rest)) = literal(&src[at + call.len()..]) else {
+                continue;
+            };
             if call == "gettext(" {
                 found.push(first);
             } else if let Some((id, _)) = rest.trim_start().strip_prefix(',').and_then(literal) {
-                if call == "ngettext(" { found.extend([first, id]) } else { found.push(key(&first, &id)) }
+                if call == "ngettext(" {
+                    found.extend([first, id])
+                } else {
+                    found.push(key(&first, &id))
+                }
             }
         }
     }
@@ -164,10 +193,27 @@ fn literal(src: &str) -> Option<(String, &str)> {
 /// Our own choice of words, the same in every program of the system: the computer is «equipo», and «video» has no accent.
 #[test]
 fn the_spanish_has_one_word_for_the_computer_and_for_video() {
-    let others = ["ordenador", "ordenadores", "computador", "computadores", "computadora", "computadoras", "vídeo", "vídeos"];
-    let other = |text: &str| text.to_lowercase().split(|c: char| !c.is_alphabetic()).any(|word| others.contains(&word));
+    let others = [
+        "ordenador",
+        "ordenadores",
+        "computador",
+        "computadores",
+        "computadora",
+        "computadoras",
+        "vídeo",
+        "vídeos",
+    ];
+    let other = |text: &str| {
+        text.to_lowercase()
+            .split(|c: char| !c.is_alphabetic())
+            .any(|word| others.contains(&word))
+    };
     assert!(other("Este Ordenador.") && other("un vídeo") && !other("este equipo, un video ordenado"));
-    let found: Vec<_> = read_po(&root().join("po/es.po")).into_values().map(|e| e.msgstr).filter(|text| other(text)).collect();
+    let found: Vec<_> = read_po(&root().join("po/es.po"))
+        .into_values()
+        .map(|e| e.msgstr)
+        .filter(|text| other(text))
+        .collect();
     assert!(found.is_empty(), "{}", found.join("\n"));
 }
 
@@ -213,7 +259,10 @@ fn catalogs_match_template_and_source() {
     }
     assert!(total > 50, "the source scan found only {total} texts");
     // The names that live in data: the looks' and their families'.
-    let names = revela_ajustes::looks().iter().map(|l| l.name.as_str()).chain(revela_ajustes::FAMILIES.iter().map(|(_, n)| *n));
+    let names = revela_ajustes::looks()
+        .iter()
+        .map(|l| l.name.as_str())
+        .chain(revela_ajustes::FAMILIES.iter().map(|(_, n)| *n));
     for name in names {
         if !pot.contains_key(name) {
             problems.push(format!("looks: not in the template {name:?}"));
@@ -226,10 +275,20 @@ fn catalogs_match_template_and_source() {
 #[test]
 fn photos_that_could_not_be_written_agree_with_their_number() {
     let (one, many) = ("{n} não pôde ser gravada.", "{n} não puderam ser gravadas.");
-    assert!(source_texts(&fs::read_to_string(root().join("crates/revela/src/copy.rs")).unwrap()).windows(2).any(|t| t == [one, many]));
-    for (lang, said) in [("en", ["{n} could not be written."; 2]), ("es", ["{n} no se pudo guardar.", "{n} no se pudieron guardar."])] {
+    assert!(
+        source_texts(&fs::read_to_string(root().join("crates/revela/src/copy.rs")).unwrap())
+            .windows(2)
+            .any(|t| t == [one, many])
+    );
+    for (lang, said) in [
+        ("en", ["{n} could not be written."; 2]),
+        ("es", ["{n} no se pudo guardar.", "{n} no se pudieron guardar."]),
+    ] {
         let file = root().join(format!("po/{lang}.po"));
-        assert!(fs::read_to_string(&file).unwrap().contains("plural=(n != 1);"), "{lang}");
+        assert!(
+            fs::read_to_string(&file).unwrap().contains("plural=(n != 1);"),
+            "{lang}"
+        );
         let po = read_po(&file);
         assert_eq!([one, many].map(|t| po[t].msgstr.as_str()), said, "{lang}");
     }
@@ -268,16 +327,32 @@ fn the_spanish_addresses_the_person_as_tu() {
         let lower = text.to_lowercase();
         let words: Vec<&str> = lower.split(|c: char| !c.is_alphanumeric()).collect();
         let phrases = FORMAL_PHRASES.into_iter().filter(|p| words.join(" ").contains(p));
-        let hits: Vec<_> = words.iter().copied().filter(|w| formal.contains(w)).chain(phrases).collect();
-        let left: Vec<_> = hits.into_iter().filter(|hit| match NOT_THE_READER.iter().position(|of| *of == (*hit, &text)) {
-            Some(n) => { used[n] = true; false }
-            None => true,
-        }).collect();
+        let hits: Vec<_> = words
+            .iter()
+            .copied()
+            .filter(|w| formal.contains(w))
+            .chain(phrases)
+            .collect();
+        let left: Vec<_> = hits
+            .into_iter()
+            .filter(
+                |hit| match NOT_THE_READER.iter().position(|of| *of == (*hit, &text)) {
+                    Some(n) => {
+                        used[n] = true;
+                        false
+                    }
+                    None => true,
+                },
+            )
+            .collect();
         if !left.is_empty() {
             sentences += 1;
             found += &format!("\n{}: {text}", left.join(", "));
         }
     }
     assert!(found.is_empty(), "{sentences} sentences in «usted»:{found}");
-    assert!(used.iter().all(|u| *u), "an exception that no sentence needs any more: {used:?}");
+    assert!(
+        used.iter().all(|u| *u),
+        "an exception that no sentence needs any more: {used:?}"
+    );
 }
